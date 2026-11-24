@@ -554,6 +554,12 @@ final class AntColony: SKScene {
             var colony = Colony(nest: nest, most: key.most, seed: seed, share: share)
             colony.fastForward(key.most > 90 ? 60 : 180) // (a minute for the largest colonies, whose three would be a second of black)
             landing.arrive(Made(key: key, nest: nest, colony: colony, map: nest.bytes(), heap: nest.heights()))
+            // A view held on its frame (Low Power Mode, Pause) draws for half a second after it is given a scene,
+            // which a nest may not land and fade up within: it would be held black, or half lit. So it is set going
+            // again for long enough, here and not from `update`, which a held view no longer calls.
+            await MainActor.run { [weak self] in
+                if let self, let view = self.view as? WallpaperView, view.frozen { view.wake(for: 0.8) }
+            }
         }
     }
 
@@ -585,9 +591,11 @@ final class AntColony: SKScene {
         let room = Double(self.size.width * self.size.height) / (Self.lengths[size] * Self.lengths[size])
         let wanted = Key(day: now.day, turn: now.turn, size: size, most: min(max(Int((room / 128 * Self.crowd.value).rounded()), 4), size == 0 ? 300 : 90))
         if key != wanted, baking == nil { bake(wanted, share: share) }
+        // (a view held on its frame draws for under a second at a time: nothing that takes longer is begun in one)
+        let held = (view as? WallpaperView)?.frozen ?? false
         if let job = baking, let made = job.landing.take(waiting: view == nil) {
             // (the farm on the screen, if there is one, as a picture to fade from: taken before anything of the new one is set)
-            if key != nil, let old = view?.texture(from: self) {
+            if key != nil, !held, let old = view?.texture(from: self) {
                 ghost?.removeFromParent()
                 let still = SKSpriteNode(texture: old, size: self.size)
                 (still.anchorPoint, still.zPosition, ghost, ghosted) = (.zero, 5, still, wall)
@@ -652,7 +660,7 @@ final class AntColony: SKScene {
         if lapsing, view != nil, !preview, seen > 0, wall - seen > 300 { lapseAsked = true }
         if lapseAsked {
             lapseAsked = false
-            if share > 0.03 {
+            if share > 0.03, !held {
                 replay = (wall, 3 + 5 * share)
                 (near.textureValue, surrounded, shaded, shading) = (Self.nowhere, nil, -1, nil) // (or the tank, bare again, wears the glow of every tunnel to come)
             }

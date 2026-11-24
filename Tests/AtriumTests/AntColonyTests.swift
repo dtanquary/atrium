@@ -280,6 +280,29 @@ import Testing
     #expect(stills().isEmpty, "the old farm's picture was still there two seconds on")
 }
 
+/// The time-lapse runs where it can finish. In a view, a scene's first farm is dug again from a whole tank, and
+/// its ants are not drawn meanwhile; in a view held on its frame (Low Power Mode, Pause), which draws for half a
+/// second and then holds still, there is none, and the ants are there: it would be held part-way, a nest half
+/// grown with no ants.
+@MainActor @Test func antColonyLapsesOnlyWhereItCanFinish() {
+    let keys = ["antcolony.day", "antcolony.hour"]
+    defer { keys.forEach(UserDefaults.standard.removeObject) }
+    UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
+    UserDefaults.standard.set(9.0, forKey: "antcolony.hour")
+    func antsShown(in view: SKView, held: Bool = false) -> CGFloat? {
+        let scene = AntColony(size: view.frame.size), end = ProcessInfo.processInfo.systemUptime + 1.5
+        view.presentScene(scene)
+        (view as? WallpaperView)?.frozen = held // (after it is given its scene, when the view takes the power's state)
+        while ProcessInfo.processInfo.systemUptime < end {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return scene.children.first { !($0 is SKEffectNode) && !($0 is SKSpriteNode) }?.alpha // (the ants' node)
+    }
+    #expect(antsShown(in: SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246))) == 0, "no time-lapse a second and a half after a scene's first farm landed in a view")
+    #expect(antsShown(in: WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), held: true) == 1, "a time-lapse began in a view held on its frame")
+}
+
 /// A nest is baked from the date every morning, so a trap on one date is a crash at every launch that day. Six
 /// dates on six grids (a 14-inch display's at each size of ant, a portrait display's, a 13-inch's and a 5K's), each
 /// at four ages of its day and once with the clock set back under its ants: nothing traps, every ant is somewhere
