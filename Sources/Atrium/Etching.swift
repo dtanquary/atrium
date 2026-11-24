@@ -166,6 +166,13 @@ final class Etching: SKScene, BatteryPaced {
     /// Whether the picture is scaled up until it covers the display, what is over cut off at the edges, or is
     /// fitted inside it below the menu bar, with bare ground left beside it or above and below.
     nonisolated static let fill = Knob(key: "etching.fill", label: "Fill the screen", range: 0...1, standard: 1, section: "Drawing", format: .toggle)
+    /// Whether the picture's name and its maker's line (`by`) are lettered small at the lower left of the sheet, in
+    /// the line's own colour, as a print carries its makers' names under the image. Off unless turned on.
+    nonisolated static let caption = Knob(key: "etching.caption", label: "Caption", range: 0...1, standard: 0, section: "Drawing", format: .toggle)
+    /// A picture's caption: its name, and who made it and when.
+    nonisolated static func lettered(_ picture: Int) -> String {
+        "\(pictures[picture].name.replacingOccurrences(of: " (Fine only)", with: "")) · \(by[pictures[picture].file] ?? "")"
+    }
     /// How a finished picture goes: it fades, sooner in some places than others and leaving a ghost, as it always
     /// has; or it is undrawn, the clock run back over the same twelve seconds, shading first and outlines last, down
     /// to its first stroke, and leaves no ghost. Stored by place.
@@ -183,7 +190,7 @@ final class Etching: SKScene, BatteryPaced {
     /// come back; and the least seconds from one replay to the next, so that going from window to window does not
     /// play it each time.
     static let replaying = 3.0, away = 30.0, between = 300.0
-    nonisolated static let knobs = [picture, from, detail, fill, speed, hold, ending, replay, surface, screen, wet]
+    nonisolated static let knobs = [picture, from, detail, fill, caption, speed, hold, ending, replay, surface, screen, wet]
 
     /// A surface to draw on, in its light tone and its dark one: the bare ground and the line gone over (sRGB, as
     /// shares of 255), and the ground's tooth (`source`): a pixel's own noise and the soft tooth, each as one
@@ -260,8 +267,7 @@ final class Etching: SKScene, BatteryPaced {
     /// What Settings says under the Picture menu while it is at Random: the picture on the screen, who made it, and
     /// how far along it is.
     nonisolated static func told(_ moment: Cycle.Moment) -> String {
-        let picture = pictures[moment.picture], state = moment.cleared > 0 ? "clearing" : moment.drawn >= 1 ? "finished" : "\(Int(moment.drawn * 100))% drawn"
-        return "\(picture.name.replacingOccurrences(of: " (Fine only)", with: "")) · \(by[picture.file] ?? "") · \(state)"
+        "\(lettered(moment.picture)) · \(moment.cleared > 0 ? "clearing" : moment.drawn >= 1 ? "finished" : "\(Int(moment.drawn * 100))% drawn")"
     }
 
     /// Screen widths the stylus crosses in a second at speed 1: an eighth of a turn of a dial a second on the toy.
@@ -436,6 +442,8 @@ final class Etching: SKScene, BatteryPaced {
     }
 
     private let sprite = SKSpriteNode()
+    /// The caption (`caption`), lettered over the sprite's lower left corner.
+    private let lettering = SKLabelNode(fontNamed: "Baskerville-Italic")
     private let clock = SKUniform(name: "u_clock", float: 0), show = SKUniform(name: "u_show", float: 0), clear = SKUniform(name: "u_clear", float: 0)
     /// How much of the ghost is left.
     private let ghost = SKUniform(name: "u_ghost", float: 1)
@@ -526,6 +534,10 @@ final class Etching: SKScene, BatteryPaced {
                     texels, when, more, clock, show, clear, ghost, ground, ink, tooth, wetness, look]
         dress()
         addChild(sprite)
+        lettering.fontSize = min(max(size.width / 115, 10), 15)
+        (lettering.horizontalAlignmentMode, lettering.verticalAlignmentMode) = (.left, .baseline)
+        (lettering.position, lettering.zPosition, lettering.alpha) = (CGPoint(x: lettering.fontSize * 2.2, y: lettering.fontSize * 1.6), 1, 0)
+        addChild(lettering)
 
         let defaults = UserDefaults.standard, hooks = ["etching.drawn", "etching.cleared", "etching.ghost"].map { defaults.object(forKey: $0) as? Double }
         if hooks.contains(where: { $0 != nil }) { asked = (min(max(hooks[0] ?? 0, 0), 1), min(max(hooks[1] ?? 0, 0), 1), (hooks[2] ?? 0) > 0.5) }
@@ -557,6 +569,8 @@ final class Etching: SKScene, BatteryPaced {
         tooth.vectorFloat3Value = eased(shown.tooth, shade)
         ink.vectorFloat3Value = eased(shown.line, inked)
         look.vectorFloat4Value = simd_mix(shown.look.light, shown.look.dark, SIMD4(repeating: Float(simd_smoothstep(0, 1, shade))))
+        let line = ink.vectorFloat3Value
+        lettering.fontColor = NSColor(srgbRed: CGFloat(line.x), green: CGFloat(line.y), blue: CGFloat(line.z), alpha: 1)
     }
 
     /// Starts stamping a picture's route over its ghost, off the main thread. The ghost's cover is the one the
@@ -642,6 +656,7 @@ final class Etching: SKScene, BatteryPaced {
             more.textureValue = SKTexture(data: ready.stamped.more, size: CGSize(width: ready.stamped.width, height: ready.stamped.height))
             texels.vectorFloat2Value = [Float(ready.stamped.width), Float(ready.stamped.height)]
             (held, cover, made) = (now, ready.stamped.cover, nil)
+            lettering.text = Self.lettered(now.picture)
             if bare { shownAt = wall }
             if let view = view as? WallpaperView, view.frozen { view.wake(for: 0.5) } // (a held view, for the fade: see `stamp`)
         }
@@ -680,6 +695,7 @@ final class Etching: SKScene, BatteryPaced {
         }
         show.floatValue = bare ? Float(1 - min(max((wall - (hiddenAt ?? -.infinity)) / 0.25, 0), 1))
             : replayFrom != nil ? 1 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))
+        lettering.alpha = Self.caption.value > 0.5 ? CGFloat(show.floatValue) * CGFloat(1 - stoodCleared) * 0.72 : 0
     }
 
     /// The shader: the textures of when each texel is first drawn and gone over again, against the clock, on the

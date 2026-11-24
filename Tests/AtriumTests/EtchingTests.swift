@@ -449,6 +449,22 @@ private func ink(_ pixels: [UInt32]) -> Int {
     #expect(share > 0.7 && share < 1.4, "at 5K the picture holds \(share) of the line it does at 14 inches, pixel for pixel")
 }
 
+/// The caption, off as it comes: turned on, the picture's name and its maker's line are lettered in the lower left
+/// corner of the sheet and nowhere else, and go as the picture clears.
+@MainActor @Test func etchingLettersItsCaption() throws {
+    func drawn(_ hooks: [String: Double]) throws -> [UInt32] {
+        var pixels: [UInt32] = []
+        try with(hooks.merging([Etching.picture.key: 8, Etching.fill.key: 0]) { $1 }) { pixels = try Screen(1512, 982).settled() }
+        return pixels
+    }
+    let (w, h) = (1512, 982), plain = try drawn(["etching.drawn": 1]), lettered = try drawn(["etching.drawn": 1, Etching.caption.key: 1])
+    let changed = plain.indices.filter { abs(Int(plain[$0] & 255) - Int(lettered[$0] & 255)) > 24 }
+    #expect(changed.count > 300 && changed.allSatisfy { $0 % w < w / 2 && $0 / w > h - 60 }, "the caption changed \(changed.count) pixels, \(changed.count { !($0 % w < w / 2 && $0 / w > h - 60) }) of them outside the lower left corner")
+    let cleared = try drawn(["etching.cleared": 0.9]), under = try drawn(["etching.cleared": 0.9, Etching.caption.key: 1]) // (0.98 by the fourth frame)
+    #expect(!zip(cleared, under).contains { abs(Int($0 & 255) - Int($1 & 255)) > 8 }, "a caption under a picture that has cleared")
+    #expect(Etching.caption.standard == 0 && Etching.lettered(0) == "The Great Wave · Hokusai, c. 1830–32" && Etching.lettered(12).hasPrefix("Pont Neuf · Louis Bretez"))
+}
+
 /// Unravel, the other way a finished picture can go: half-way through its clearing it holds part of its line, and
 /// not the part a fade leaves; at the end nothing, where a fade leaves its ghost. And Wet ink: a line just drawn is
 /// darker for a while behind the stylus, and nowhere lighter; off, as it comes, the picture is as it always was.
@@ -608,7 +624,7 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
     #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder", "Copper Plate", "Slate", "Drafting Film", "Phosphor"]) && Etching.surface.range == 0...7 && Etching.surface.standard == 0)
-    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Speed", "Hold when finished", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
+    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Caption", "Speed", "Hold when finished", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
         for dark in [false, true] {
