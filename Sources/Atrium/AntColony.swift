@@ -250,6 +250,8 @@ final class AntColony: SKScene {
     /// the dim sand's ants with their sand.
     private struct Style: Equatable {
         var lit: Bool, length: Double, gain: Double, soil = false, gel = 0
+        /// A queen: painted with a longer, deeper gaster and a heavier chest than a worker's (and drawn half again as long).
+        var queen = false
 
         func tone(_ r: Double, _ g: Double, _ b: Double, _ by: Double = 1) -> NSColor {
             NSColor(srgbRed: min(r * by * gain / 255, 1), green: min(g * by * gain / 255, 1), blue: min(b * by * gain / 255, 1), alpha: 1)
@@ -348,8 +350,9 @@ final class AntColony: SKScene {
             // (measured off a harvester ant in a toy farm: its mesosoma and head, and its darker gaster)
             let (red, dark) = ((150.0, 72.0, 30.0), (122.0, 54.0, 24.0))
             for node in Build.waist { part(node.x, node.y, node.r, node.r, 0, red) }
-            part(Build.gaster.x, Build.gaster.y, Build.gaster.a, Build.gaster.b, Build.gaster.tilt, dark)
-            part(Build.chest.x, Build.chest.y, Build.chest.a, Build.chest.b, Build.chest.tilt, red)
+            let (long, deep, heavy) = style.queen ? (1.36, 1.28, 1.2) : (1, 1, 1)
+            part(Build.gaster.x - (long - 1) * Build.gaster.a * 0.8, Build.gaster.y, Build.gaster.a * long, Build.gaster.b * deep, Build.gaster.tilt, dark)
+            part(Build.chest.x, Build.chest.y, Build.chest.a * (1 + (heavy - 1) / 2), Build.chest.b * heavy, Build.chest.tilt, red)
             part(Build.head.x, Build.head.y, Build.head.a, Build.head.b, Build.head.tilt, red)
             blob(Build.head.x + Build.head.a * 0.78, Build.head.y - Build.head.b * 0.75, 0.035, 0.022, -50, style.lit ? style.tone(122, 54, 24, 0.7) : style.tone(5, 9, 16))
             if style.lit {
@@ -423,6 +426,8 @@ final class AntColony: SKScene {
     private var key: Key?, nest: Nest?, colony: Colony?, figures: [Figure] = [], crumbs: [SKSpriteNode] = [], style: Style?
     /// The seeds on the surface and in the store, and how many of each when they were last laid out.
     private var grains: [SKSpriteNode] = [], laid = (pile: -1, stored: -1)
+    /// In earth and in the garden: the queen, and her brood, with how many of them when they were last laid out.
+    private var queen: Figure?, brood: [SKSpriteNode] = [], hatched = -1
     /// A farm being baked; the surroundings being worked out for a later share of the digging; and the share the
     /// shader has them for, in 4000ths.
     private var baking: (key: Key, landing: Landing<Made>)?, shading: (quantum: Int, landing: Landing<Data>)?, shaded = -1
@@ -579,6 +584,7 @@ final class AntColony: SKScene {
         if speed != since.speed || abs(now.hours - since.hours - (wall - since.wall) * speed / 3600) > 0.01 { (since, ticked, catching) = ((wall, now.hours, speed), 0, nil) }
         colony.activity = Self.activity.value * (Self.night.value > 0.5 ? Self.nightly(at: wall) : 1)
         colony.feeding = Self.seeds.value > 0.5 && (look == 5 ? Self.matched : look) >= 2
+        colony.court = look == 4 || look == 6
         let due = Int(((wall - since.wall) * 60).rounded())
         if let job = catching, let moved = job.landing.take(waiting: false) { (colony, ticked, catching) = (moved, job.due, nil) }
         if catching == nil, due - ticked > 30 {
@@ -663,7 +669,7 @@ final class AntColony: SKScene {
         let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick >= 4, gel: colour)
         if style != wantedStyle {
             swarm.removeAllChildren()
-            (figures, crumbs, grains, laid, style) = ([], [], [], (-1, -1), wantedStyle)
+            (figures, crumbs, grains, laid, queen, brood, hatched, style) = ([], [], [], (-1, -1), nil, [], -1, wantedStyle)
         }
         while figures.count < colony.ants.count {
             figures.append(Figure(wantedStyle, pixel: pixel))
@@ -703,6 +709,38 @@ final class AntColony: SKScene {
                 if n < all.count { seed.position = point(all[n]) }
             }
             laid = lying
+        }
+        // The queen in her room, where the colony has one, a worker's figure half again as long with a queen's
+        // body; and her brood on the floor behind her, pale eggs and larvae, laid out again when there are more.
+        if let her = colony.queen(at: share) {
+            if queen == nil {
+                let figure = Figure(Style(lit: true, length: wantedStyle.length * 1.5, gain: wantedStyle.gain, soil: true, queen: true), pixel: pixel)
+                figure.node.zPosition = -0.2
+                swarm.addChild(figure.node)
+                queen = figure
+            }
+            queen?.node.isHidden = false
+            pose(queen!, as: her, bodyLength: nest.bodyLength * 1.5, length: wantedStyle.length * 1.5)
+            let young = colony.brood(at: share)
+            if young.count != hatched {
+                while brood.count < young.count {
+                    let egg = SKSpriteNode(texture: Self.dot, color: wantedStyle.tone(240, 233, 214), size: .zero)
+                    (egg.colorBlendFactor, egg.zPosition) = (1, -0.4)
+                    brood.append(egg)
+                    swarm.addChild(egg)
+                }
+                for (n, egg) in brood.enumerated() {
+                    egg.isHidden = n >= young.count
+                    guard n < young.count else { continue }
+                    egg.position = point(young[n].at)
+                    egg.size = CGSize(width: 0.22 * young[n].size * wantedStyle.length, height: 0.13 * young[n].size * wantedStyle.length)
+                }
+                hatched = young.count
+            }
+        } else if queen != nil || !brood.isEmpty {
+            queen?.node.isHidden = true
+            brood.forEach { $0.isHidden = true }
+            hatched = -1
         }
     }
 

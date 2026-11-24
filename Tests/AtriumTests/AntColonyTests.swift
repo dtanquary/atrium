@@ -176,6 +176,22 @@ import Testing
     #expect(carried, "no ant took a seed in ten minutes")
 }
 
+/// The queen, in a colony that has one (earth and the garden). Without one there is none; with one she stands in
+/// her room once it is dug, the deepest that is not the store, clear of the medium, her brood on the floor behind
+/// her, none of it in the medium, and more of it as the day goes on.
+@Test func antColonyHasAQueenInEarth() throws {
+    let nest = Nest(seed: 2026101700, cols: 756, rows: 491, bodyLength: 11)
+    var colony = Colony(nest: nest, most: 24, seed: 2026101700, share: 1)
+    #expect(colony.queen(at: 1) == nil && colony.brood(at: 1).isEmpty, "a queen in a colony with none")
+    colony.court = true
+    let throne = try #require(colony.throne), queen = try #require(colony.queen(at: 1))
+    #expect(nest.branches[throne.room].room && throne.room != colony.larder?.room && colony.queen(at: 0.02) == nil)
+    #expect(!nest.solid(queen.position.x, queen.position.y, at: 1) && queen.claws.count == 6)
+    let (early, late) = (colony.brood(at: nest.branches[throne.room].opened[40] + 0.02), colony.brood(at: 1))
+    #expect(early.count >= 2 && late.count > early.count && late.count <= 26)
+    #expect(late.allSatisfy { !nest.solid($0.at.x, $0.at.y - 1, at: 1) && (0.5...1).contains($0.size) })
+}
+
 /// Ants do not stand or walk as one. Two may pass in a tunnel an ant wide, one over the other, but none stays
 /// with its middle within half a body length of another's for long: one behind another takes its pace, those at a
 /// face wait in a line behind the digger, and each has its own place to rest. Over five minutes at two hours of

@@ -179,6 +179,13 @@ public struct Colony: Sendable {
     /// late in its day, or that has none. The ants do not move the store any more than they dig the nest: how many
     /// seeds lie where is by the share dug (`seeds`), and those carrying one are sent to and fro to suit.
     public let larder: (room: Int, count: Int, column: Double, from: Double, until: Double)?
+    /// Whether the colony has a queen: the scene's to say (a nest in earth has one; a tank of sand or gel is
+    /// sold with workers alone).
+    public var court = false
+    /// The queen's room, the deepest that opens in the first half of the digging and is not the store, and where
+    /// along its floor she stands. She is there, and her brood beside her, once its floor is three and a half
+    /// body lengths long. nil for a nest with no such room.
+    public let throne: (room: Int, at: Double)?
     private let bl: Double
     private var ways: [Int: [(at: Double, to: Int, toAt: Double, opened: Double)]] = [:]
     /// The furthest point each branch ever opens.
@@ -197,6 +204,11 @@ public struct Colony: Sendable {
         }
         last = nest.branches.map { branch in branch.opened.lastIndex { $0 <= 1 } ?? 0 }
         larder = Self.larder(in: nest)
+        let store = larder?.room, bl = nest.bodyLength
+        throne = nest.branches.indices.filter { k in
+            let floor = nest.branches[k].opened
+            return nest.branches[k].room && k != store && floor[0] <= 0.5 && (floor.lastIndex { $0 <= 1 } ?? 0) >= Int(3.6 * bl)
+        }.max { nest.branches[$0].points[0].y < nest.branches[$1].points[0].y }.map { ($0, 2.2 * bl) }
         for _ in 0..<count(at: share) { arrive(at: ashore(dice.uniform(0.08, 0.92) * Double(nest.cols))) }
     }
 
@@ -242,6 +254,37 @@ public struct Colony: Sendable {
             return SIMD2(on.x + at - at.rounded(.down), on.y + drop - (Double(k % 2) * 0.85 + 0.5) * deep)
         }
         return (pile, stored)
+    }
+
+    /// The queen as she stands when `share` of the digging is done, with a queen in the colony: half again as long
+    /// as a worker (draw her so), on her room's floor, her antennae moving; nil until her room is long enough.
+    public func queen(at share: Double) -> Ant? {
+        guard court, let throne, reach(throne.room, share) >= 3.5 * bl else { return nil }
+        let on = nest.branches[throne.room].points[Int(throne.at)], floor = wall(from: on, along: SIMD2(0, 1), upTo: 2 * bl)
+        var queen = Ant(id: -1)
+        // (she faces into the room, away from its door, and rides a queen's height above its floor)
+        let far = nest.branches[throne.room].points[min(Int(throne.at) + 4, nest.branches[throne.room].points.count - 1)]
+        (queen.forward, queen.up, queen.placed) = (SIMD2(far.x >= on.x ? 1 : -1, 0), SIMD2(0, -1), true)
+        queen.position = SIMD2(on.x, on.y + floor - (Build.clear * 1.5 * bl + 0.5))
+        queen.feet = (0..<6).map { leg in Ant.Foot(hold: nil, now: SIMD3(Build.foot[leg % 3].x, -Build.clear, (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y)) }
+        queen.feel = (time * 15).rounded(.down) / 15 * 1.3 // (her antennae's clock, fifteen steps a second: whoever draws her places them only then)
+        return queen
+    }
+
+    /// Her brood, as places in the tank: eggs and larvae laid two deep along the floor behind her, four when she
+    /// comes and more as the nest is dug, up to twenty-six; and how big each is, 0.5 to 1 (the eggs are the small ones).
+    public func brood(at share: Double) -> [(at: SIMD2<Double>, size: Double)] {
+        guard court, let throne, let queen = queen(at: share) else { return [] }
+        let points = nest.branches[throne.room].points, back = -queen.forward.x
+        let from = share - (nest.branches[throne.room].opened[min(Int(3.5 * bl), points.count - 1)])
+        let count = min(4 + Int(max(from, 0) * 44), 26)
+        return (0..<count).compactMap { k in
+            let x = queen.position.x + back * (0.85 * bl + Double(k / 2) * 0.24 * bl + Double(k * 37 % 11 - 5) / 5 * 0.05 * bl)
+            guard x > 2, x < Double(nest.cols) - 2 else { return nil }
+            let top = SIMD2(x, queen.position.y), floor = wall(from: top, along: SIMD2(0, 1), upTo: 2.5 * bl)
+            guard floor < 2.5 * bl, !nest.solid(x, top.y, at: share) else { return nil }
+            return (SIMD2(x, top.y + floor - (Double(k % 2) * 0.8 + 0.5) * 0.13 * bl), 0.5 + 0.5 * Double(k * 53 % 7) / 6)
+        }
     }
 
     /// How many ants the colony has when `share` of the digging is done: four on bare sand, all of them at the end.
@@ -433,8 +476,10 @@ public struct Colony: Sendable {
         if !found, roll < 0.5 * activity + 0.3 + 0.45 * max(1 - activity, 0) {
             let rooms = open.filter { nest.branches[$0.branch].room }, places = rooms.isEmpty ? open : rooms
             ant.job = .rest
+            // (where there is a queen, a third of them rest in her room, by her and her brood)
+            let royal = court && queen(at: share) != nil && dice.chance(0.33) ? open.filter { $0.branch == throne?.room } : []
             // (in a room if one has a place free, or else anywhere in the nest; they all stood in the first room)
-            if dice.chance(0.85), let place = standing(in: places) ?? standing(in: open) {
+            if dice.chance(0.85), let place = standing(in: royal) ?? standing(in: places) ?? standing(in: open) {
                 found = plan(&ant, to: place.branch, at: place.at)
             } else { found = plan(&ant, to: -1, at: spare()) }
         }
