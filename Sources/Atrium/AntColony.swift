@@ -75,12 +75,14 @@ final class AntColony: SKScene {
     /// whatever the size, so smaller ants have a bigger nest to dig.
     nonisolated static let antSize = Knob(key: "antcolony.size", label: "Ant size", range: 0...2, standard: 1, section: "Ants",
                                           format: .choice(["Small", "Medium", "Large"]))
-    /// How crowded the grown colony is: at 1, an ant to every 130 square ant lengths of tank, which is 24 on a
-    /// 14-inch display at the middle size and 69 at the small one; and never more than ninety.
+    /// How crowded the grown colony is: at 1, an ant to every 128 square ant lengths of tank, which is 24 on a
+    /// 14-inch display at the middle size and 69 at the small one; and never more than ninety, or three hundred
+    /// of the smallest ants.
     // ponytail: an ant is eighteen sprites, a length of leg each, and each is placed and turned every frame it
-    // walks: ninety ants are 2 ms of a frame's CPU on the largest display. One shader drawing a whole ant would
-    // lift that.
-    nonisolated static let crowd = Knob(key: "antcolony.ants", label: "Colony size", range: 0.5...2, standard: 1, section: "Ants", format: .times)
+    // walks: ninety ants are 2 ms of a frame's CPU on the largest display. Past ninety, which only the smallest
+    // ants reach, each is one sprite wearing one of thirteen pictures of itself in mid-stride (`Style.whole`): its
+    // feet are then no longer planted on the wall it walks, which at 26 pixels an ant cannot be seen.
+    nonisolated static let crowd = Knob(key: "antcolony.ants", label: "Colony size", range: 0.5...4, standard: 1, section: "Ants", format: .times)
     /// How much the ants do. At 1, as built: over half of them walking at any moment, by Dave's rule of lively
     /// over realistic. Lower, more of them rest, and for longer: at 0.3 a third walk and over half stand, which is
     /// near what is measured of real workers (idle 61% of the time). A face that moves is still dug at, and
@@ -248,10 +250,13 @@ final class AntColony: SKScene {
     /// How the ants are drawn: against the gel each is a shape with the light behind it; on sand and in earth it
     /// is a red harvester lit from above, its far legs darker, with a shadow on the pane behind it. `gain` dims
     /// the dim sand's ants with their sand.
-    private struct Style: Equatable {
+    private struct Style: Hashable {
         var lit: Bool, length: Double, gain: Double, soil = false, gel = 0
         /// A queen: painted with a longer, deeper gaster and a heavier chest than a worker's (and drawn half again as long).
         var queen = false
+        /// Drawn as one picture, legs and all, one of thirteen (`body`): for a tank of more ants than can each
+        /// have eighteen sprites placed every frame.
+        var whole = false
 
         func tone(_ r: Double, _ g: Double, _ b: Double, _ by: Double = 1) -> NSColor {
             NSColor(srgbRed: min(r * by * gain / 255, 1), green: min(g * by * gain / 255, 1), blue: min(b * by * gain / 255, 1), alpha: 1)
@@ -280,6 +285,8 @@ final class AntColony: SKScene {
         var light = 4
         /// What the sprite in its jaws is dressed as: a grain, or a seed.
         var cargo = Ant.Cargo.grain
+        /// Drawn as one picture (`Style.whole`): which of the thirteen it wears, the twelve of a stride or the one standing.
+        var frame = 12
         /// How wide each line is drawn, in points: a leg thinner than a pixel is drawn a pixel wide and that much
         /// fainter. Its width and its faintness are set once; only its place, turn and length change.
         let thick: [Double]
@@ -288,11 +295,11 @@ final class AntColony: SKScene {
         init(_ style: Style, pixel: Double) {
             self.style = style
             let leg = style.length < 30 ? [0.034, 0.022] : [0.034, 0.024, 0.016]
-            let wide = ((0..<6).flatMap { _ in leg } + [0.020, 0.017, 0.020, 0.017]).map { $0 * style.length }
+            let wide = style.whole ? [] : ((0..<6).flatMap { _ in leg } + [0.020, 0.017, 0.020, 0.017]).map { $0 * style.length }
             (joints, thick) = (leg.count, wide.map { max($0, pixel) })
             lines = wide.map { _ in SKSpriteNode(texture: AntColony.line) }
             let side = AntColony.side(style.length)
-            body = SKSpriteNode(texture: AntColony.body(style), size: CGSize(width: side, height: side))
+            body = SKSpriteNode(texture: AntColony.body(style, frame: style.whole ? 12 : nil), size: CGSize(width: side, height: side))
             body.zPosition = 1
             shadow = style.lit ? SKSpriteNode(texture: AntColony.body(Style(lit: false, length: style.length, gain: 1)), size: body.size) : nil
             if let shadow {
@@ -322,13 +329,43 @@ final class AntColony: SKScene {
     /// fall on it, a sixteenth of a turn apart, `light` of them round from its head: the lamp is up and to the
     /// left of the tank, not of the ant, so an ant on a wall or a ceiling is lit on the side that faces it. (One
     /// painting, lit from its own back, carried its highlight round with it.) 4 is from above its back.
-    private static func body(_ style: Style, light: Int = 4) -> SKTexture {
-        if let made = bodies.first(where: { $0.style == style && $0.light == light }) { return made.texture }
+    ///
+    /// With a `frame` it is the whole ant, for one drawn as a single picture (`Style.whole`): the body with its legs
+    /// and antennae as they are at that twelfth of a stride on the level, or standing for 12, the far side's
+    /// under the body and the near side's over it, by the gait the colony walks its ants by (`Ant.figure`).
+    private static func body(_ style: Style, light: Int = 4, frame: Int? = nil) -> SKTexture {
+        if let made = bodies[style]?[light * 16 + (frame ?? 15)] { return made }
         let lamp = (x: cos(Double(light) * .pi / 8), y: sin(Double(light) * .pi / 8))
         let side = side(style.length)
         let texture = paint(CGSize(width: side, height: side)) { context in
             context.translateBy(x: side / 2, y: side / 2)
             context.scaleBy(x: style.length, y: style.length)
+            let limbs = frame.map { Ant.figure(walking: $0 < 12 ? Double($0) / 12 : nil).limbs(bodyLength: 1) }
+            /// A leg or an antenna as lines between its joints, each as wide as its share of the body's length, or
+            /// half a point and that much fainter where that is less.
+            func strokes(_ joints: [SIMD2<Double>], _ wide: [Double], _ colour: NSColor) {
+                context.setLineCap(.round)
+                for k in 0..<joints.count - 1 {
+                    let width = wide[min(k, wide.count - 1)] * style.length
+                    context.setStrokeColor(colour.withAlphaComponent(min(width / 0.5, 1)).cgColor)
+                    context.setLineWidth(max(width, 0.5) / style.length)
+                    context.move(to: CGPoint(x: joints[k].x, y: joints[k].y))
+                    context.addLine(to: CGPoint(x: joints[k + 1].x, y: joints[k + 1].y))
+                    context.strokePath()
+                }
+            }
+            if let limbs {
+                for leg in limbs.legs[3...] { strokes([leg[0], leg[1], leg[3]], [0.034, 0.022], style.farLimb) }
+                strokes(limbs.antennae[1], [0.020, 0.017], style.farLimb)
+            }
+            defer {
+                if let limbs {
+                    for leg in limbs.legs[..<3] { strokes([leg[0], leg[1], leg[3]], [0.034, 0.022], style.limb) }
+                    strokes(limbs.antennae[0], [0.020, 0.017], style.limb)
+                }
+            }
+            context.saveGState()
+            defer { context.restoreGState() }
             context.rotate(by: Build.pitch * .pi / 180)
             func blob(_ x: Double, _ y: Double, _ a: Double, _ b: Double, _ tilt: Double, _ colour: NSColor) {
                 context.saveGState()
@@ -366,11 +403,13 @@ final class AntColony: SKScene {
                 context.strokePath()
             }
         }
-        if bodies.count >= 40 { bodies.removeFirst() } // (Brightness makes a new style at each step of its slider)
-        bodies.append((style, light, texture))
+        if bodies[style] == nil, bodies.count >= 8 { bodies.removeAll() } // (Brightness makes a new style at each step of its slider)
+        bodies[style, default: [:]][light * 16 + (frame ?? 15)] = texture
         return texture
     }
-    private static var bodies: [(style: Style, light: Int, texture: SKTexture)] = []
+    /// The bodies painted, by style and then by the lamp's place and the stride's (a lit ant drawn whole has 208
+    /// of them, and three hundred ants ask for one each every few frames).
+    private static var bodies: [Style: [Int: SKTexture]] = [:]
 
     /// A length of leg: a band half the texture's height, so that a sprite twice as high as the leg is wide has
     /// soft sides (a sprite's own edge is not smoothed).
@@ -511,7 +550,7 @@ final class AntColony: SKScene {
         Task.detached(priority: .userInitiated) {
             let nest = Nest(seed: seed, cols: cols, rows: rows, bodyLength: Self.antCells)
             var colony = Colony(nest: nest, most: key.most, seed: seed, share: share)
-            colony.fastForward(180)
+            colony.fastForward(key.most > 90 ? 60 : 180) // (a minute for the largest colonies, whose three would be a second of black)
             landing.arrive(Made(key: key, nest: nest, colony: colony, map: nest.bytes(), heap: nest.heights()))
         }
     }
@@ -542,7 +581,7 @@ final class AntColony: SKScene {
         // (a farm gives way to the next through a picture of itself, `ghost`; through black where there is no view
         // to take one from)
         let room = Double(self.size.width * self.size.height) / (Self.lengths[size] * Self.lengths[size])
-        let wanted = Key(day: now.day, turn: now.turn, size: size, most: min(max(Int((room / 128 * Self.crowd.value).rounded()), 4), 90))
+        let wanted = Key(day: now.day, turn: now.turn, size: size, most: min(max(Int((room / 128 * Self.crowd.value).rounded()), 4), size == 0 ? 300 : 90))
         if key != wanted, baking == nil { bake(wanted, share: share) }
         if let job = baking, let made = job.landing.take(waiting: view == nil) {
             // (the farm on the screen, if there is one, as a picture to fade from: taken before anything of the new one is set)
@@ -666,7 +705,7 @@ final class AntColony: SKScene {
         if swarm.alpha != ants { swarm.alpha = ants }
 
         // The ants and the grains they have dropped, made afresh when the look or the size changes.
-        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick >= 4, gel: colour)
+        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick >= 4, gel: colour, whole: key.most > 90)
         if style != wantedStyle {
             swarm.removeAllChildren()
             (figures, crumbs, grains, laid, queen, brood, hatched, style) = ([], [], [], (-1, -1), nil, [], -1, wantedStyle)
@@ -756,6 +795,10 @@ final class AntColony: SKScene {
         let still = figure.stood.map { $0.at == stance.0 && $0.facing == stance.1 && $0.turn == stance.2 && $0.claws == stance.3 } ?? false
         if still, figure.felt == ant.feel, figure.held == ant.carrying { return }
         defer { (figure.stood, figure.felt, figure.held) = (stance, ant.feel, ant.carrying) }
+        if still, figure.style.whole { // (its antennae are in its picture)
+            if figure.held != ant.carrying { figure.grain.isHidden = !ant.carrying }
+            return
+        }
         if still { // only its antennae, or the grain it has just dropped or taken up
             if figure.held != ant.carrying {
                 figure.grain.isHidden = !ant.carrying
@@ -775,11 +818,12 @@ final class AntColony: SKScene {
             let turned = atan2(forward.dy, forward.dx), flipped: CGFloat = left * (ant.flat < 0 ? -1 : 1)
             let lamp = CGVector(dx: -0.5 * cos(turned) + 0.86 * sin(turned), dy: (0.5 * sin(turned) + 0.86 * cos(turned)) * flipped)
             let light = (Int((atan2(lamp.dy, lamp.dx) / (.pi / 8)).rounded()) + 16) % 16
-            if figure.light != light {
+            if figure.light != light, !figure.style.whole {
                 figure.body.texture = Self.body(figure.style, light: light)
                 figure.light = light
             }
-        }
+            if figure.style.whole { stride(figure, ant, light: light) }
+        } else if figure.style.whole { stride(figure, ant, light: 4) }
         // (end on it is a third as long as it is from the side; rolled over it is as thick seen from above)
         // (each scale is set only when it changes, which is only while it turns about or rolls: a set costs a KVO notice)
         let xScale = max(cos(ant.yaw), 0.3), yScale = left * (ant.flat < 0 ? -1 : 1) * max(abs(ant.flat), 0.85)
@@ -805,12 +849,21 @@ final class AntColony: SKScene {
             if ant.cargo == .seed { figure.grain.zRotation = figure.body.zRotation + .pi / 2 } // (held across its jaws)
         }
 
-        // Its legs and its antennae.
+        // Its legs and its antennae, unless they are in its picture.
+        guard !figure.style.whole else { return }
         let limbs = ant.limbs(bodyLength: bodyLength)
         var next = 0
         for leg in limbs.legs { draw(figure, figure.joints == 3 ? leg : [leg[0], leg[1], leg[3]], &next) }
         next = 6 * figure.joints
         for antenna in limbs.antennae { draw(figure, antenna, &next) }
+    }
+
+    /// Dresses an ant that is one picture in the one for where it is in its stride, or the one standing, lit as `light`.
+    private func stride(_ figure: Figure, _ ant: Ant, light: Int) {
+        let frame = ant.state == .walk ? min(Int(ant.stride * 12), 11) : 12
+        guard figure.frame != frame || figure.light != light else { return }
+        figure.body.texture = Self.body(figure.style, light: light, frame: frame)
+        (figure.frame, figure.light) = (frame, light)
     }
 
     /// Puts a figure's next lines along a leg or an antenna, a line between each joint and the next.

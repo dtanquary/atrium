@@ -97,6 +97,26 @@ public struct Ant: Sendable {
         return (legs, antennae(bodyLength: bl))
     }
 
+    /// How far through a stride it is, 0 to 1: for whoever draws its legs from a set of pictures (`figure`).
+    public var stride: Double { phase }
+
+    /// An ant walking on the level, `phase` of the way through a stride, or standing where that is nil: a body
+    /// length long, its middle at the origin, facing +x with +y up, so that `limbs(bodyLength: 1)` is its legs and
+    /// antennae as a picture of it wants them. The gait is the one `Colony` walks its ants by.
+    public static func figure(walking phase: Double?) -> Ant {
+        var ant = Ant(id: -1)
+        (ant.forward, ant.up, ant.placed, ant.feel) = (SIMD2(1, 0), SIMD2(0, 1), true, 2 * .pi * (phase ?? 0.3))
+        let stride = Build.stride(at: 1), duty = Build.duty(at: 1), reach = stride * duty
+        ant.feet = (0..<6).map { leg in
+            let rest = Build.foot[leg % 3], side = leg < 3 ? 1.0 : -1.0
+            guard let phase else { return Foot(hold: nil, now: SIMD3(rest.x, -Build.clear, side * rest.y)) }
+            let p = (phase + Build.offsets[leg] + 1).truncatingRemainder(dividingBy: 1), q = (p - duty) / (1 - duty)
+            return Foot(hold: nil, now: p < duty ? SIMD3(rest.x + reach * (0.5 - p / duty), -Build.clear, side * rest.y)
+                                                 : SIMD3(rest.x - reach / 2 + reach * q * q * (3 - 2 * q), -Build.clear + Build.lift * sin(.pi * q), side * rest.y))
+        }
+        return ant
+    }
+
     /// Its antennae alone, as `limbs` gives them: for an ant that stands as it did, whose legs need no placing.
     public func antennae(bodyLength bl: Double) -> [[SIMD2<Double>]] {
         let root = (x: Build.head.x + 0.07, y: Build.head.y + 0.045 - nod)
