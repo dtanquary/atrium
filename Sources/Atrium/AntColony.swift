@@ -260,12 +260,16 @@ final class AntColony: SKScene {
         let lines: [SKSpriteNode], joints: Int
         /// Its antennae's clock and whether it carried a grain, when they were last placed.
         var felt = -1.0, held: Bool?
+        /// How it is drawn, and which of the sixteen ways its body is painted as lit from (`body`): from above, to begin with.
+        let style: Style
+        var light = 4
         /// How wide each line is drawn, in points: a leg thinner than a pixel is drawn a pixel wide and that much
         /// fainter. Its width and its faintness are set once; only its place, turn and length change.
         let thick: [Double]
         var stood: (at: SIMD2<Double>, facing: SIMD2<Double>, turn: SIMD3<Double>, claws: [SIMD3<Double>])?
 
         init(_ style: Style, pixel: Double) {
+            self.style = style
             let leg = style.length < 30 ? [0.034, 0.022] : [0.034, 0.024, 0.016]
             let wide = ((0..<6).flatMap { _ in leg } + [0.020, 0.017, 0.020, 0.017]).map { $0 * style.length }
             (joints, thick) = (leg.count, wide.map { max($0, pixel) })
@@ -297,9 +301,13 @@ final class AntColony: SKScene {
     /// The body from the side, head to the right and feet down, its middle at the middle of its square: gaster,
     /// the two nodes of the waist, mesosoma, head and jaws (`Build`), carried nose up. Against the gel it is flat
     /// and dark; on sand each part is dark below, its own red, lighter above and glinting, with the gaster's
-    /// bands and an eye. Painted once for each style.
-    private static func body(_ style: Style) -> SKTexture {
-        if let made = bodies.first(where: { $0.style == style }) { return made.texture }
+    /// bands and an eye. Painted once for each style, and for a lit one once for each of sixteen ways the light may
+    /// fall on it, a sixteenth of a turn apart, `light` of them round from its head: the lamp is up and to the
+    /// left of the tank, not of the ant, so an ant on a wall or a ceiling is lit on the side that faces it. (One
+    /// painting, lit from its own back, carried its highlight round with it.) 4 is from above its back.
+    private static func body(_ style: Style, light: Int = 4) -> SKTexture {
+        if let made = bodies.first(where: { $0.style == style && $0.light == light }) { return made.texture }
+        let lamp = (x: cos(Double(light) * .pi / 8), y: sin(Double(light) * .pi / 8))
         let side = side(style.length)
         let texture = paint(CGSize(width: side, height: side)) { context in
             context.translateBy(x: side / 2, y: side / 2)
@@ -315,10 +323,12 @@ final class AntColony: SKScene {
             }
             func part(_ x: Double, _ y: Double, _ a: Double, _ b: Double, _ tilt: Double, _ rgb: (Double, Double, Double)) {
                 guard style.lit else { blob(x, y, a, b, tilt, style.tone(5, 9, 16)); return }
+                // (each lighter blob sits toward the lamp inside the last, narrower along the lamp's way than across it)
+                let (lx, ly, across, along) = (lamp.x, lamp.y, lamp.y * lamp.y, lamp.x * lamp.x)
                 blob(x, y, a, b, tilt, style.tone(rgb.0, rgb.1, rgb.2, 0.5))
-                blob(x, y + 0.18 * b, 0.94 * a, 0.80 * b, tilt, style.tone(rgb.0, rgb.1, rgb.2, 0.82))
-                blob(x + 0.04 * a, y + 0.44 * b, 0.70 * a, 0.44 * b, tilt, style.tone(rgb.0, rgb.1, rgb.2, 1.08))
-                blob(x + 0.16 * a, y + 0.62 * b, 0.28 * a, 0.13 * b, tilt, style.tone(236, 196, 150).withAlphaComponent(0.5))
+                blob(x + 0.18 * a * lx, y + 0.18 * b * ly, (0.94 - 0.14 * along) * a, (0.94 - 0.14 * across) * b, tilt, style.tone(rgb.0, rgb.1, rgb.2, 0.82))
+                blob(x + (0.04 * across + 0.44 * lx) * a, y + 0.44 * b * ly, (0.70 - 0.26 * along) * a, (0.70 - 0.26 * across) * b, tilt, style.tone(rgb.0, rgb.1, rgb.2, 1.08))
+                blob(x + (0.16 * across + 0.62 * lx) * a, y + 0.62 * b * ly, (0.28 - 0.15 * along) * a, (0.28 - 0.15 * across) * b, tilt, style.tone(236, 196, 150).withAlphaComponent(0.5))
             }
             // (measured off a harvester ant in a toy farm: its mesosoma and head, and its darker gaster)
             let (red, dark) = ((150.0, 72.0, 30.0), (122.0, 54.0, 24.0))
@@ -338,11 +348,11 @@ final class AntColony: SKScene {
                 context.strokePath()
             }
         }
-        if bodies.count >= 8 { bodies.removeFirst() } // (Brightness makes a new style at each step of its slider)
-        bodies.append((style, texture))
+        if bodies.count >= 40 { bodies.removeFirst() } // (Brightness makes a new style at each step of its slider)
+        bodies.append((style, light, texture))
         return texture
     }
-    private static var bodies: [(style: Style, texture: SKTexture)] = []
+    private static var bodies: [(style: Style, light: Int, texture: SKTexture)] = []
 
     /// A length of leg: a band half the texture's height, so that a sprite twice as high as the leg is wide has
     /// soft sides (a sprite's own edge is not smoothed).
@@ -623,6 +633,17 @@ final class AntColony: SKScene {
         let left: CGFloat = forward.dx * up.dy - forward.dy * up.dx >= 0 ? 1 : -1 // whether up is to the left of the way it faces
         figure.body.position = point(ant.position)
         figure.body.zRotation = atan2(forward.dy, forward.dx) - left * 3 * ant.nod
+        if figure.style.lit {
+            // (the lamp is up and to the left of the tank: which way that is for a body turned and, on a wall to
+            // its other side, drawn flipped; a sixteenth of a turn of the lamp moves a highlight under a pixel)
+            let turned = atan2(forward.dy, forward.dx), flipped: CGFloat = left * (ant.flat < 0 ? -1 : 1)
+            let lamp = CGVector(dx: -0.5 * cos(turned) + 0.86 * sin(turned), dy: (0.5 * sin(turned) + 0.86 * cos(turned)) * flipped)
+            let light = (Int((atan2(lamp.dy, lamp.dx) / (.pi / 8)).rounded()) + 16) % 16
+            if figure.light != light {
+                figure.body.texture = Self.body(figure.style, light: light)
+                figure.light = light
+            }
+        }
         // (end on it is a third as long as it is from the side; rolled over it is as thick seen from above)
         // (each scale is set only when it changes, which is only while it turns about or rolls: a set costs a KVO notice)
         let xScale = max(cos(ant.yaw), 0.3), yScale = left * (ant.flat < 0 ? -1 : 1) * max(abs(ant.flat), 0.85)
