@@ -134,12 +134,22 @@ final class Etching: SKScene, BatteryPaced {
     /// How many times faster than a careful hand: at 1 the stylus crosses a fortieth of the screen's width a
     /// second as it draws and a picture takes up to an hour and a half (three, fine; four for the one that is
     /// fine only); at the top the longest is done in about four minutes.
-    nonisolated static let speed = Knob(key: "etching.speed", label: "Speed", range: 1...60, standard: 1, section: "Pace", format: .times)
+    nonisolated static let speed = Knob(key: "etching.speed", label: "Speed", range: 1...60, standard: 1, section: "Pace", format: .times,
+                                        hiddenWhen: "etching.pace", hiddenAt: 1)
+    /// What sets the pace: the Speed slider, each picture taking its own time and then giving way to the next; or the
+    /// day, one picture a day (`Day`), begun at sunrise where the Mac is and finished at sunset, to stand through the
+    /// night. The day's picture goes by the date (`dayPicture`). Speed, the hold and the next switch are the slider's
+    /// pace's, and are not listed under the day's.
+    nonisolated static let pacing = Knob(key: "etching.pace", label: "Pace", range: 0...1, standard: 0, section: "Pace", format: .choice(["By the Speed slider", "One picture a day"]))
+    /// Whether the cycle's clock stands still while no display shows the wallpaper (covered, asleep, held on its
+    /// frame), so that no picture is drawn unseen. Off unless turned on: as it comes the drawing goes by the wall clock.
+    nonisolated static let seen = Knob(key: "etching.seen", label: "Draw only while I can see it", range: 0...1, standard: 0, section: "Pace", format: .toggle,
+                                       hiddenWhen: "etching.pace", hiddenAt: 1)
     /// How long a finished picture is left to be looked at before it clears, whatever the Speed: one of `holds`.
     /// The two longest came with the review of 2026-11-23: at 30 seconds a picture an hour in the drawing is on
     /// show finished for under a hundredth of its time. Stored by place, so they are the last.
     nonisolated static let hold = Knob(key: "etching.hold", label: "Hold when finished", range: 0...5, standard: 1, section: "Pace",
-                                       format: .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]))
+                                       format: .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]), hiddenWhen: "etching.pace", hiddenAt: 1)
     /// The seconds each of that menu's picks stands for, and the picked one's.
     nonisolated static let holds = [10.0, 30, 60, 300, 900, 3600]
     private static var rest: Double { holds[Int(hold.value)] }
@@ -190,7 +200,7 @@ final class Etching: SKScene, BatteryPaced {
     /// come back; and the least seconds from one replay to the next, so that going from window to window does not
     /// play it each time.
     static let replaying = 3.0, away = 30.0, between = 300.0
-    nonisolated static let knobs = [picture, from, detail, fill, caption, speed, hold, ending, replay, surface, screen, wet]
+    nonisolated static let knobs = [picture, from, detail, fill, caption, pacing, speed, hold, seen, ending, replay, surface, screen, wet]
 
     /// A surface to draw on, in its light tone and its dark one: the bare ground and the line gone over (sRGB, as
     /// shares of 255), and the ground's tooth (`source`): a pixel's own noise and the soft tooth, each as one
@@ -383,6 +393,71 @@ final class Etching: SKScene, BatteryPaced {
         }
     }
 
+    /// A day of One picture a day: its number, the days since the reference date by the Mac's calendar, and the
+    /// wall-clock moments of its sunrise and sunset where the Mac is. The picture is begun at sunrise and drawn evenly
+    /// until sunset; finished, it stands through the night, and clears in the twelve seconds before the next sunrise.
+    struct Day: Equatable {
+        var number: Int, dawn: Double, dusk: Double
+        var span: Double { max(dusk - dawn, 1) }
+
+        /// The moment at `wall`, somewhere in this day, given each day's picture by its number.
+        func moment(at wall: Double, picture: (Int) -> Int) -> Cycle.Moment {
+            guard wall >= dawn else { // yesterday's still, until it clears for today's
+                let cleared = min(max((wall - dawn + Cycle.clearing) / Cycle.clearing, 0), 1)
+                return .init(picture: picture(number - 1), before: picture(number - 2), drawn: 1, cleared: cleared, following: cleared > 0 ? picture(number) : nil)
+            }
+            return .init(picture: picture(number), before: picture(number - 1), drawn: min((wall - dawn) / span, 1), cleared: 0, following: nil)
+        }
+    }
+    /// The picture of the day numbered `number`, among `choices`: by the date alone, so the same on every Mac with the
+    /// same settings, and every one of them before any comes again. The days go in passes of as many days as there
+    /// are choices, each pass in an order shuffled by its own number; one that would begin on the picture the last
+    /// ended on begins on its second.
+    nonisolated static func dayPicture(_ number: Int, among choices: [Int]) -> Int {
+        guard choices.count > 2 else { return choices.isEmpty ? 0 : choices[abs(number) % choices.count] }
+        func order(_ pass: Int) -> [Int] {
+            var seed = UInt64(bitPattern: Int64(pass)) &* 0x9E37_79B9_7F4A_7C15 &+ 0x2545_F491_4F6C_DD1D, dealt = choices
+            for i in stride(from: dealt.count - 1, to: 0, by: -1) { // SplitMix64, as `LineRoute.grain` has it
+                seed &+= 0x9E37_79B9_7F4A_7C15
+                var z = seed
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                dealt.swapAt(i, Int((z ^ (z >> 31)) % UInt64(i + 1)))
+            }
+            return dealt
+        }
+        let pass = Int((Double(number) / Double(choices.count)).rounded(.down))
+        var mine = order(pass)
+        if mine[0] == order(pass - 1)[choices.count - 1] { mine.swapAt(0, 1) }
+        return mine[number - pass * choices.count]
+    }
+    /// The day `wall` is in, with its sunrise and sunset: where the Sun crosses 0.833° below the horizon, looked for
+    /// every five minutes from midnight and placed between two looks. Where it never does both (a polar summer or
+    /// winter, or a test's fixed Sun), six in the morning and eight in the evening. Worked out again every ten minutes.
+    private static var today: (day: Day, at: Double)?
+    static func day(at wall: Double) -> Day {
+        let date = Date(timeIntervalSinceReferenceDate: wall), midnight = Calendar.current.startOfDay(for: date).timeIntervalSinceReferenceDate
+        let number = Int(((midnight + Double(TimeZone.current.secondsFromGMT(for: date))) / 86400).rounded())
+        if let today, today.day.number == number, abs(wall - today.at) < 600 { return today.day }
+        var (dawn, dusk, was): (Double?, Double?, Double) = (nil, nil, sun(at: midnight))
+        for step in 1...288 {
+            let at = midnight + Double(step) * 300, now = sun(at: at), crossed = at - 300 * (now + 0.833) / (now - was)
+            if was < -0.833, now >= -0.833, dawn == nil { dawn = crossed }
+            if was >= -0.833, now < -0.833, dawn != nil, dusk == nil { dusk = crossed }
+            was = now
+        }
+        let day = if let dawn, let dusk, dusk - dawn > 3600 { Day(number: number, dawn: dawn, dusk: dusk) } else { Day(number: number, dawn: midnight + 6 * 3600, dusk: midnight + 20 * 3600) }
+        today = (day, wall)
+        return day
+    }
+    /// The Speed the stylus goes at for a picture `seconds` long at speed 1: the slider's, or under One picture a day
+    /// whatever fits the picture between sunrise and sunset.
+    private static func going(_ seconds: Double, at wall: Double) -> Double { pacing.value > 0.5 ? max(seconds, 1) / day(at: wall).span : speed.value }
+
+    /// The wall-clock moment a copy of the scene last asked for the cycle's moment, and when that was last saved
+    /// (`etching.seenAt`, every fifteen seconds while Draw only while I can see it is on, for a relaunch).
+    private static var seenAt: Double?, seenSaved = 0.0
+
     /// The one cycle every copy of the scene follows, the Detail menu's pick it was last worked out for, and what of
     /// it was last saved.
     private static var cycle: Cycle?, detailed: Int?, saved: (picture: Int, before: Int?, began: Double) = (-1, nil, .nan), status = ""
@@ -393,6 +468,17 @@ final class Etching: SKScene, BatteryPaced {
         let speed = Self.speed.value, pick = Int(Self.picture.value), defaults = UserDefaults.standard
         let detail = Int(Self.detail.value), seconds = Self.seconds[detail]
         func place(_ key: String) -> Int? { defaults.string(forKey: key).flatMap { file in pictures.firstIndex { $0.file == file } } }
+        func tell(_ moment: Cycle.Moment) -> Cycle.Moment {
+            if told(moment) != status { // (a hundred and two lines to a picture)
+                status = told(moment)
+                defaults.set(status, forKey: "etching.status")
+            }
+            return moment
+        }
+        if pacing.value > 0.5 { // one picture a day: by the date and the Sun alone, with nothing kept
+            let open = choices(detail: detail, from: Int(from.value))
+            return tell(day(at: wall).moment(at: wall) { pick > 0 ? pick - 1 : dayPicture($0, among: open) })
+        }
         // Random deals from a deck, kept by the pictures' files (`etching.deck`, 83 short names at the most).
         func another(than picture: Int) -> Int {
             var deck = (defaults.string(forKey: "etching.deck") ?? "").split(separator: ",").compactMap { file in pictures.firstIndex { $0.file == file } }
@@ -407,6 +493,15 @@ final class Etching: SKScene, BatteryPaced {
                 cycle = Cycle(picture: pick > 0 ? pick - 1 : another(than: -1), before: nil, began: wall, paced: speed, rested: rest, following: nil, picked: pick)
             }
         }
+        // Draw only while I can see it: the time since a copy of the scene last asked, if more than a frame or two
+        // (every display covered or asleep, or the app not running), is time the picture was not seen, and comes off.
+        if seen.value > 0.5 {
+            if let last = seenAt ?? defaults.object(forKey: "etching.seenAt") as? Double, wall - last > 2 { cycle!.began += wall - last }
+            if wall - seenSaved > 15 { (seenSaved, _) = (wall, defaults.set(wall, forKey: "etching.seenAt")) }
+        } else if seenSaved != 0 {
+            (seenSaved, _) = (0, defaults.removeObject(forKey: "etching.seenAt"))
+        }
+        seenAt = wall
         if let was = detailed, was != detail { cycle!.stretch(at: wall, from: Self.seconds[was][cycle!.picture], to: seconds[cycle!.picture]) }
         detailed = detail
         let moment = cycle!.moment(at: wall, speed: speed, rest: rest, pick: pick, seconds: seconds, another: another)
@@ -416,11 +511,7 @@ final class Etching: SKScene, BatteryPaced {
             defaults.set(cycle!.before.map { pictures[$0].file } ?? "", forKey: "etching.before")
             defaults.set(cycle!.began, forKey: "etching.began")
         }
-        if told(moment) != status { // (a hundred and two lines to a picture)
-            status = told(moment)
-            defaults.set(status, forKey: "etching.status")
-        }
-        return moment
+        return tell(moment)
     }
 
     /// A stamped route, handed from the thread that made it to the scene's next frame.
@@ -570,7 +661,7 @@ final class Etching: SKScene, BatteryPaced {
 
     /// Asks where the Mac is, once, and only while the Screen follows the Sun: the first time, macOS asks leave.
     private func locate() {
-        guard !located, view != nil, Self.screen.value > 2.5 else { return }
+        guard !located, view != nil, Self.screen.value > 2.5 || Self.pacing.value > 0.5 else { return }
         located = true
         Location.shared.start()
     }
@@ -658,6 +749,8 @@ final class Etching: SKScene, BatteryPaced {
                         following: asked.cleared > 0 ? (picture + 2) % count : nil, picked: pick)
         }
         let moment = own?.moment(at: wall, speed: speed, rest: rest, pick: pick, seconds: seconds) { ($0 + 1) % Self.pictures.count } ?? Self.moment(at: wall)
+        let going = own == nil ? Self.going(seconds[moment.picture], at: wall) : speed // (the day's pace, under One picture a day)
+        if Self.pacing.value > 0.5 { locate() }
 
         // The textures for this moment, and, once the picture is clearing, the ones for the picture to follow, so
         // that it can begin on the frame the clearing ends.
@@ -699,7 +792,7 @@ final class Etching: SKScene, BatteryPaced {
         let unravel = Self.ending.value > 0.5
         if unravel, moment.cleared > 0 { drawn *= 1 - simd_smoothstep(0, 1, moment.cleared) }
         let moving = replayFrom != nil || unravel && moment.cleared > 0 || easing || wall - (shownAt ?? -.infinity) < 0.5 || hiddenAt != nil
-        (batteryRate, mainsRate) = Self.rates(speed: speed, drawn: moment.drawn, cleared: moment.cleared, moving: moving)
+        (batteryRate, mainsRate) = Self.rates(speed: going, drawn: moment.drawn, cleared: moment.cleared, moving: moving)
         if !bare { // (a picture fading out keeps the moment it stood at)
             clock.floatValue = Float(drawn * LineRoute.end / 256)
             clear.floatValue = unravel ? 0 : Float(moment.cleared)
@@ -707,7 +800,7 @@ final class Etching: SKScene, BatteryPaced {
             stoodCleared = moment.cleared
             // (a glowing trace's newest line is its brightest, whatever Wet ink says, and stays so twice as long)
             let glows = Double(look.vectorFloat4Value.w), wetFor = max(Self.wet.value > 0.5 ? Self.drying : 0, glows * Self.drying * 2)
-            wetness.floatValue = Float(wetFor * speed / max(seconds[moment.picture], 1) * LineRoute.end / 256)
+            wetness.floatValue = Float(wetFor * going / max(seconds[moment.picture], 1) * LineRoute.end / 256)
         }
         show.floatValue = bare ? Float(1 - min(max((wall - (hiddenAt ?? -.infinity)) / 0.25, 0), 1))
             : replayFrom != nil ? 1 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))

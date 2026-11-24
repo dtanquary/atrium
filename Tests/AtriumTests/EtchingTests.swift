@@ -223,6 +223,31 @@ import Testing
     }
 }
 
+/// One picture a day: before sunrise yesterday's stands finished, and clears in the twelve seconds before it; from
+/// sunrise the day's is drawn evenly, a quarter by a quarter of the way to sunset, and stands finished after. The
+/// day's picture goes by its number alone: each pass of as many days as there are pictures has every one, and no two
+/// days running have the same. Today has a sunrise before its sunset, and tomorrow is the next number. And Draw
+/// only while I can see it is the cycle's clock set on by the time away: the picture is as far along as it was.
+@MainActor @Test func etchingDrawsAPictureADay() {
+    let day = Etching.Day(number: 9460, dawn: 100_000, dusk: 140_000)
+    func at(_ wall: Double) -> Etching.Cycle.Moment { day.moment(at: wall) { $0 % 7 } }
+    #expect(at(99_000) == .init(picture: 9459 % 7, before: 9458 % 7, drawn: 1, cleared: 0, following: nil))
+    #expect(at(99_994) == .init(picture: 9459 % 7, before: 9458 % 7, drawn: 1, cleared: 0.5, following: 9460 % 7))
+    #expect(at(110_000) == .init(picture: 9460 % 7, before: 9459 % 7, drawn: 0.25, cleared: 0, following: nil) && at(150_000).drawn == 1 && at(150_000).cleared == 0)
+    let all = Etching.choices(detail: 2), first = all.count * 108, days = (first..<first + all.count * 5).map { Etching.dayPicture($0, among: all) }
+    #expect((0..<5).allSatisfy { Set(days[$0 * all.count..<($0 + 1) * all.count]) == Set(all) } && zip(days, days.dropFirst()).allSatisfy { $0 != $1 })
+    #expect(Etching.dayPicture(first + 3, among: all) == days[3] && Etching.dayPicture(5, among: [4]) == 4 && [0, 1].contains(Etching.dayPicture(5, among: [0, 1])))
+    let wall = Date.timeIntervalSinceReferenceDate, today = Etching.day(at: wall)
+    #expect(today.dawn < today.dusk && today.span > 3600 && today.span < 86_400 && abs(today.dawn - wall) < 86_400 && Etching.day(at: wall + 86_400).number == today.number + 1)
+    #expect(Etching.pacing.format == .choice(["By the Speed slider", "One picture a day"]) && Etching.pacing.standard == 0 && Etching.seen.standard == 0)
+    #expect([Etching.speed, Etching.hold, Etching.seen].allSatisfy { $0.hiddenWhen == Etching.pacing.key && $0.hiddenAt == 1 })
+    var cycle = Etching.Cycle(picture: 0, before: nil, began: 0, paced: 1, rested: 30, following: nil, picked: 0)
+    func moment(_ wall: Double) -> Etching.Cycle.Moment { cycle.moment(at: wall, speed: 1, rest: 30, pick: 0, seconds: [4000, 4000], another: { 1 - $0 }) }
+    let was = moment(1000)
+    cycle.began += 7200 // two hours unseen
+    #expect(moment(8200) == was && was.drawn == 0.25)
+}
+
 /// The frames a second the picture asks for: at Speed 1, 20 on battery and 30 on mains power while the line is
 /// drawn; all there are at Speed 2 and up on battery, 60 on mains to Speed 3 and all above; 10 for a finished picture
 /// resting, 10 and 30 through the fade of its clearing; and none held back while anything moves faster. A scene in
@@ -649,7 +674,7 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
     #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder", "Copper Plate", "Slate", "Drafting Film", "Phosphor"]) && Etching.surface.range == 0...7 && Etching.surface.standard == 0)
-    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Caption", "Speed", "Hold when finished", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
+    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Caption", "Pace", "Speed", "Hold when finished", "Draw only while I can see it", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
         for dark in [false, true] {
