@@ -671,7 +671,8 @@ final class AntColony: SKScene {
     private static let gelLook = """
             float lamps = exp(-sq((x - 0.13) / 0.10)) + exp(-sq((x - 0.37) / 0.10)) + exp(-sq((x - 0.62) / 0.10)) + exp(-sq((x - 0.87) / 0.10));
             float d = clamp((cell.y - ground) / (u_cells.y - ground), 0.0, 1.0);
-            float glow = (0.40 + 0.46 * pow(d, 1.5) + 0.78 * lamps * pow(d, 2.4)) * (1.0 + 0.05 * slow.b + 0.03 * slow.r);
+    \(gelShafts)
+            float glow = (0.40 + 0.46 * pow(d, 1.5) + 0.78 * lamps * pow(d, 2.4)) * (1.0 + 0.05 * shaft.b + 0.03 * shaft.r);
 
             // The gel, with the light gathered beside a tunnel, and its bubbles: one to a square in six, a dark ring
             // with a glint on the lamps' side.
@@ -706,6 +707,13 @@ final class AntColony: SKScene {
             colour += 0.010 * exp(-sq((x - 0.30 - 0.38 * down) / 0.06)) * vec3(0.784, 0.882, 1.0); // a reflection in the glass
     """
 
+    /// How the gel's light varies from place to place: the slow blots drawn ten times as tall as they are wide, so
+    /// that they are faint shafts of the lamps' light coming up through clear gel. (Drawn round, they were clouds,
+    /// and the gel looked foggy.)
+    private static let gelShafts = """
+            vec4 shaft = (texture2D(u_grain, fract(vec2(g.x / 3072.0, g.y / 30720.0))) - 0.5) * 6.0;
+    """
+
     /// What is dug in the gels, lying on top as crumbs: each a pale bead of gel lit from the lamps below, a few with
     /// a glint, brighter toward the heap's surface where the glow reaches, with a dark gap round it; at the heap's
     /// edge the gap is the air, so the crumbs on top stand out one by one.
@@ -724,6 +732,7 @@ final class AntColony: SKScene {
     private static let brightGelLook = """
             // The lamps in the base: their light through the gel, and the bloom over each, a hot core with rays.
             float d = clamp((cell.y - ground) / (u_cells.y - ground), 0.0, 1.0), lamps = 0.0, cores = 0.0, bloom = 0.0;
+    \(gelShafts)
             for (int k = 0; k < 4; k++) {
                 float across = x - 0.13 - 0.2467 * float(k), slant = across / (1.12 - d);
                 float lamp = exp(-sq(across / 0.10)), core = exp(-sq(across / 0.040));
@@ -732,7 +741,7 @@ final class AntColony: SKScene {
                 cores += core;
                 bloom += (0.70 * lamp * pow(d, 2.2) + 1.1 * core * pow(d, 4.5)) * rays;
             }
-            float glow = (0.46 + 0.48 * pow(d, 1.5) + 0.60 * lamps * pow(d, 2.4)) * (1.0 + 0.05 * slow.b + 0.03 * slow.r);
+            float glow = (0.46 + 0.48 * pow(d, 1.5) + 0.60 * lamps * pow(d, 2.4)) * (1.0 + 0.05 * shaft.b + 0.03 * shaft.r);
 
             // The gel, bluer and brighter in the bloom, with the light gathered beside a tunnel, and its bubbles:
             // one to a square in four, a dark ring with a glint on the lamps' side.
