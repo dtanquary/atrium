@@ -24,6 +24,13 @@ import Testing
         #expect(abs(Double(open) / Double(nest.dug) - share) < 0.01, "at \(share), \(open) cells are dug of \(nest.dug)")
     }
     #expect(Nest.faces(at: 0.02) == 1 && Nest.faces(at: 0.1) == 2 && Nest.faces(at: 1) == 8)
+    // Quieter at Night: all of Activity by day, under half of it from ten at night until six.
+    var chicago = Calendar(identifier: .gregorian)
+    chicago.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+    func nightly(_ hour: Int, _ minute: Int = 0) -> Double {
+        AntColony.nightly(at: chicago.date(from: DateComponents(year: 2026, month: 10, day: 12, hour: hour, minute: minute))!.timeIntervalSinceReferenceDate, calendar: chicago)
+    }
+    #expect(nightly(6) == 1 && nightly(14) == 1 && nightly(21) == 1 && abs(nightly(21, 30) - 0.725) < 1e-9 && abs(nightly(22) - 0.45) < 1e-9 && abs(nightly(3) - 0.45) < 1e-9)
     #expect(nest.branches.count { $0.parent < 0 && $0.opened[0] <= 0.05 } == 1, "more than one shaft begun in the first twentieth")
     // Tunnels a little over an ant wide once dug, measured straight across them every few cells away from their
     // ends (half again as wide before 2026-11-15), and a dozen or so rooms, not twenty.

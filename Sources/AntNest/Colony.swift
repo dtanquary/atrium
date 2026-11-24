@@ -357,7 +357,8 @@ public struct Colony: Sendable {
             ant.job = .dig(face.branch)
             found = plan(&ant, to: face.branch, at: max(face.at - (0.8 + 1.2 * Double(bare != nil ? 0 : max(busy[face.branch, default: 1], 1))) * bl, 0))
         }
-        if !found, roll < 0.5 * activity + 0.3 {
+        // (with less to do, `activity` under 1, more of them rest, and fewer wander)
+        if !found, roll < 0.5 * activity + 0.3 + 0.45 * max(1 - activity, 0) {
             let rooms = open.filter { nest.branches[$0.branch].room }, places = rooms.isEmpty ? open : rooms
             ant.job = .rest
             // (in a room if one has a place free, or else anywhere in the nest; they all stood in the first room)

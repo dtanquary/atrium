@@ -159,6 +159,8 @@ Dave asked for a review of the whole wallpaper on 2026-11-23 (its findings are a
   - *The catch-up after a gap runs on another thread.* When the desktop is uncovered or the display wakes, the ants are moved on by up to two minutes in one go; that was inside `update`, 40 ms for the standard colony and 176 ms for ninety ants (an optimised build of the model alone), holding the first frames and the menu. It is handed back through a `Landing` as a baked nest is, and the ants stand as they were for the frame or two it takes. The render tests wait for it, so their pictures are as they were.
   - *The battery's frame rate follows Ant size* (`BatteryPaced`). At 20 frames a second the fastest ant, 1.75 lengths a second, steps 2.3 pixels at Small, 3.9 at Medium and 6.3 at Large, which shows. Small asks for 15 (3.0 pixels, and a quarter fewer frames), Medium 20 as before, Large 30, the battery's own rate (4.2 pixels).
   - *An ant that stands as it did is not touched.* 47% of ants are not walking at any moment, and one standing still had its body, shadow and grain placed again where they were, its legs worked out and thrown away, and its four antenna lines moved: 16 to 18 property sets a frame for an antenna tip that moves a seventh of a pixel. `pose` now returns at once for it, and its antennae's clock goes on every fourth sixtieth of a second, four at a time (in `Colony`, by its own count of sixtieths, so the picture is still the same at 15, 30 and 60 frames a second, to the byte). The render test's CPU for 88 Small ants went from 1.43 ms a frame to 1.33 and 1.36; at the standard colony it is within the test's noise.
+- **Activity**, 0.3× to 1× (the doc's own next idea). `Colony.activity` was there and nothing set it; as written, less of it sent more ants wandering, so with less to do more of them now rest. Measured over six hours of the model (two nests at three hours of their days): at 1, 54% of ants walking, 13% resting in a room and 12% stopped; at 0.75, 48, 20 and 11; at 0.5, 43, 30 and 10; at 0.3, 32, 46 and 8, which is near the 61% idle measured of real workers. A moving tunnel face has a digger 73% of the time at 1 and 64% at 0.3, since a bare face still comes before any other task. Above 1 nothing changed (55% walking at 1.5), so the slider stops at 1. Someone is still always walking.
+- **Quieter at Night**, a switch, off as it comes: from ten at night until six in the morning by the wall's clock (whatever Speed is), 45% of what Activity asks, eased down over the hour before ten. The doc's next idea "Fewer ants walking at night".
 
 ## Rights
 
@@ -179,6 +181,8 @@ From the search of 2026-10-12, by a helper who read the USPTO's records; the bui
 | Brightness | `antcolony.brightness` | 0.5 to 1.3 times as bright, the tank and its ants together | 1 |
 | Speed | `antcolony.speed` | 1× to 8×: a nest takes 24 hours divided by it. Moving it never moves the dig; the nest goes on from where it is at the new pace. At 1 a farm begins only at six; above 1, as the last ends | 1× |
 | Ant size | `antcolony.size` | Small, Medium, Large: an ant 13, 22 or 36 points long. The tank is the display at any size, so smaller ants get a bigger nest, baked afresh | Medium |
+| Activity | `antcolony.activity` | 0.3× to 1×: how much the ants do. At 1, over half of them are walking at any moment; at 0.3 a third walk and over half stand, near what is measured of real workers | 1× |
+| Quieter at Night | `antcolony.night` | From ten at night until six in the morning the ants do 45% of what Activity asks, eased down over the hour before ten | off |
 | Colony size | `antcolony.ants` | 0.5× to 2× an ant to every 130 square ant lengths of tank when the nest is done (24 on a 14-inch display at Medium, 69 at Small), ninety at the most | 1× |
 
 `antcolony.day` (a number like 20261012) and `antcolony.hour` (a farm's own hours, of 24) are for the tests and for stills: the farm of another day, and how long it has been going at the scene's first frame, from where it runs on at Speed's pace. `antcolony.farm`, `antcolony.began` and `antcolony.paced` are the shared cycle's, kept by the app.
@@ -290,5 +294,3 @@ Worst first, as the builder saw it on stills and strips; Dave has not seen it ru
 - Ants on the glass, seen from above, where the wall has a gap.
 - A crossfade between farms, and a minute of the finished nest held before it.
 - Rooms with a use: a store of seeds. (Their floors are flat since 2026-11-15.)
-- An Activity slider, from the measured idleness to what is there now.
-- Fewer ants walking at night.

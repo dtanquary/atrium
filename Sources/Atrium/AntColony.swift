@@ -72,7 +72,21 @@ final class AntColony: SKScene {
     // walks: ninety ants are 2 ms of a frame's CPU on the largest display. One shader drawing a whole ant would
     // lift that.
     nonisolated static let crowd = Knob(key: "antcolony.ants", label: "Colony size", range: 0.5...2, standard: 1, section: "Ants", format: .times)
-    nonisolated static let knobs = [look, brightness, speed, antSize, crowd]
+    /// How much the ants do. At 1, as built: over half of them walking at any moment, by Dave's rule of lively
+    /// over realistic. Lower, more of them rest, and for longer: at 0.3 a third walk and over half stand, which is
+    /// near what is measured of real workers (idle 61% of the time). A face that moves is still dug at, and
+    /// someone is still always walking.
+    nonisolated static let activity = Knob(key: "antcolony.activity", label: "Activity", range: 0.3...1, standard: 1, section: "Ants", format: .times)
+    /// From ten at night to six in the morning by the wall's clock, the ants do under half of what Activity asks.
+    nonisolated static let night = Knob(key: "antcolony.night", label: "Quieter at Night", range: 0...1, standard: 0, section: "Ants", format: .toggle)
+    nonisolated static let knobs = [look, brightness, speed, antSize, crowd, activity, night]
+
+    /// How much of what Activity asks the ants do at a moment of the wall's clock with Quieter at Night on: all of
+    /// it by day, 45% from ten at night until six, eased down over the hour before ten.
+    nonisolated static func nightly(at wall: Double, calendar: Calendar = .current) -> Double {
+        let hours = day(at: wall, calendar: calendar).hours // since six in the morning
+        return 1 - 0.55 * simd_smoothstep(15, 16, hours)
+    }
 
     /// An ant's length in points at each size, and in cells of the nest's map at every size.
     nonisolated private static let lengths = [13.0, 22.0, 36.0], antCells = 11.0
@@ -497,6 +511,7 @@ final class AntColony: SKScene {
         // colony and 176 ms for ninety ants, which on this one held the first frames of an uncovered desktop, and
         // the menu with them. The ants stand as they were for the frame or two until those moved on arrive.
         if speed != since.speed || abs(now.hours - since.hours - (wall - since.wall) * speed / 3600) > 0.01 { (since, ticked, catching) = ((wall, now.hours, speed), 0, nil) }
+        colony.activity = Self.activity.value * (Self.night.value > 0.5 ? Self.nightly(at: wall) : 1)
         let due = Int(((wall - since.wall) * 60).rounded())
         if let job = catching, let moved = job.landing.take(waiting: false) { (colony, ticked, catching) = (moved, job.due, nil) }
         if catching == nil, due - ticked > 30 {
