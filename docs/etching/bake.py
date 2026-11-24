@@ -30,6 +30,12 @@ MADRID = "https://bnedigital.bne.es/bd/es/viewer?id=1354ee8e-5c8d-4f9c-bb4c-6963
 RIJKS = "https://iiif.micr.io/%s/full/max/0/default.jpg"
 LEVENTHAL = "https://iiif.digitalcommonwealth.org/iiif/2/commonwealth:%s/full/full/0/default.jpg"
 IA = "https://archive.org/download/%s/page/n%d.jpg"
+AIC = "https://www.artic.edu/iiif/2/%s/full/3000,/0/default.jpg"   # 3000 px across is the most the Art Institute's image server gives ("max" is refused)
+ERARA = "https://www.e-rara.ch/i3f/v20/%d/full/full/0/default.jpg"
+DUTTON = "https://archive.org/download/atlasaccompanym00dutt/atlasaccompanym00dutt_jp2.zip/atlasaccompanym00dutt_jp2%%2Fatlasaccompanym00dutt_%04d.jp2"
+def HAMON(vol, leaf):
+    """One opening of Mori Yuzan's Hamonshu at the Internet Archive: the file's name and its address, a leaf of the volume's JP2 zip."""
+    return ("%s_%04d.jp2" % (vol, leaf), "https://archive.org/download/%s/%s_jp2.zip/%s_jp2%%2F%s_%04d.jp2" % (vol, vol, vol, vol, leaf))
 MARSH = "dinosaursofnort00mars"
 
 PICTURES = {   # name: file, source, crop as fractions of the file, tone gamma, then options (rot, invert, lift, blank, flatten)
@@ -195,8 +201,42 @@ PICTURES = {   # name: file, source, crop as fractions of the file, tone gamma, 
     # (the page as the Internet Archive has served it since it made the item's images again on 2026-11-18: no copy of the one before is left)
     "pby": ("ia-an015ma2-n11.jpg", "https://archive.org/download/handbook-of-erection-and-maint.-instructions-navy-pby-5/page/n11.jpg", (0.05, 0.505, 0.88, 0.87), 1.0,
             dict(lift=0.25, blank=[(0.46, 0.0, 0.55, 0.025), (0.0, 0.025, 1.0, 0.095), (0.503, 0.0, 0.518, 0.121), (0.03, 0.095, 0.047, 0.232), (0.972, 0.095, 0.99, 0.228), (0.475, 0.095, 0.6, 0.121), (0.618, 0.12, 0.73, 0.168), (0.42, 0.461, 0.61, 0.51), (0.508, 0.461, 0.517, 0.735), (0.2, 0.51, 0.8, 0.553), (0.205, 0.548, 0.372, 0.566), (0.205, 0.566, 0.2145, 0.775), (0.366, 0.566, 0.372, 0.652), (0.4, 0.582, 0.575, 0.608), (0.1, 0.645, 0.318, 0.659), (0.1, 0.659, 0.205, 0.738), (0.1, 0.738, 0.271, 0.746), (0.1, 0.746, 0.205, 0.895), (0.1, 0.86, 0.249, 0.874), (0.1, 0.874, 0.249, 0.905), (0.249, 0.895, 0.257, 0.905), (0.1, 0.905, 0.93, 1.0), (0.205, 0.815, 0.2145, 0.905), (0.508, 0.785, 0.517, 0.822), (0.508, 0.836, 0.517, 0.86), (0.508, 0.868, 0.517, 0.905), (0.59, 0.868, 0.6, 0.905), (0.597, 0.858, 0.93, 0.872), (0.765, 0.548, 0.781, 0.584), (0.79, 0.578, 0.93, 0.594), (0.825, 0.594, 0.93, 0.858), (0.755, 0.772, 0.825, 0.812), (0.725, 0.812, 0.83, 0.862), (0.77, 0.762, 0.778, 0.772), (0.985, 0.87, 1.0, 0.9), (0.0, 0.94, 0.05, 1.0), (0.262, 0.896, 0.275, 0.905), (0.414, 0.896, 0.427, 0.905), (0.443, 0.868, 0.452, 0.905), (0.778, 0.762, 0.8, 0.772)])),
+    # ---- the seventeen of 2026-11-24, Dave's picks from three sheets (docs/etching/research/2026-11-24) ----
+    # Rembrandt at the Rijksmuseum: signatures painted out
+    "windmill": ("rijks-RP-P-OB-473.jpg", RIJKS % "IVahi", (0.05, 0.075, 0.955, 0.928), 0.9, dict(lift=0.16, blank=[(0.85, 0.955, 1.0, 1.0)])),
+    "shell": ("rijks-RP-P-OB-241.jpg", RIJKS % "vCLZb", (0.0, 0.12, 0.90, 0.85), 1.6,
+              dict(lift=0.25, blank=[(0.0, 0.42, 0.025, 0.76), (0.93, 0.72, 1.0, 1.0)])),   # the first state, on bare paper; a plate mark and a scratch painted out
+    "sixbridge": ("rijks-RP-P-1961-1115.jpg", RIJKS % "zbfVe", (0.035, 0.07, 0.975, 0.94), 1.0,
+                  dict(lift=0.2, blank=[(0.865, 0.94, 1.0, 1.0), (0.2, 0.655, 0.225, 0.735), (0.447, 0.695, 0.465, 0.722), (0.98, 0.28, 1.0, 0.38)])),   # the distant spire between the two trees, and a far tower right of the bridge, painted out: they are not to come back
+    # Whistler's Thames set and Hirschvogel's river, at the Art Institute of Chicago
+    "blacklion": ("aic-138162.jpg", AIC % "ceb5eef8-3774-9375-1d7c-db14e321559b", (0.142, 0.135, 0.86, 0.85), 1.0,
+                  dict(lift=0.2, flatten="paper", blank=[(0.90, 0.83, 0.985, 0.885), (0.42, 0.0, 1.0, 0.012), (0.97, 0.96, 1.0, 1.0)])),   # the signature, strokes of cloud along the top edge, a dark corner
+    "eaglewharf": ("aic-73634.jpg", AIC % "9650b930-a7e7-5487-eeab-0c229c8232c8", (0.092, 0.10, 0.925, 0.895), 1.0, dict(lift=0.2, blank=[(0.49, 0.92, 0.59, 0.97)])),
+    "hirschvogel": ("aic-79469.jpg", AIC % "3ece32b8-476a-fde2-41ac-c5644c54d850", (0.022, 0.024, 0.972, 0.972), 1.0,
+                    dict(lift=0.2, blank=[(0.008, 0.562, 0.026, 0.625), (0.317, 0.466, 0.337, 0.493)])),   # inside the plate's border line; the far village's steeple at the left, and a small roofed building on the hilltop behind the tree, painted out: they are not to come back
+    # Mori Yuzan, Hamonshu (Kyoto: Yamada Geisodo, 1903), Smithsonian Libraries' copy at the Internet Archive: each file is one opening (two
+    # upright pages, 6167 x 5045), and each crop a landscape part of one page, inside its printed frame. `flatten` takes the tan paper out.
+    "breakers": HAMON("hamonshuyv1mori", 3) + ((0.067, 0.47, 0.462, 0.792), 1.0, dict(lift=0.25, flatten="paper")),
+    "curl": HAMON("hamonshuyv3mori", 22) + ((0.512, 0.315, 0.912, 0.64), 1.0, dict(lift=0.25, flatten="paper")),
+    "rapids": HAMON("hamonshuy00mori", 9) + ((0.06, 0.50, 0.455, 0.825), 1.0, dict(lift=0.25, flatten="paper")),
+    "scales": HAMON("hamonshuyv1mori", 9) + ((0.522, 0.25, 0.922, 0.575), 1.0, dict(lift=0.25, flatten="paper")),
+    "spirals": HAMON("hamonshuyv3mori", 10) + ((0.512, 0.215, 0.915, 0.545), 1.0, dict(lift=0.25, flatten="paper")),
+    # W. H. Holmes's panoramas in Hayden's atlas of Colorado (1877), the two sheets "Panoramic Views": Brigham Young University's copy at the
+    # Internet Archive, each leaf's own JPEG (14975 x 10463, 17 MB); each crop is a part of one strip
+    "laplata": ("hayden1877-n26.jpg", IA % ("geologicalgeogra00hayd", 26), (0.44, 0.66, 0.68, 0.865), 1.0, dict(lift=0.35)),
+    "elk": ("hayden1877-n25.jpg", IA % ("geologicalgeogra00hayd", 25), (0.20, 0.64, 0.42, 0.826), 1.0, dict(lift=0.35)),
+    "quartzite": ("hayden1877-n26.jpg", IA % ("geologicalgeogra00hayd", 26), (0.60, 0.39, 0.84, 0.582), 1.0, dict(lift=0.35)),
+    # Holmes's panoramas from Point Sublime in Dutton's atlas of the Grand Canyon (USGS, 1882), Smithsonian Libraries' copy at the Internet
+    # Archive: a leaf of its JP2 zip (7846 x 4737). Colour lithographs: `flatten` takes the tints out and leaves the drawing.
+    "sublimeeast": ("dutton-0065.jp2", DUTTON % 65, (0.055, 0.17, 0.85, 0.92), 1.0, dict(lift=0.25, flatten="paper")),
+    "sublimewest": ("dutton-0073.jp2", DUTTON % 73, (0.20, 0.20, 0.955, 0.922), 1.0, dict(lift=0.25, flatten="paper")),
+    # Hevelius, Selenographia (Danzig, 1647), Fig. R, ETH-Bibliothek Zurich's copy at e-rara: the disc from limb to limb, cut above and below.
+    # The corners are painted out, where the plate's banners (one a line of a psalm) and winged putti reach in: they are not to come back
+    # if the crop is moved.
+    "moon": ("erara-160563.jpg", ERARA % 160563, (0.228, 0.243, 0.808, 0.797), 1.4,
+             dict(lift=0.3, blank=[(0.0, 0.0, 0.07, 0.115), (0.07, 0.0, 0.09, 0.095), (0.891, 0.0, 1.0, 0.05), (0.935, 0.0, 1.0, 0.10), (0.969, 0.96, 1.0, 1.0)])),
 }
-FINE_ONLY = {"pontneuf", "fujiatsea", "sawmill"}   # a muddle at the standard line: no standard route is baked, and the app draws it fine whatever Detail says
+FINE_ONLY = {"pontneuf", "fujiatsea", "sawmill", "hirschvogel", "sublimeeast", "sublimewest", "moon"}   # a muddle at the standard line: no standard route is baked, and the app draws it fine whatever Detail says
 KEPT = {"interlace", "stars", "bands"}   # Bourgoin's patterns keep their small pale scraps (hatch_layers): without them the stylus no longer goes back along the bands, and their dark line fell from about half to a quarter
 
 class Grid:

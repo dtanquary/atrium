@@ -44,6 +44,10 @@ final class Etching: SKScene, BatteryPaced {
         ("Brontosaurus", "brontosaurus"), ("Claosaurus", "claosaurus"), ("Iguanodon", "iguanodonmarsh"), ("Brussels Iguanodon", "iguanodon"),
         ("Scelidosaurus", "scelidosaurus"), ("Cryptocleidus", "cryptocleidus"), ("Sea Dragons", "plesiosaurus"), ("Struthiomimus", "struthiomimus"),
         ("Flying Boat", "pby"),
+        ("The Windmill", "windmill"), ("The Shell", "shell"), ("Six's Bridge", "sixbridge"), ("Black Lion Wharf", "blacklion"), ("Eagle Wharf", "eaglewharf"),
+        ("River Landscape (Fine only)", "hirschvogel"), ("Breakers", "breakers"), ("Curling Wave", "curl"), ("Rapids", "rapids"), ("Wave Scales", "scales"),
+        ("Whirlpools", "spirals"), ("Grand Canyon East (Fine only)", "sublimeeast"), ("Grand Canyon West (Fine only)", "sublimewest"), ("The Moon (Fine only)", "moon"),
+        ("La Plata Mountains", "laplata"), ("Elk Mountains", "elk"), ("San Juan Mountains", "quartzite"),
     ]
     /// Who made each picture and when, by its file, in a few words: for the line Settings keeps under the Picture
     /// menu (`tell`). Where a licence asks for the holder to be named (Wellcome's, the Biblioteca Nacional de España's,
@@ -81,18 +85,25 @@ final class Etching: SKScene, BatteryPaced {
         "claosaurus": "O. C. Marsh, 1896", "iguanodonmarsh": "O. C. Marsh after G. A. Boulenger, 1896", "iguanodon": "British Museum (Natural History), 1905",
         "scelidosaurus": "British Museum (Natural History), 1905", "cryptocleidus": "C. W. Andrews, 1910", "plesiosaurus": "W. D. Conybeare, 1824",
         "struthiomimus": "H. F. Osborn, 1917", "pby": "US Navy handbook AN 01-5MA-2, 1945",
+        "windmill": "Rembrandt, 1641", "shell": "Rembrandt, 1650", "sixbridge": "Rembrandt, 1645", "blacklion": "James McNeill Whistler, 1859",
+        "eaglewharf": "James McNeill Whistler, 1859", "hirschvogel": "Augustin Hirschvogel, 1546", "breakers": "Mori Yūzan, Hamonshū, 1903",
+        "curl": "Mori Yūzan, Hamonshū, 1903", "rapids": "Mori Yūzan, Hamonshū, 1903", "scales": "Mori Yūzan, Hamonshū, 1903", "spirals": "Mori Yūzan, Hamonshū, 1903",
+        "sublimeeast": "W. H. Holmes, US Geological Survey, 1882", "sublimewest": "W. H. Holmes, US Geological Survey, 1882",
+        "moon": "Johannes Hevelius, Selenographia, 1647 · ETH-Bibliothek Zürich", "laplata": "W. H. Holmes, Hayden's atlas of Colorado, 1877",
+        "elk": "W. H. Holmes, Hayden's atlas of Colorado, 1877", "quartzite": "W. H. Holmes, Hayden's atlas of Colorado, 1877",
     ]
     /// The kinds Random can be kept to, in the order of the Random draws from menu after Everything: each picture's
     /// file is in one of them, which a test holds, so a new picture has to be given one.
     nonisolated static let kinds: [Set<String>] = [
         ["rhinoceros", "flea", "ant", "bear", "elephant", "seaserpent", "venuscomb", "nautilus", "clams", "horseskeleton", "rexskull", "rex", "stegosaurus",
-         "triceratops", "ceratosaurus", "brontosaurus", "claosaurus", "iguanodonmarsh", "iguanodon", "scelidosaurus", "cryptocleidus", "plesiosaurus", "struthiomimus"],
+         "triceratops", "ceratosaurus", "brontosaurus", "claosaurus", "iguanodonmarsh", "iguanodon", "scelidosaurus", "cryptocleidus", "plesiosaurus", "struthiomimus", "shell"],
         ["velocipede", "roadengine", "press", "waterworks", "telescope", "stjerneborg", "rotonda", "fanlight", "crystal", "centres", "screw", "wing", "fountain",
          "furnaces", "peacocks", "dragon", "spring", "fusee", "twister", "sector", "hammers", "rack", "garabit", "crane", "buddicom", "plough", "allerton", "neuilly",
          "sawmill", "holt"],
         ["flyer", "airship", "balloons", "cayley", "steamer", "draught", "schooner", "b17", "spitfire", "p80", "a20", "electra", "b24", "mtb", "pby"],
-        ["pontneuf", "craterlake", "sognefjord", "iceland", "mississippi", "yosemite", "maze"],
-        ["wave", "mishima", "kajikazawa", "fujiatsea", "polyhedra", "interlace", "stars", "bands"],
+        ["pontneuf", "craterlake", "sognefjord", "iceland", "mississippi", "yosemite", "maze", "moon"],
+        ["wave", "mishima", "kajikazawa", "fujiatsea", "polyhedra", "interlace", "stars", "bands", "windmill", "sixbridge", "blacklion", "eaglewharf", "hirschvogel",
+         "breakers", "curl", "rapids", "scales", "spirals", "sublimeeast", "sublimewest", "laplata", "elk", "quartzite"],
     ]
     /// The Picture menu's order, which is not the one its picks are stored by: Random, then every picture by its
     /// name, a leading "The", "A" or "An" left out of the comparison. Worked out from the names, so a new picture
@@ -266,7 +277,7 @@ final class Etching: SKScene, BatteryPaced {
     /// The next of Random's pictures: one of `deck`, the pictures not yet drawn in this pass, that is still among
     /// those `open` to it; or, once none is left, the first of a new pass through them all. So every picture comes
     /// before any comes twice, where a pick at random from all but the last left one in three of 83 pictures unseen
-    /// after 83, three days of running. Nothing if none is open.
+    /// after 83, three days of running, when there were 83. Nothing if none is open.
     static func dealt(from deck: inout [Int], open: [Int]) -> Int? {
         deck = deck.filter(open.contains)
         if deck.isEmpty { deck = open }
@@ -479,7 +490,7 @@ final class Etching: SKScene, BatteryPaced {
             let open = choices(detail: detail, from: Int(from.value))
             return tell(day(at: wall).moment(at: wall) { pick > 0 ? pick - 1 : dayPicture($0, among: open) })
         }
-        // Random deals from a deck, kept by the pictures' files (`etching.deck`, 83 short names at the most).
+        // Random deals from a deck, kept by the pictures' files (`etching.deck`, a hundred short names at the most).
         func another(than picture: Int) -> Int {
             var deck = (defaults.string(forKey: "etching.deck") ?? "").split(separator: ",").compactMap { file in pictures.firstIndex { $0.file == file } }
             let next = dealt(from: &deck, open: choices(detail: detail, from: Int(from.value)).filter { $0 != picture })

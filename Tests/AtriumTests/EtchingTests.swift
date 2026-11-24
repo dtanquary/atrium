@@ -25,7 +25,7 @@ import Testing
 /// the steps its heading promises, on the standard grid or the fine one of twice as many cells each way, and the
 /// fine one takes the longer. The Picture menu's pick is stored by place, so each picture is where it was put.
 @MainActor @Test func etchingHasEveryPictureAtBothWidths() throws {
-    #expect(Etching.pictures.count == 83 && Etching.picture.range.upperBound == 83)
+    #expect(Etching.pictures.count == 100 && Etching.picture.range.upperBound == 100)
     #expect(Etching.pictures.map(\.file) == ["wave", "rhinoceros", "flea", "interlace", "flyer", "mishima", "velocipede", "airship", "polyhedra", "kajikazawa", "stars", "bands", "pontneuf",
                                              "rotonda", "ant", "fanlight", "crystal", "stjerneborg", "telescope", "press", "waterworks", "steamer", "balloons", "cayley", "roadengine",
                                              "draught", "centres", "screw", "bear", "wing", "fountain", "furnaces", "peacocks", "dragon",
@@ -34,7 +34,9 @@ import Testing
                                              "garabit", "crane", "buddicom", "plough", "schooner", "allerton", "neuilly", "sawmill", "holt",
                                              "b17", "spitfire", "p80", "a20", "electra", "b24", "mtb", "craterlake", "sognefjord", "iceland", "mississippi", "yosemite",
                                              "rexskull", "rex", "stegosaurus", "triceratops", "ceratosaurus", "brontosaurus", "claosaurus", "iguanodonmarsh", "iguanodon",
-                                             "scelidosaurus", "cryptocleidus", "plesiosaurus", "struthiomimus", "pby"])
+                                             "scelidosaurus", "cryptocleidus", "plesiosaurus", "struthiomimus", "pby",
+                                             "windmill", "shell", "sixbridge", "blacklion", "eaglewharf", "hirschvogel", "breakers", "curl", "rapids", "scales", "spirals",
+                                             "sublimeeast", "sublimewest", "moon", "laplata", "elk", "quartzite"])
     #expect(!Etching.pictures.contains { $0.name.contains("Notre") }) // the Waterworks is a pump house; the bridge's name is no part of the picture
     for (place, picture) in Etching.pictures.enumerated() {
         let alone = Etching.fineOnly[place], seconds = Etching.seconds.map { $0[place] }
@@ -48,7 +50,7 @@ import Testing
         // the quickest the Elliptical Wing, 7 minutes, and with the fewest steps, 24,000, at the standard line)
         #expect(seconds[0] > 360 && (alone ? seconds[1] == seconds[0] : seconds[1] > 1.1 * seconds[0]), "\(picture.name) takes \(seconds)")
     }
-    #expect(Etching.fineOnly.count { $0 } == 3)
+    #expect(Etching.fineOnly.count { $0 } == 7)
     #expect(Etching.choices(detail: 1) == Array(Etching.pictures.indices) && Etching.choices(detail: 0) == Etching.pictures.indices.filter { !Etching.fineOnly[$0] })
     // at the top of the Speed slider the longest, fine, is done in a few minutes
     #expect(Etching.seconds[1].max()! / Etching.speed.range.upperBound < 300)
@@ -64,7 +66,7 @@ import Testing
     #expect(zip(listed, listed.dropFirst()).allSatisfy { bare($0).localizedStandardCompare(bare($1)) == .orderedAscending }, "\(listed)")
     #expect(listed.prefix(4) == ["Air Balloons", "Airliner", "Airship", "An Ant"] && listed.last == "Yosemite Valley", "\(listed)")
     let wave = try #require(listed.firstIndex(of: "The Great Wave")), flea = try #require(listed.firstIndex(of: "A Flea"))
-    #expect(listed[wave - 1] == "Glass Furnaces" && listed[wave + 1] == "Harbour Crane" && listed[flea - 1] == "Elliptical Wing" && listed[flea + 1] == "Flying Boat", "\(listed)")
+    #expect(listed[wave - 1] == "Grand Canyon West (Fine only)" && listed[wave + 1] == "Harbour Crane" && listed[flea - 1] == "Elliptical Wing" && listed[flea + 1] == "Flying Boat", "\(listed)")
 }
 
 /// A route stamped for a 14-inch screen, fitted: the line covers a fifth of it, the first row of bytes is the bottom
@@ -136,10 +138,10 @@ import Testing
     for _ in all { seen.append(Etching.dealt(from: &deck, open: all) ?? -1) }
     #expect(Set(seen) == Set(all) && deck.isEmpty)
     let maps = Etching.choices(detail: 2, from: 4)
-    #expect(maps.count == 7 && Set(maps.map { Etching.pictures[$0].file }) == Etching.kinds[3] && Etching.choices(detail: 0, from: 4).count == 6)
+    #expect(maps.count == 8 && Set(maps.map { Etching.pictures[$0].file }) == Etching.kinds[3] && Etching.choices(detail: 0, from: 4).count == 6)
     var part = all, none: [Int] = []
     let next = Etching.dealt(from: &part, open: maps) ?? -1
-    #expect(maps.contains(next) && part.count == 6 && part.allSatisfy(maps.contains) && Etching.dealt(from: &none, open: []) == nil)
+    #expect(maps.contains(next) && part.count == 7 && part.allSatisfy(maps.contains) && Etching.dealt(from: &none, open: []) == nil)
     let files = Set(Etching.pictures.map(\.file))
     #expect(Etching.kinds.reduce(0) { $0 + $1.count } == files.count && Etching.kinds.reduce(Set()) { $0.union($1) } == files && Set(Etching.by.keys) == files)
     #expect(Etching.from.format == .choice(["Everything", "Animals and fossils", "Machines and buildings", "Aircraft and ships", "Maps", "Art and patterns"]))
