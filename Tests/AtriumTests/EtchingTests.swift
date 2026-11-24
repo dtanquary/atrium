@@ -449,6 +449,25 @@ private func ink(_ pixels: [UInt32]) -> Int {
     #expect(share > 0.7 && share < 1.4, "at 5K the picture holds \(share) of the line it does at 14 inches, pixel for pixel")
 }
 
+/// Unravel, the other way a finished picture can go: half-way through its clearing it holds part of its line, and
+/// not the part a fade leaves; at the end nothing, where a fade leaves its ghost. And Wet ink: a line just drawn is
+/// darker for a while behind the stylus, and nowhere lighter; off, as it comes, the picture is as it always was.
+@MainActor @Test func etchingUnravelsAndDries() throws {
+    func drawn(_ hooks: [String: Double]) throws -> [UInt32] {
+        var pixels: [UInt32] = []
+        try with(hooks.merging([Etching.picture.key: 1]) { $1 }) { pixels = try Screen(1512, 982).settled() }
+        return pixels
+    }
+    let full = ink(try drawn(["etching.drawn": 1])), faded = try drawn(["etching.cleared": 0.5]), unravelled = try drawn(["etching.cleared": 0.5, Etching.ending.key: 1])
+    #expect(ink(unravelled) > full / 10 && ink(unravelled) < full * 9 / 10 && unravelled != faded, "half unravelled, ink \(ink(unravelled)) of \(full)")
+    let ghost = ink(try drawn(["etching.cleared": 0.999])), none = ink(try drawn(["etching.cleared": 0.999, Etching.ending.key: 1]))
+    #expect(ghost > 100_000 && none < ghost / 50, "at the end a fade leaves \(ghost) and an unravelling \(none)")
+    #expect(Etching.ending.format == .choice(["Fade", "Unravel"]) && Etching.ending.standard == 0 && Etching.wet.standard == 0)
+    let dry = try drawn(["etching.drawn": 0.3]), wet = try drawn(["etching.drawn": 0.3, Etching.wet.key: 1])
+    let darker = zip(dry, wet).count { Int($0 & 255) - Int($1 & 255) > 40 }, lighter = zip(dry, wet).count { Int($1 & 255) - Int($0 & 255) > 8 }
+    #expect(darker > 30 && darker < 20_000 && lighter == 0, "wet, \(darker) pixels are darker and \(lighter) lighter")
+}
+
 /// The fine line: the same picture from its fine route is drawn, with a thinner line (fewer pixels as dark as a
 /// line's middle, though it holds more line). And at either width, fitted inside the screen, nothing is drawn in
 /// its top 4%, which the menu bar covers.
@@ -589,7 +608,7 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
     #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder"]) && Etching.surface.range == 0...3 && Etching.surface.standard == 0)
-    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Speed", "Hold when finished", "Replay when the desktop comes back", "Surface", "Screen"])
+    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Speed", "Hold when finished", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
         for dark in [false, true] {

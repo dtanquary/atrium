@@ -166,6 +166,15 @@ final class Etching: SKScene, BatteryPaced {
     /// Whether the picture is scaled up until it covers the display, what is over cut off at the edges, or is
     /// fitted inside it below the menu bar, with bare ground left beside it or above and below.
     nonisolated static let fill = Knob(key: "etching.fill", label: "Fill the screen", range: 0...1, standard: 1, section: "Drawing", format: .toggle)
+    /// How a finished picture goes: it fades, sooner in some places than others and leaving a ghost, as it always
+    /// has; or it is undrawn, the clock run back over the same twelve seconds, shading first and outlines last, down
+    /// to its first stroke, and leaves no ghost. Stored by place.
+    nonisolated static let ending = Knob(key: "etching.ending", label: "When finished", range: 0...1, standard: 0, section: "Pace", format: .choice(["Fade", "Unravel"]))
+    /// Whether the line arrives at its full strength and dries to the pale of a first pass over `drying` seconds of
+    /// drawing, so that the eye can find the stylus: on a display 3,000 pixels across the line is two wide and grows
+    /// eighty a second. Off unless turned on: it has not been judged in motion.
+    nonisolated static let wet = Knob(key: "etching.wet", label: "Wet ink", range: 0...1, standard: 0, section: "Surface", format: .toggle)
+    static let drying = 4.0
     /// Whether a desktop that comes back is shown the picture drawn again from a bare sheet up to where it stands, in
     /// `replaying` seconds, before it carries on. The drawing goes by the wall clock whether or not anyone can see
     /// it, and a desktop is covered most of the day: this way a glance at it shows the thing the wallpaper is about.
@@ -174,7 +183,7 @@ final class Etching: SKScene, BatteryPaced {
     /// come back; and the least seconds from one replay to the next, so that going from window to window does not
     /// play it each time.
     static let replaying = 3.0, away = 30.0, between = 300.0
-    nonisolated static let knobs = [picture, from, detail, fill, speed, hold, replay, surface, screen]
+    nonisolated static let knobs = [picture, from, detail, fill, speed, hold, ending, replay, surface, screen, wet]
 
     /// A surface to draw on, in its light tone and its dark one: the bare ground and the line gone over (sRGB, as
     /// shares of 255), and the ground's tooth (`source`): a pixel's own noise and the soft tooth, each as one
@@ -408,6 +417,8 @@ final class Etching: SKScene, BatteryPaced {
     /// How much of the ghost is left.
     private let ghost = SKUniform(name: "u_ghost", float: 1)
     private let texels = SKUniform(name: "u_tex", vectorFloat2: [1, 1])
+    /// How long the line stays wet, in the clock's units: none unless Wet ink is on.
+    private let wetness = SKUniform(name: "u_wet", float: 0)
     /// A texel that was never drawn and holds no ghost, until a route is stamped.
     private let when = SKUniform(name: "u_when", texture: SKTexture(data: Data([255, 255, 255, 0]), size: CGSize(width: 1, height: 1)))
     private let more = SKUniform(name: "u_more", texture: SKTexture(data: Data([255, 255, 0, 255]), size: CGSize(width: 1, height: 1))) // (never gone over, no ghost)
@@ -422,7 +433,7 @@ final class Etching: SKScene, BatteryPaced {
     private var shownAt: Double?, bare = true
     /// The wall-clock moment the picture on the screen stopped being the cycle's, part-way through: it fades out from
     /// there, as it stands, and the cycle's goes in after it. None when one picture hands over to the next cleared.
-    private var hiddenAt: Double?
+    private var hiddenAt: Double?, stoodCleared = 0.0
     /// A replay (`replay`): the wall-clock moment the one that is running began, whether one is waiting for its
     /// picture's textures, and when the last began.
     private var replayFrom: Double?, replayDue = false, replayed: Double?
@@ -479,7 +490,7 @@ final class Etching: SKScene, BatteryPaced {
         sprite.anchorPoint = .zero
         sprite.shader = SKShader(source: shaderCommon + Self.source(spread: wide != Int(pixels.x)), uniforms: [
             SKUniform(name: "u_px", vectorFloat2: [Float(pixels.x), Float(pixels.y)]), SKUniform(name: "u_grain", texture: Self.grain),
-            texels, when, more, clock, show, clear, ghost, ground, ink, tooth])
+            texels, when, more, clock, show, clear, ghost, ground, ink, tooth, wetness])
         addChild(sprite)
 
         let defaults = UserDefaults.standard, hooks = ["etching.drawn", "etching.cleared", "etching.ghost"].map { defaults.object(forKey: $0) as? Double }
@@ -595,7 +606,7 @@ final class Etching: SKScene, BatteryPaced {
         // sheet. One picture handing over to the next, cleared, does so at once, as it always did.
         let stood = !bare
         bare = held?.picture != now.picture || held?.ghost != now.ghost
-        if bare, stood { hiddenAt = clear.floatValue < 0.999 && moment.cleared < 0.999 ? wall : nil }
+        if bare, stood { hiddenAt = stoodCleared < 0.98 ? wall : nil }
         if !bare { hiddenAt = nil }
 
         var drawn = moment.drawn
@@ -607,11 +618,17 @@ final class Etching: SKScene, BatteryPaced {
             let along = (wall - from) / Self.replaying
             if along < 1 { drawn *= simd_smoothstep(0, 1, along) } else { replayFrom = nil }
         }
-        batteryRate = replayFrom != nil ? nil : moment.drawn < 1 ? 20 : 10
+        // Unravelled, a finished picture is undrawn through its clearing's twelve seconds, and neither it nor the next
+        // has a ghost: there is no powder to have kept one.
+        let unravel = Self.ending.value > 0.5
+        if unravel, moment.cleared > 0 { drawn *= 1 - simd_smoothstep(0, 1, moment.cleared) }
+        batteryRate = replayFrom != nil || unravel && moment.cleared > 0 ? nil : moment.drawn < 1 ? 20 : 10
         if !bare { // (a picture fading out keeps the moment it stood at)
             clock.floatValue = Float(drawn * LineRoute.end / 256)
-            clear.floatValue = Float(moment.cleared)
-            ghost.floatValue = Float(1 - simd_smoothstep(0, 1, moment.drawn * seconds[moment.picture] / Cycle.ghosting))
+            clear.floatValue = unravel ? 0 : Float(moment.cleared)
+            ghost.floatValue = unravel ? 0 : Float(1 - simd_smoothstep(0, 1, moment.drawn * seconds[moment.picture] / Cycle.ghosting))
+            stoodCleared = moment.cleared
+            wetness.floatValue = Self.wet.value > 0.5 ? Float(Self.drying * speed / max(seconds[moment.picture], 1) * LineRoute.end / 256) : 0
         }
         show.floatValue = bare ? Float(1 - min(max((wall - (hiddenAt ?? -.infinity)) / 0.25, 0), 1))
             : replayFrom != nil ? 1 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))
@@ -631,7 +648,8 @@ final class Etching: SKScene, BatteryPaced {
                     vec2 tc = (clamp(b + vec2(i, j), vec2(0.0), u_tex - 1.0) + 0.5) / u_tex;
                     vec4 w = texture2D(u_when, tc), m = texture2D(u_more, tc);
                     float share = mix(1.0 - f.x, f.x, i) * mix(1.0 - f.y, f.y, j);
-                    line += share * w.a * (0.62 * step(when24(w), u_clock) + 0.38 * step(again24(m), u_clock));
+                    float drawn = step(when24(w), u_clock), fresh = drawn * clamp(u_wet - u_clock + when24(w), 0.0, u_wet) / max(u_wet, 0.000001);
+                    line += share * w.a * (0.62 * drawn + 0.38 * max(step(again24(m), u_clock), fresh));
                     cover += share * w.a;
                     ghost += share * m.b;
                 }
@@ -639,7 +657,9 @@ final class Etching: SKScene, BatteryPaced {
         """ : """
             vec2 tc = (floor(v_tex_coord * u_tex) + 0.5) / u_tex;
             vec4 w = texture2D(u_when, tc), m = texture2D(u_more, tc);
-            float line = w.a * (0.62 * step(when24(w), u_clock) + 0.38 * step(again24(m), u_clock));
+            // (wet, a line just drawn is at its full strength for u_wet of the clock, drying to the pale of one pass)
+            float drawn = step(when24(w), u_clock), fresh = drawn * clamp(u_wet - u_clock + when24(w), 0.0, u_wet) / max(u_wet, 0.000001);
+            float line = w.a * (0.62 * drawn + 0.38 * max(step(again24(m), u_clock), fresh));
             float cover = w.a, ghost = m.b;
         """
         return """
