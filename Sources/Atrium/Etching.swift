@@ -82,10 +82,12 @@ final class Etching: SKScene, BatteryPaced {
     /// fine only); at the top the longest is done in about four minutes.
     nonisolated static let speed = Knob(key: "etching.speed", label: "Speed", range: 1...60, standard: 1, section: "Drawing", format: .times)
     /// How long a finished picture is left to be looked at before it clears, whatever the Speed: one of `holds`.
-    nonisolated static let hold = Knob(key: "etching.hold", label: "Hold when finished", range: 0...3, standard: 1, section: "Drawing",
-                                       format: .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes"]))
+    /// The two longest came with the review of 2026-11-23: at 30 seconds a picture an hour in the drawing is on
+    /// show finished for under a hundredth of its time. Stored by place, so they are the last.
+    nonisolated static let hold = Knob(key: "etching.hold", label: "Hold when finished", range: 0...5, standard: 1, section: "Drawing",
+                                       format: .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]))
     /// The seconds each of that menu's picks stands for, and the picked one's.
-    nonisolated static let holds = [10.0, 30, 60, 300]
+    nonisolated static let holds = [10.0, 30, 60, 300, 900, 3600]
     private static var rest: Double { holds[Int(hold.value)] }
     /// What the picture is drawn on, one of `surfaces`: paper, unless another is picked. Stored by place.
     nonisolated static let surface = Knob(key: "etching.surface", label: "Surface", range: 0...Double(surfaces.count - 1), standard: 0, section: "Drawing",

@@ -314,8 +314,8 @@ private func ink(_ pixels: [UInt32]) -> Int {
 @Test func etchingHoldsAFinishedPicture() {
     typealias Moment = Etching.Cycle.Moment
     let seconds = [600.0, 300, 900], next = { (was: Int) in (was + 1) % 3 }, whole = Moment(picture: 0, before: nil, drawn: 1, cleared: 0, following: nil)
-    #expect(Etching.hold.label == "Hold when finished" && Etching.hold.format == .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes"]))
-    #expect(Etching.holds == [10, 30, 60, 300] && Etching.holds[Int(Etching.hold.standard)] == 30 && Etching.hold.range == 0...3)
+    #expect(Etching.hold.label == "Hold when finished" && Etching.hold.format == .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]))
+    #expect(Etching.holds == [10, 30, 60, 300, 900, 3600] && Etching.holds[Int(Etching.hold.standard)] == 30 && Etching.hold.range == 0...5)
     for rest in Etching.holds {
         for speed in [1, Etching.speed.range.upperBound] {
             var cycle = Etching.Cycle(picture: 0, before: nil, began: 0, paced: speed, rested: rest, following: nil, picked: 0)
