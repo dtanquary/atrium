@@ -165,11 +165,24 @@ final class Etching: SKScene, BatteryPaced {
         return widths + [pictures.indices.map { widths[fine($0, detail: 2) ? 1 : 0][$0] }]
     }()
 
+    /// The textures' size for a display `across` by `down` pixels: a texel to each pixel up to a 4K display's, and
+    /// past that a texel to a pixel and a half each way, which is softer by less than a pixel and keeps a 5K display's
+    /// textures to 52 MB and a 6K one's to 72 (docs/etching.md, "Cost"). It was a texel to two pixels from 6.5 million
+    /// pixels up until 2026-11-24, which took in the 16-inch MacBook Pro and every 4K display: their line was soft.
+    nonisolated static func texels(across: Int, down: Int) -> (wide: Int, high: Int) {
+        across * down > 9_000_000 ? (across * 2 / 3, down * 2 / 3) : (across, down)
+    }
+
     /// Where a route's grid goes in textures `across` by `down` texels: the texels to a cell, the grid's top left
     /// corner in from the textures' own, and the texels at the top that the menu bar covers with line under them.
     /// Fitted, the whole grid is inside, below the menu bar's band and centred there (a frame, later, would give
     /// it a smaller rectangle here). Filling, the picture's own rectangle on the grid covers the textures, centred:
     /// what is over lies outside them, and its top is under the menu bar, and a step takes no time in either.
+    /// The most a filled picture loses at each of two sides: a sixth, which is a little more than the most any loses
+    /// on a 16 : 9 display (the Interlace, 15.9%). On a display of another shape, turned upright or twice as wide as
+    /// it is high, a picture grown until it covered it kept the middle third of itself; it stops growing here and has
+    /// bare ground beside it.
+    nonisolated static let cut = 1.0 / 6
     /// Whether a picture fills the screen when Fill the screen is `asked` for: all do but those kept whole.
     nonisolated static func fills(_ picture: Int, asked: Bool) -> Bool { asked && !whole.contains(pictures[picture].file) }
     nonisolated static func placement(of route: LineRoute, across: Int, down: Int, fill: Bool) -> (scale: Double, dx: Double, dy: Double, covered: Double) {
@@ -178,7 +191,8 @@ final class Etching: SKScene, BatteryPaced {
             let scale = min(w / Double(route.columns), (h - top) / Double(route.rows))
             return (scale, (w - Double(route.columns) * scale) / 2, top + (h - top - Double(route.rows) * scale) / 2, 0)
         }
-        let scale = max(w / Double(rect.w), h / Double(rect.h))
+        // (grown until it covers the display, or until it has lost `cut` of itself at each of two sides, whichever is first)
+        let scale = min(max(w / Double(rect.w), h / Double(rect.h)), min(w / Double(rect.w), h / Double(rect.h)) / (1 - 2 * cut))
         return (scale, w / 2 - (Double(rect.x) + Double(rect.w) / 2) * scale, h / 2 - (Double(rect.y) + Double(rect.h) / 2) * scale, top)
     }
 
@@ -326,6 +340,8 @@ final class Etching: SKScene, BatteryPaced {
     /// how far the line is, which crosses by itself (`update`); and the system's appearance, watched, for Match
     /// System.
     private var shade = 0.0, inked = 0.0, dark = false, appearance: NSKeyValueObservation?, lastWall: Double?
+    /// Whether the ground or the line is on its way to another tone or surface: a held view is kept going until it is there.
+    private var easing = false
     /// The surface on the screen, which is the one picked in Settings but for the two seconds after another is
     /// picked: then it is part of the way there (`turned`, from 0 to 1) from what was on the screen at that moment.
     private var shown = surfaces[0], from = surfaces[0], picked = 0, turned = 1.0
@@ -357,15 +373,12 @@ final class Etching: SKScene, BatteryPaced {
         inked = shade > 0.5 ? 1 : 0
         tint()
         appearance = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.dark = systemIsDark } }
-        // The display's own pixels, and a texel to each; from the 14-inch size up, a texel to two each way, which
-        // is a pixel softer and a quarter of the memory (docs/etching.md, "Cost").
         let factor = NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2
         let pixels = SIMD2(Double(size.width * factor).rounded(), Double(size.height * factor).rounded())
-        let half = pixels.x * pixels.y > 6_500_000
-        (wide, high) = (Int(pixels.x) / (half ? 2 : 1), Int(pixels.y) / (half ? 2 : 1))
+        (wide, high) = Self.texels(across: Int(pixels.x), down: Int(pixels.y))
         sprite.size = size
         sprite.anchorPoint = .zero
-        sprite.shader = SKShader(source: shaderCommon + Self.source(half: half), uniforms: [
+        sprite.shader = SKShader(source: shaderCommon + Self.source(spread: wide != Int(pixels.x)), uniforms: [
             SKUniform(name: "u_px", vectorFloat2: [Float(pixels.x), Float(pixels.y)]), SKUniform(name: "u_grain", texture: Self.grain),
             texels, when, more, clock, show, clear, ghost, ground, ink, tooth])
         addChild(sprite)
@@ -405,6 +418,12 @@ final class Etching: SKScene, BatteryPaced {
                 return route.stamp(width: across, height: down, scale: at.scale, dx: at.dx, dy: at.dy, covered: at.covered, over: ghost)
             }
             landing.arrive(stamped(0, over: known ?? stamped(1, over: nil)?.cover))
+            // A view held on its frame (Low Power Mode, Pause) draws for half a second after it is given a scene, and
+            // two stamps and the fade can take longer (0.36 to 0.45 s and 0.4 s, for a dense pair on a 14-inch screen):
+            // it was held bare, or faint. So it is set going again from here, since a held view calls no `update`.
+            await MainActor.run { [weak self] in
+                if let view = self?.view as? WallpaperView, view.frozen { view.wake(for: 0.6) }
+            }
         }
     }
 
@@ -431,9 +450,15 @@ final class Etching: SKScene, BatteryPaced {
         let chosen = min(Int(Self.surface.value), Self.surfaces.count - 1), lined = shade > 0.5 ? 1.0 : 0.0
         if chosen != picked { (from, picked, turned) = (shown, chosen, 0) }
         if shade != wanted || inked != lined || turned < 1 {
+            // (a held view is given half a second to draw a change of appearance; the ground takes two, and the line,
+            // which sets out half-way through, three)
+            if !easing, let view = view as? WallpaperView, view.frozen { view.wake(for: 3.2) }
+            easing = true
             (shade, inked, turned) = (toward(wanted, from: shade), toward(lined, from: inked), toward(1, from: turned))
             shown = from.mixed(with: Self.surfaces[picked], Float(simd_smoothstep(0, 1, turned)))
             tint()
+        } else {
+            easing = false
         }
 
         let speed = Self.speed.value, rest = Self.rest, pick = Int(Self.picture.value), detail = Int(Self.detail.value), seconds = Self.seconds[detail]
@@ -458,6 +483,7 @@ final class Etching: SKScene, BatteryPaced {
             texels.vectorFloat2Value = [Float(ready.stamped.width), Float(ready.stamped.height)]
             (held, cover, made) = (now, ready.stamped.cover, nil)
             if bare { shownAt = wall }
+            if let view = view as? WallpaperView, view.frozen { view.wake(for: 0.5) } // (a held view, for the fade: see `stamp`)
         }
         if let wanted = held != now ? now : next, stamping?.of != wanted, made?.of != wanted { stamp(wanted) }
         // (the same picture at the other width of line, or the other fit, stays up, as far drawn, until its own textures land)
@@ -473,10 +499,10 @@ final class Etching: SKScene, BatteryPaced {
     /// The shader: the textures of when each texel is first drawn and gone over again, against the clock, on the
     /// ground. A texture a shader reads is smoothed whatever its filtering is set to, and a time smoothed between
     /// a drawn texel and a bare one is a time when nothing happened, so every read is at a texel's centre. With a
-    /// texel to each pixel that is one read of each texture; with a texel to two each way (`half`) it is the four
+    /// texel to each pixel that is one read of each texture; with fewer texels than pixels (`spread`) it is the four
     /// round the pixel, each compared with the clock on its own and only then mixed.
-    private static func source(half: Bool) -> String {
-        let read = half ? """
+    private static func source(spread: Bool) -> String {
+        let read = spread ? """
             vec2 q = v_tex_coord * u_tex - 0.5, f = fract(q), b = floor(q);
             float line = 0.0, cover = 0.0, ghost = 0.0;
             for (float j = 0.0; j < 1.5; j += 1.0) {

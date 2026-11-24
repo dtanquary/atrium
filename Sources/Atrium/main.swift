@@ -40,7 +40,7 @@ final class WallpaperView: SKView, SKViewDelegate {
     var frozen = false { didSet { updatePaused() } }
     /// Runs even while frozen until then, so a new scene draws its first frame, or finishes crossfading, and an
     /// uncovered window catches up, before it's held still.
-    private var awakeUntil = Date.distantPast
+    private(set) var awakeUntil = Date.distantPast
     /// When its next frame is due, by SpriteKit's clock (`shouldRenderAtTime`).
     private var due: TimeInterval = 0
 

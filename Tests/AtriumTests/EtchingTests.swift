@@ -12,8 +12,9 @@ import Testing
     #expect(route.steps == 223_957 && route.x.count == 223_958 && (route.columns, route.rows) == (1024, 640))
     #expect(abs(route.clock - 114_134.9) < 1 && abs(route.t[route.steps] - route.clock) < 1, "clock \(route.t[route.steps]) against \(route.clock)")
     #expect(route.x.allSatisfy { $0 > 0 && $0 < 1024 } && route.y.allSatisfy { $0 > 0 && $0 < 640 })
-    // eased by one step, two cells in a row are never more than a diagonal apart
-    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < 1.01 && abs(route.y[$0] - route.y[$0 - 1]) < 1.01 })
+    // eased by one step, two cells in a row are never more than a diagonal apart; along a stray mark, which is ruled
+    // straight off its cells, a step where another line joins it is a few cells at the most (3.0 over every route)
+    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < (route.stray[$0] == 1 ? 3.5 : 1.01) && abs(route.y[$0] - route.y[$0 - 1]) < (route.stray[$0] == 1 ? 3.5 : 1.01) })
     #expect(LineRoute(file.prefix(40)) == nil && LineRoute(Data("not a route at all, though long enough".utf8)) == nil)
     let heading = try #require(LineRoute(file, walking: false))
     #expect(heading.steps == route.steps && heading.x.isEmpty)
@@ -124,6 +125,80 @@ import Testing
     let framed = near.indices.filter { near[$0] == 4 }, pale = near.indices.filter { near[$0] == 2 }
     #expect(framed.count > 100 && framed.allSatisfy { when[$0 * 4 + 3] == 0 }, "\(framed.count { when[$0 * 4 + 3] > 0 }) of \(framed.count) texels drawn along the ways to the frame")
     #expect(pale.contains { when[$0 * 4 + 3] > 127 } && pale.allSatisfy { more[$0 * 4] == 255 && more[$0 * 4 + 1] == 255 && more[$0 * 4 + 3] == 255 })
+}
+
+/// A stray mark is ruled and faint. A made-up route: six steps of line east, a stray mark of eight cells laid as a
+/// staircase (two east, one down and east, three times over), and six more steps of line. Read, the mark's cells lie
+/// evenly along the straight line from the ink it leaves to the ink it reaches; stamped, it has about half a line's cover.
+@Test func lineRouteRulesItsStrayMarks() throws {
+    func deflated(_ bytes: [UInt8]) throws -> Data { try (Data(bytes) as NSData).compressed(using: .zlib) as Data }
+    func words(_ values: [Int]) -> Data { Data(values.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }) }
+    func long(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+    let runs = try deflated([0x05, 0x01, 0x40, 0x01, 0x40, 0x01, 0x40, 0x05]), marks = try deflated([7, 18]) // steps 7 to 15 are along the mark
+    let file = Data("LRT1".utf8) + words([64, 40, 4, 4, 56, 32, 10, 10]) + long(21) + long(Float(22.5).bitPattern) + long(UInt32(runs.count)) + runs + long(UInt32(marks.count)) + marks
+    let route = try #require(LineRoute(file))
+    #expect(route.steps == 21 && route.stray[7...15].allSatisfy { $0 == 1 } && route.stray[..<7].allSatisfy { $0 == 0 } && route.stray[16...].allSatisfy { $0 == 0 })
+    let (ax, ay) = (route.x[6], route.y[6]), (bx, by) = (route.x[15], route.y[15])
+    for k in 7...14 {
+        let share = Float(k - 6) / 9
+        #expect(abs(route.x[k] - (ax + (bx - ax) * share)) < 0.001 && abs(route.y[k] - (ay + (by - ay) * share)) < 0.001, "step \(k) is off the ruled line")
+    }
+    let stamped = route.stamp(width: 256, height: 160, scale: 4, dx: 0, dy: 0), when = [UInt8](stamped.when)
+    func cover(_ step: Int) -> Int { Int(when[((159 - Int(route.y[step] * 4)) * 256 + Int(route.x[step] * 4)) * 4 + 3]) }
+    #expect(cover(3) == 255 && cover(19) == 255 && (120...141).contains(cover(10)) && (120...141).contains(cover(12)), "cover on the line \(cover(3)), \(cover(19)) and on the mark \(cover(10)), \(cover(12))")
+}
+
+/// A display keeps its own pixels up to a 4K display's, the 16-inch MacBook Pro's among them (a texel to two pixels
+/// until 2026-11-24, which was soft); past that a texel covers a pixel and a half each way, and the two textures stay
+/// under 80 MB on a 6K display.
+@Test func etchingKeepsADisplaysPixels() {
+    for (w, h) in [(3024, 1964), (3456, 2234), (3840, 2160), (2560, 1440), (1920, 1080)] { #expect(Etching.texels(across: w, down: h) == (w, h)) }
+    #expect(Etching.texels(across: 5120, down: 2880) == (3413, 1920) && Etching.texels(across: 4480, down: 2520) == (2986, 1680))
+    let big = Etching.texels(across: 6016, down: 3384)
+    #expect(big.wide * big.high * 8 < 80_000_000 && big.wide * 3 >= 6016 * 2 - 3)
+}
+
+/// Fill the screen never costs a picture more than a sixth of itself at each of two sides. On a 14-inch screen, a
+/// 16 : 10 one and a 16 : 9 one every picture still covers the display, as it did; on a display turned upright, or
+/// 32 wide for 9 high, where covering it left the middle third of a picture, it stops at a sixth, and on one 21 wide
+/// for 9 high no picture loses more.
+@MainActor @Test func etchingKeepsMostOfAPictureOnAnyDisplay() throws {
+    for (place, picture) in Etching.pictures.enumerated() where !Etching.whole.contains(picture.file) {
+        let fine = Etching.fineOnly[place] ? "-fine" : ""
+        let route = try #require(LineRoute(try Data(contentsOf: resource("etching-\(picture.file)\(fine).route")), walking: false))
+        func lost(_ w: Int, _ h: Int) -> (across: Double, down: Double) {
+            let at = Etching.placement(of: route, across: w, down: h, fill: true), (wide, high) = (Double(route.rect.w) * at.scale, Double(route.rect.h) * at.scale)
+            return (max(wide - Double(w), 0) / 2 / wide, max(high - Double(h), 0) / 2 / high)
+        }
+        for (w, h) in [(3024, 1964), (2560, 1600), (3840, 2160)] {
+            let at = Etching.placement(of: route, across: w, down: h, fill: true)
+            #expect(Double(route.rect.w) * at.scale > Double(w) - 0.001 && Double(route.rect.h) * at.scale > Double(h) - 0.001, "\(picture.name) no longer covers \(w) by \(h)")
+        }
+        for (w, h) in [(1440, 2560), (2160, 3840), (3440, 1440), (5120, 1440)] {
+            let cut = lost(w, h), most = max(cut.across, cut.down)
+            #expect(most < Etching.cut + 0.0001 && (w > h && w < 5000 || most > Etching.cut - 0.0001), "\(picture.name) on \(w) by \(h) loses \(cut)")
+        }
+    }
+}
+
+/// A view held on its frame (Low Power Mode, the menu's Pause) is set going again for what it could not otherwise
+/// draw: the fade a picture arrives by, once its stamp has landed, and the three seconds of a change of tone.
+@MainActor @Test func etchingKeepsAHeldViewGoing() {
+    with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let view = WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Etching(size: view.frame.size)
+        view.presentScene(scene)
+        view.frozen = true
+        let given = view.awakeUntil, end = ProcessInfo.processInfo.systemUptime + 5
+        while ProcessInfo.processInfo.systemUptime < end, view.awakeUntil == given {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(view.awakeUntil > given, "a picture landed in a held view, which was not set going for its fade")
+        defer { UserDefaults.standard.removeObject(forKey: Etching.screen.key) }
+        UserDefaults.standard.set(1.0, forKey: Etching.screen.key)
+        scene.update(ProcessInfo.processInfo.systemUptime)
+        #expect(view.awakeUntil.timeIntervalSinceNow > 3, "a held view was given \(view.awakeUntil.timeIntervalSinceNow) s for a change of tone that takes three")
+    }
 }
 
 /// Draws a Etching offscreen on a display `w` by `h` pixels at 2x, a frame at a time.

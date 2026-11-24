@@ -31,6 +31,9 @@ public struct LineRoute: Sendable {
     /// How many times faster the stylus goes back along a line already drawn than it draws. Nothing shows while it
     /// does, so it hurries: at twice the pace a picture stood still for up to 26 s at a time, at this for 3 to 6.
     public static let haste = 8.0
+    /// How much of a line's cover a stray mark has: a ruled line at about half the weight reads as a draughtsman's
+    /// construction line, where at the full weight of one pass it was the boldest thing on bare paper.
+    static let faint: Float = 0.55
 
     private static let directions: [(Int, Int)] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)]
 
@@ -90,6 +93,37 @@ public struct LineRoute: Sendable {
             end = first + count / 2
             for step in stride(from: first, to: min(end, steps + 1), by: 1) { stray[step] = UInt8(1 + count % 2) }
         }
+        (x, y) = Self.ruled(x, y, cells: zip(cx, cy).map { Int($1) * columns + Int($0) }, of: columns * rows, stray: stray)
+    }
+
+    /// The route's positions with each stray mark ruled: the router lays a crossing of bare screen as runs of straight
+    /// and diagonal steps, a staircase, and the stylus's hand would have gone straight. A cell is a stray mark's own
+    /// if every step that touches it is along one; each run of such cells, as first walked, goes straight from the
+    /// ink it leaves to the ink (or the mark) it reaches, and every later step over those cells follows. The clock
+    /// stays the walked line's, so nothing's timing moves.
+    private static func ruled(_ x: [Float], _ y: [Float], cells: [Int], of count: Int, stray: [UInt8]) -> (x: [Float], y: [Float]) {
+        let steps = cells.count - 1
+        guard steps > 0, stray.contains(1) else { return (x, y) }
+        var own = [Int32](repeating: 0, count: count) // 0: no stray step touches it; -1: ink; -2: a mark's own, not yet ruled; else 1 + its place in `at`
+        for i in 1...steps where stray[i] == 1 { for c in [cells[i - 1], cells[i]] where own[c] == 0 { own[c] = -2 } }
+        for i in 1...steps where stray[i] != 1 { own[cells[i - 1]] = -1; own[cells[i]] = -1 }
+        var at = [(Float, Float)](), i = 1
+        func place(_ step: Int) -> (Float, Float) { own[cells[step]] > 0 ? at[Int(own[cells[step]]) - 1] : (x[step], y[step]) }
+        while i <= steps {
+            guard stray[i] == 1, own[cells[i]] == -2 else { i += 1; continue }
+            var j = i // the mark's own cells from step i up to step j, which is on what it reaches
+            while j < steps, stray[j + 1] == 1, own[cells[j]] == -2 { j += 1 }
+            let (from, to) = (place(i - 1), place(j))
+            for k in i..<j where own[cells[k]] == -2 {
+                let share = Float(k - i + 1) / Float(j - i + 1)
+                at.append((from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share))
+                own[cells[k]] = Int32(at.count)
+            }
+            i = max(j, i + 1)
+        }
+        var (x, y) = (x, y)
+        for i in 0...steps where own[cells[i]] > 0 { (x[i], y[i]) = at[Int(own[cells[i]]) - 1] }
+        return (x, y)
     }
 
     /// The route as two textures' bytes, `width` by `height` texels, bottom row first as SpriteKit takes them.
@@ -175,7 +209,8 @@ public struct LineRoute: Sendable {
     /// A stray mark that is a way to the frame (`stray`, 2) is left out the same, all of it and every step back along
     /// it: with no frame drawn it was a line from the picture's edge to its first ink, or a stub hanging off a piece
     /// of it. Any other stray mark is stamped but never as gone over, however often the stylus goes back along it, so
-    /// it stays the pale line of one pass where the picture's own outlines turn dark.
+    /// it stays the pale line of one pass where the picture's own outlines turn dark; and at `faint` of a line's cover,
+    /// along the straight line `ruled` gave it.
     // ponytail: where a later line overlaps an earlier one's edge by less than a quarter of a texel's cover, that
     // sliver shows with the earlier line; store a time per pass if lines ever cross thickly enough to see it.
     public func stamp(width: Int, height: Int, scale: Double, dx: Double, dy: Double, covered: Double = 0, over ghost: Data? = nil) -> Stamped {
@@ -206,9 +241,9 @@ public struct LineRoute: Sendable {
                         let along = length > 0 ? min(max((qx * ex + qy * ey) / length, 0), 1) : 0
                         let sx = qx - along * ex, sy = qy - along * ey, far = sx * sx + sy * sy
                         guard far < reach * reach else { continue }
-                        let level = UInt8(min(reach - far.squareRoot(), 1) * 255)
+                        let level = UInt8(min(reach - far.squareRoot(), 1) * (mark == 1 ? Self.faint : 1) * 255)
                         guard level > 0 else { continue }
-                        let p = py * width + px, q = UInt32((from + Double(along) * took) * unit)
+                        let p = py * width + px, q = min(UInt32((from + Double(along) * took) * unit), never - 1) // (a file whose clock is short of its steps' must not trap)
                         if first[p] == never || Int(level) > Int(cover[p]) + 64 {
                             first[p] = q; second[p] = never
                         } else if second[p] == never, mark == 0, level > 76, q > first[p] + gap {
