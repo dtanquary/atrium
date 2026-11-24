@@ -220,7 +220,7 @@ import Testing
 /// smallest ants, twice as many of them, at the top speed. And each of the five looks is its own: the gels blue
 /// and one brighter, the sand warm, the white sand paler, the earth brown. And the copy Settings runs behind its page opens on a nest worth judging its settings by.
 @MainActor @Test func antColonyLooksTheSameAtAnyFrameRate() throws {
-    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed", "antcolony.gel", "antcolony.brightness"]
+    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed", "antcolony.gel", "antcolony.brightness", "antcolony.replay"]
     defer { keys.forEach(UserDefaults.standard.removeObject) }
     UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
     let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
@@ -287,6 +287,18 @@ import Testing
     speed(1)
     print("Ant Colony, tunnel in white sand at nine: \(slow) pixels at Speed 1, \(up) the frame after Speed goes to 8, \(on) a minute on; \(fast) at Speed 8, \(down) the frame after it goes back to 1")
     #expect(abs(up - slow) < 0.002 * slow && on > 1.02 * slow && abs(down - fast) < 0.002 * fast)
+
+    // The time-lapse of the day so far: four seconds into one at six in the evening, which lasts 6.75, there is
+    // well under the tunnel there is without it and no ant is drawn; two seconds after it ends the picture is the
+    // one it would have been, ants and all.
+    let plain = try [0.0, 4].map { try picture(hour: 12, rate: 30, for: $0) }
+    UserDefaults.standard.set(1.0, forKey: "antcolony.replay")
+    let lapse = try [0.0, 4].map { try picture(hour: 12, rate: 30, for: $0) }
+    UserDefaults.standard.removeObject(forKey: "antcolony.replay")
+    func reds(_ picture: [UInt32]) -> Int { count(picture) { r, g, b in r > 110 && r - b > 60 && g < 110 } } // the sand's ants
+    print("Ant Colony, a time-lapse at six in the evening: \(tunnel(lapse[0])) pixels of tunnel four seconds in, of \(tunnel(plain[0])); \(reds(lapse[0])) pixels of ant, of \(reds(plain[0]))")
+    #expect(tunnel(lapse[0]) < 0.8 * tunnel(plain[0]) && tunnel(lapse[0]) > 0.3 * tunnel(plain[0]) && reds(plain[0]) > 100 && reds(lapse[0]) == 0)
+    #expect(lapse[1] == plain[1], "eight seconds on, the picture after a time-lapse is not the picture without one")
 
     func mean(_ picture: [UInt32]) -> SIMD3<Double> {
         picture[(w * h / 4)...].reduce(into: SIMD3<Double>()) { $0 += SIMD3(Double($1 >> 16 & 255), Double($1 >> 8 & 255), Double($1 & 255)) } / Double(w * h * 3 / 4)

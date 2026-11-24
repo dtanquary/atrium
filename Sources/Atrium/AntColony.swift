@@ -29,6 +29,11 @@ final class AntColony: SKScene {
     @MainActor private static var matched: Int { systemIsDark ? 0 : 3 }
     /// How bright the tank and its ants are drawn, for a dimmer desktop than a look comes with, or a brighter one.
     nonisolated static let brightness = Knob(key: "antcolony.brightness", label: "Brightness", range: 0.5...1.3, standard: 1, section: "Tank")
+    /// A time-lapse of the day so far whenever the wallpaper comes back: the nest dug from a whole tank to where it
+    /// now stands, in three to eight seconds, and then the ants. At Speed 1 a face moves a few pixels a minute, so
+    /// the nest is never seen to grow, which is what the wallpaper is of; and the nest is one map set against one
+    /// number, so growing it again is that number counting up (`replay`).
+    nonisolated static let lapse = Knob(key: "antcolony.lapse", label: "Time-Lapse on Return", range: 0...1, standard: 1, section: "Tank", format: .toggle)
 
     /// The gel in other colours, each a matrix that the blue gel's finished colour is put through. Most are the
     /// blue turned round the grey axis by so many degrees, as a television turns a hue (its lightness kept), and
@@ -79,7 +84,7 @@ final class AntColony: SKScene {
     nonisolated static let activity = Knob(key: "antcolony.activity", label: "Activity", range: 0.3...1, standard: 1, section: "Ants", format: .times)
     /// From ten at night to six in the morning by the wall's clock, the ants do under half of what Activity asks.
     nonisolated static let night = Knob(key: "antcolony.night", label: "Quieter at Night", range: 0...1, standard: 0, section: "Ants", format: .toggle)
-    nonisolated static let knobs = [look, brightness, speed, antSize, crowd, activity, night]
+    nonisolated static let knobs = [look, brightness, speed, lapse, antSize, crowd, activity, night]
 
     /// How much of what Activity asks the ants do at a moment of the wall's clock with Quieter at Night on: all of
     /// it by day, 45% from ten at night until six, eased down over the hour before ten.
@@ -401,6 +406,13 @@ final class AntColony: SKScene {
     private var baking: (key: Key, landing: Landing<Made>)?, shading: (quantum: Int, landing: Landing<Data>)?, shaded = -1
     /// The ants being moved on after a gap, off the main thread, and the sixtieth of a second they will be at.
     private var catching: (landing: Landing<Colony>, due: Int)?
+    /// The time-lapse of the day so far, while one runs: when it began by the wall's clock and how long it lasts.
+    /// One runs when this scene's first farm lands (but not with Match the lock screen on, whose still is taken a
+    /// second and a half after a switch of wallpaper and would be of a nest half grown, without its ants), when a
+    /// frame comes five minutes or more after the last (the desktop uncovered, the display awake), and when the
+    /// switch is turned on, so that Settings shows what it does. Never in the render tests, nor on its own behind
+    /// Settings' page. `back` is when the last one ended and the ants began to show again, and `seen` the last frame.
+    private var replay: (began: Double, lasts: Double)?, back = 0.0, seen = 0.0, lapsing = false, lapseAsked = false, preview = false
     /// When the ants on the screen were last set going: by the wall's clock, in the farm's own hours, and at what
     /// speed; the sixtieths of a second they have been stepped through since; and when the picture last faded up.
     private var since = (wall: 0.0, hours: 0.0, speed: 1.0), ticked = 0, shown = 0.0
@@ -408,7 +420,8 @@ final class AntColony: SKScene {
     /// (`antcolony.day`, a number like 20261012) and the hours it has been going at the scene's first frame
     /// (`antcolony.hour`). With either the scene keeps a cycle of its own, begun at its first frame by the frame's
     /// clock, and saves nothing.
-    private var asked: (day: Int?, hour: Double?) = (nil, nil), own: Cycle?
+    /// And `antcolony.replay`, anything but 0: a time-lapse from the scene's first farm, wherever the scene is drawn.
+    private var asked: (day: Int?, hour: Double?) = (nil, nil), own: Cycle?, lapseWanted = false
     /// The most frames a second it wants on battery (`BatteryPaced`), by the size of its ants. The fastest ant
     /// walks 1.75 body lengths a second, so at 20 frames a second a Small ant steps 2.3 pixels of a Retina display,
     /// a Medium one 3.9 and a Large one 6.3, which shows: 15 for Small (3 pixels a frame, and a quarter fewer
@@ -429,6 +442,7 @@ final class AntColony: SKScene {
 
         let defaults = UserDefaults.standard
         asked = ((defaults.object(forKey: "antcolony.day") as? Double).map { Int($0) }, defaults.object(forKey: "antcolony.hour") as? Double)
+        lapseWanted = (defaults.object(forKey: "antcolony.replay") as? Double ?? 0) != 0
         settingsChanged()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: UserDefaults.didChangeNotification, object: nil)
     }
@@ -436,6 +450,9 @@ final class AntColony: SKScene {
     /// What Settings holds that is not a knob: each gel's colour, by name (a name no gel has, as an older or a
     /// newer version's might be, is the standard).
     @objc private func settingsChanged() {
+        let lapses = Self.lapse.value > 0.5
+        if lapses, !lapsing, key != nil { lapseAsked = true }
+        lapsing = lapses
         colours = Self.palettes.map { choice in
             let name = UserDefaults.standard.string(forKey: choice.key) ?? choice.standard
             return name.isEmpty ? nil : Self.gels.firstIndex { $0.name == name } ?? 0
@@ -486,6 +503,7 @@ final class AntColony: SKScene {
             now = (own!.day, own!.turn, hours)
         } else { now = Self.moment(at: wall) }
         let share = Self.share(after: now.hours)
+        defer { seen = wall }
 
         // The farm for this moment: baked when the scene is made, when a farm gives way to the next, and when
         // Settings asks for another size of ant or another number of them (an ant, grown, to every 130 square ant
@@ -506,6 +524,7 @@ final class AntColony: SKScene {
             medium.size = CGSize(width: self.size.width, height: Double(made.nest.rows) * cell)
             // (the same nest with another number of ants goes on as it was; another nest fades up)
             if key?.day != made.key.day || key?.turn != made.key.turn || key?.size != made.key.size { shown = wall }
+            if key == nil, lapseWanted || (lapsing && view != nil && !preview && LockScreen.knob.value < 0.5) { lapseAsked = true }
             (key, nest, colony, baking, shading, shaded, catching) = (made.key, made.nest, made.colony, nil, nil, -1, nil)
             (since, ticked) = ((wall, now.hours, speed), 0)
         }
@@ -543,7 +562,24 @@ final class AntColony: SKScene {
 
         // What the shader is told of each cell's surroundings goes a 4000th of the digging at a time, worked out
         // off the main thread (13 ms).
-        let quantum = Int(share * 4000)
+        // The time-lapse: the share drawn runs from nothing to the share dug as the farm's own clock would have
+        // run it, and the surroundings are worked out for a moment ahead, since they land a frame or two late.
+        if lapsing, view != nil, !preview, seen > 0, wall - seen > 300 { lapseAsked = true }
+        if lapseAsked {
+            lapseAsked = false
+            if share > 0.03 {
+                replay = (wall, 3 + 5 * share)
+                (near.textureValue, shaded, shading) = (Self.nowhere, -1, nil) // (or the tank, bare again, wears the glow of every tunnel to come)
+            }
+        }
+        var (drawn, ahead) = (share, share)
+        if let lapse = replay {
+            let gone = (wall - lapse.began) / lapse.lasts
+            if gone >= 1 { (replay, back) = (nil, wall) } else {
+                (drawn, ahead) = (Self.share(after: min(now.hours, 24) * gone), Self.share(after: min(now.hours, 24) * min(gone + 0.05 / lapse.lasts, 1)))
+            }
+        }
+        let quantum = Int(ahead * 4000)
         if let job = shading, let data = job.landing.take(waiting: view == nil && job.quantum == quantum) {
             near.textureValue = SKTexture(data: data, size: CGSize(width: nest.cols, height: nest.rows))
             (shaded, shading) = (job.quantum, nil)
@@ -570,12 +606,14 @@ final class AntColony: SKScene {
         // The dig as the shader shows it moves in whole steps, so the tank is drawn again only when it has moved:
         // a cell at a time, or as many as the farm digs in half a second at its fastest at this Speed (a large tank
         // at Speed 8), whichever is more. Rounded up, so a cell an ant may stand in is never shown less dug.
-        let whole = Double(max(nest.dug, 1)), step = max((whole * speed / 86400).rounded(.down), 1)
-        let stepped = Float(min((share * whole / step).rounded(.up) * step / whole, 1))
+        let whole = Double(max(nest.dug, 1)), step = replay == nil ? max((whole * speed / 86400).rounded(.down), 1) : 1
+        let stepped = Float(min((drawn * whole / step).rounded(.up) * step / whole, 1))
         if dug.floatValue != stepped { dug.floatValue = stepped }
         let showing = Float(simd_smoothstep(0, 1, (wall - shown) / 0.4 + (view == nil ? 1 : 0)))
         if show.floatValue != showing { show.floatValue = showing }
-        swarm.alpha = CGFloat(show.floatValue)
+        // (the ants are not shown while the nest is dug again under them, and come back as it ends)
+        let ants = CGFloat(show.floatValue) * (replay != nil ? 0 : CGFloat(simd_smoothstep(0, 1, (wall - back) / 0.8)))
+        if swarm.alpha != ants { swarm.alpha = ants }
 
         // The ants and the grains they have dropped, made afresh when the look or the size changes.
         let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick == 4, gel: colour)
@@ -1022,6 +1060,7 @@ extension AntColony: HeadStart {
     /// wall's clock, and this never touches the cycle they share: it looks at a copy of it, so opening the page
     /// moves nothing on the desktop.
     func headStart() {
+        preview = true
         let wall = Date.timeIntervalSinceReferenceDate
         var shared = Self.standing(at: wall)
         let hours = asked.hour ?? shared.hours(at: wall, speed: Self.speed.value)
