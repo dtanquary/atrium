@@ -481,8 +481,23 @@ final class Etching: SKScene, BatteryPaced {
     /// What the shader was last given: the share of the picture drawn, and how far the picture is faded up. For the tests.
     var given: (drawn: Double, show: Double) { (Double(clock.floatValue) * 256 / LineRoute.end, Double(show.floatValue)) }
     /// 20 fps on battery while the line is drawn (its tip goes 76 px a second, 3.8 a frame at 20); 10 once the
-    /// picture is done, through its rest and its 12 s clearing, where nothing moves but fades.
+    /// picture is done, through its rest and its 12 s clearing, where nothing moves but fades. None above Speed 1.5,
+    /// where the tip would jump (30 pixels a frame at Speed 8), nor through anything that moves faster (`rates`).
     var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
+    /// And on mains power 30 while the line is drawn at Speed 1, where the tip goes 1.3 to 1.8 pixels a frame at 60
+    /// and under one at 120: at 30 it goes 2.5 to 3.6, less than the 3.8 the battery's 20 was judged by. 10 while a
+    /// finished picture rests (`rates`).
+    private(set) var mainsRate: Int? = 30 { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
+    /// The most frames a second the picture can show, on battery and on mains power, none where it wants all there
+    /// are. `moving` is a replay, an unravelling, a change of tone or of surface, or a picture fading up or out; a picture
+    /// resting has nothing moving at all; one clearing is a twelve-second fade; and one being drawn needs them by how
+    /// fast the tip goes, which is the Speed: at 1 it crosses 76 to 109 pixels a second on a 14-inch screen.
+    nonisolated static func rates(speed: Double, drawn: Double, cleared: Double, moving: Bool) -> (battery: Int?, mains: Int?) {
+        if moving { return (nil, nil) }
+        if cleared > 0 { return (10, 30) }
+        if drawn >= 1 { return (10, 10) }
+        return speed <= 1.5 ? (20, 30) : speed <= 3 ? (nil, 60) : (nil, nil)
+    }
     /// What the tests and the pictures of it ask for as a scene is built: the share drawn (`etching.drawn`), how
     /// far cleared (`etching.cleared`), and whether another picture's ghost lies under it (`etching.ghost`).
     /// With any of them the scene keeps a cycle of its own, begun at its first frame, and saves nothing.
@@ -683,7 +698,8 @@ final class Etching: SKScene, BatteryPaced {
         // has a ghost: there is no powder to have kept one.
         let unravel = Self.ending.value > 0.5
         if unravel, moment.cleared > 0 { drawn *= 1 - simd_smoothstep(0, 1, moment.cleared) }
-        batteryRate = replayFrom != nil || unravel && moment.cleared > 0 ? nil : moment.drawn < 1 ? 20 : 10
+        let moving = replayFrom != nil || unravel && moment.cleared > 0 || easing || wall - (shownAt ?? -.infinity) < 0.5 || hiddenAt != nil
+        (batteryRate, mainsRate) = Self.rates(speed: speed, drawn: moment.drawn, cleared: moment.cleared, moving: moving)
         if !bare { // (a picture fading out keeps the moment it stood at)
             clock.floatValue = Float(drawn * LineRoute.end / 256)
             clear.floatValue = unravel ? 0 : Float(moment.cleared)

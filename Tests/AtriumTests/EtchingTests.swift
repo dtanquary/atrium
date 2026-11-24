@@ -223,6 +223,31 @@ import Testing
     }
 }
 
+/// The frames a second the picture asks for: at Speed 1, 20 on battery and 30 on mains power while the line is
+/// drawn; all there are at Speed 2 and up on battery, 60 on mains to Speed 3 and all above; 10 for a finished picture
+/// resting, 10 and 30 through the fade of its clearing; and none held back while anything moves faster. A scene in
+/// the render tests, part-way through a picture, holds 20 and 30, and one resting 10 and 10.
+@MainActor @Test func etchingAsksForTheFramesItCanShow() throws {
+    func rates(_ speed: Double, drawn: Double = 0.5, cleared: Double = 0, moving: Bool = false) -> [Int?] {
+        let found = Etching.rates(speed: speed, drawn: drawn, cleared: cleared, moving: moving)
+        return [found.battery, found.mains]
+    }
+    #expect(rates(1) == [20, 30] && rates(1.5) == [20, 30] && rates(2) == [nil, 60] && rates(3) == [nil, 60] && rates(8) == [nil, nil])
+    #expect(rates(1, drawn: 1) == [10, 10] && rates(60, drawn: 1) == [10, 10] && rates(1, drawn: 1, cleared: 0.5) == [10, 30] && rates(1, moving: true) == [nil, nil])
+    try with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let screen = try Screen(1512, 982)
+        _ = try screen.settled()
+        let scene = try #require(screen.renderer.scene as? Etching)
+        #expect(scene.batteryRate == 20 && scene.mainsRate == 30)
+    }
+    try with(["etching.drawn": 1, Etching.picture.key: 1]) {
+        let screen = try Screen(1512, 982)
+        _ = try screen.settled()
+        let scene = try #require(screen.renderer.scene as? Etching)
+        #expect(scene.batteryRate == 10 && scene.mainsRate == 10)
+    }
+}
+
 /// A desktop that comes back is shown its picture drawn again from a bare sheet: in a view, a scene half-way through
 /// a picture plays it up to that half in three seconds from its first frame; a gap of a minute and a half without a
 /// frame so soon after does not play it again, and one ten minutes on does. With the switch off, or in a view held

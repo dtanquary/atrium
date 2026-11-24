@@ -215,11 +215,16 @@ struct Refresh {
 /// through fast ones. While it's set, the view showing the scene holds to it in place of its wallpaper's; nil leaves
 /// the wallpaper's. The scene sets it from the moment it's built, as a view reads it when the scene is presented, and
 /// calls `batteryRateChanged(from:)` whenever it sets it, which tells the view only if it changed.
+///
+/// One whose motion is too slow for mains power's rate to show either can set `mainsRate`, a ceiling on any power:
+/// it posts `.batteryRateChanged` itself when that changes. Nil, as it comes, is none.
 @MainActor protocol BatteryPaced: SKScene {
     var batteryRate: Int? { get }
+    var mainsRate: Int? { get }
 }
 
 extension BatteryPaced {
+    var mainsRate: Int? { nil }
     /// Tells the views showing this scene, if `batteryRate` is no longer `old`. None does in the render tests.
     func batteryRateChanged(from old: Int?) {
         if batteryRate != old { NotificationCenter.default.post(name: .batteryRateChanged, object: self) }
