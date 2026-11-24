@@ -223,6 +223,30 @@ import Testing
     }
 }
 
+/// A desktop that comes back is shown its picture drawn again from a bare sheet: in a view, a scene half-way through
+/// a picture plays it up to that half in three seconds from its first frame; a gap of a minute and a half without a
+/// frame so soon after does not play it again, and one ten minutes on does. With the switch off, or in a view held
+/// on its frame, the picture is simply there.
+@MainActor @Test func etchingReplaysWhenTheDesktopComesBack() {
+    /// A scene half drawn, in a view, run until its picture has landed; then the share drawn it shows `later` seconds on.
+    func scene(held: Bool = false) -> (Double) -> Double {
+        let view = WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Etching(size: view.frame.size)
+        view.presentScene(scene)
+        view.frozen = held
+        let start = ProcessInfo.processInfo.systemUptime, end = start + 5
+        while ProcessInfo.processInfo.systemUptime < end, scene.given.show == 0 { scene.update(start); Thread.sleep(forTimeInterval: 0.01) }
+        return { later in scene.update(start + later); return scene.given.drawn }
+    }
+    with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let at = scene(), whole = Etching.seconds[2][0] // (the stylus goes on meanwhile: the Wave takes 142 minutes)
+        #expect(at(0.5) > 0 && at(0.5) < 0.1 && at(1.5) > 0.2 && at(1.5) < 0.3 && abs(at(3.1) - 0.5) < 0.001, "a replay shows \(at(0.5)), \(at(1.5)) and \(at(3.1)) of a picture half drawn")
+        #expect(abs(at(90) - 0.5 - 90 / whole) < 0.001 && at(700.5) < 0.1 && abs(at(704) - 0.5 - 704 / whole) < 0.001, "after a minute and a half away \(at(90)); ten minutes on, \(at(700.5)) and \(at(704))")
+        #expect(abs(scene(held: true)(0.5) - 0.5) < 0.001, "a replay in a view held on its frame")
+    }
+    with(["etching.drawn": 0.5, Etching.picture.key: 1, Etching.replay.key: 0]) { #expect(abs(scene()(0.5) - 0.5) < 0.001, "a replay with the switch off") }
+    #expect(Etching.replay.standard == 1 && Etching.replay.format == .toggle)
+}
+
 /// Draws a Etching offscreen on a display `w` by `h` pixels at 2x, a frame at a time.
 @MainActor private final class Screen {
     let renderer: SKRenderer, queue: MTLCommandQueue, target: MTLTexture, pass = MTLRenderPassDescriptor()
@@ -565,7 +589,7 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
     #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder"]) && Etching.surface.range == 0...3 && Etching.surface.standard == 0)
-    #expect(Etching.knobs.map(\.label) == ["Picture", "Detail", "Speed", "Hold when finished", "Surface", "Screen", "Fill the screen"])
+    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Speed", "Hold when finished", "Replay when the desktop comes back", "Surface", "Screen"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
         for dark in [false, true] {

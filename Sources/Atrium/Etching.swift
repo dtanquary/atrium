@@ -134,22 +134,22 @@ final class Etching: SKScene, BatteryPaced {
     /// How many times faster than a careful hand: at 1 the stylus crosses a fortieth of the screen's width a
     /// second as it draws and a picture takes up to an hour and a half (three, fine; four for the one that is
     /// fine only); at the top the longest is done in about four minutes.
-    nonisolated static let speed = Knob(key: "etching.speed", label: "Speed", range: 1...60, standard: 1, section: "Drawing", format: .times)
+    nonisolated static let speed = Knob(key: "etching.speed", label: "Speed", range: 1...60, standard: 1, section: "Pace", format: .times)
     /// How long a finished picture is left to be looked at before it clears, whatever the Speed: one of `holds`.
     /// The two longest came with the review of 2026-11-23: at 30 seconds a picture an hour in the drawing is on
     /// show finished for under a hundredth of its time. Stored by place, so they are the last.
-    nonisolated static let hold = Knob(key: "etching.hold", label: "Hold when finished", range: 0...5, standard: 1, section: "Drawing",
+    nonisolated static let hold = Knob(key: "etching.hold", label: "Hold when finished", range: 0...5, standard: 1, section: "Pace",
                                        format: .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]))
     /// The seconds each of that menu's picks stands for, and the picked one's.
     nonisolated static let holds = [10.0, 30, 60, 300, 900, 3600]
     private static var rest: Double { holds[Int(hold.value)] }
     /// What the picture is drawn on, one of `surfaces`: paper, unless another is picked. Stored by place.
-    nonisolated static let surface = Knob(key: "etching.surface", label: "Surface", range: 0...Double(surfaces.count - 1), standard: 0, section: "Drawing",
+    nonisolated static let surface = Knob(key: "etching.surface", label: "Surface", range: 0...Double(surfaces.count - 1), standard: 0, section: "Surface",
                                           format: .choice(surfaces.map(\.name)))
     /// Which of the surface's two tones: the light one, the dark one, whichever suits the system's appearance, or
     /// light by day and dark by night, by the real Sun where the Mac is. Light is the standard, as every mock-up
     /// was, whatever the system is in. The pick is stored by place, so a new one goes at the end.
-    nonisolated static let screen = Knob(key: "etching.screen", label: "Screen", range: 0...3, standard: 0, section: "Drawing",
+    nonisolated static let screen = Knob(key: "etching.screen", label: "Screen", range: 0...3, standard: 0, section: "Surface",
                                          format: .choice(["Light", "Dark", "Match System", "Follow Day and Night"]))
     /// Where `shade` goes with the Sun at an altitude in degrees, for Follow Day and Night: 0, the light tone, from
     /// 6° above the horizon, and 1, the dark one, from 6° below. `tint` eases `shade`, so the ground's darkness is
@@ -166,7 +166,15 @@ final class Etching: SKScene, BatteryPaced {
     /// Whether the picture is scaled up until it covers the display, what is over cut off at the edges, or is
     /// fitted inside it below the menu bar, with bare ground left beside it or above and below.
     nonisolated static let fill = Knob(key: "etching.fill", label: "Fill the screen", range: 0...1, standard: 1, section: "Drawing", format: .toggle)
-    nonisolated static let knobs = [picture, from, detail, speed, hold, surface, screen, fill]
+    /// Whether a desktop that comes back is shown the picture drawn again from a bare sheet up to where it stands, in
+    /// `replaying` seconds, before it carries on. The drawing goes by the wall clock whether or not anyone can see
+    /// it, and a desktop is covered most of the day: this way a glance at it shows the thing the wallpaper is about.
+    nonisolated static let replay = Knob(key: "etching.replay", label: "Replay when the desktop comes back", range: 0...1, standard: 1, section: "Pace", format: .toggle)
+    /// Seconds a replay takes; seconds without a frame (covered, asleep) after which the desktop counts as having
+    /// come back; and the least seconds from one replay to the next, so that going from window to window does not
+    /// play it each time.
+    static let replaying = 3.0, away = 30.0, between = 300.0
+    nonisolated static let knobs = [picture, from, detail, fill, speed, hold, replay, surface, screen]
 
     /// A surface to draw on, in its light tone and its dark one: the bare ground and the line gone over (sRGB, as
     /// shares of 255), and the ground's tooth (`source`): a pixel's own noise and the soft tooth, each as one
@@ -412,6 +420,14 @@ final class Etching: SKScene, BatteryPaced {
     private var held: Held?, cover: Data?, stamping: (of: Held, landing: Landing)?, made: (of: Held, stamped: LineRoute.Stamped)?
     /// The wall-clock moment the picture last went in on a bare screen: it fades up from there.
     private var shownAt: Double?, bare = true
+    /// The wall-clock moment the picture on the screen stopped being the cycle's, part-way through: it fades out from
+    /// there, as it stands, and the cycle's goes in after it. None when one picture hands over to the next cleared.
+    private var hiddenAt: Double?
+    /// A replay (`replay`): the wall-clock moment the one that is running began, whether one is waiting for its
+    /// picture's textures, and when the last began.
+    private var replayFrom: Double?, replayDue = false, replayed: Double?
+    /// What the shader was last given: the share of the picture drawn, and how far the picture is faded up. For the tests.
+    var given: (drawn: Double, show: Double) { (Double(clock.floatValue) * 256 / LineRoute.end, Double(show.floatValue)) }
     /// 20 fps on battery while the line is drawn (its tip goes 76 px a second, 3.8 a frame at 20); 10 once the
     /// picture is done, through its rest and its 12 s clearing, where nothing moves but fades.
     var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
@@ -515,6 +531,10 @@ final class Etching: SKScene, BatteryPaced {
         // faster than real ones and their pictures have to be of their own moments.
         let wall = currentTime + Date.timeIntervalSinceReferenceDate - ProcessInfo.processInfo.systemUptime
         let passed = min(max(wall - (lastWall ?? wall), 0), 0.1)
+        // A desktop come back, or a scene's first frame in a view: the picture is played from a bare sheet (not in the
+        // render tests, which have no view, nor in a view held on its frame, where it would stop part-way).
+        if wall - (lastWall ?? -.infinity) > Self.away, view != nil, (view as? WallpaperView)?.frozen != true, Self.replay.value > 0.5,
+           wall - (replayed ?? -.infinity) > Self.between { replayDue = true }
         lastWall = wall
         if Self.screen.value < 2.5 {
             sunAt = nil
@@ -560,7 +580,7 @@ final class Etching: SKScene, BatteryPaced {
         if let job = stamping, let stamped = job.landing.take(waiting: view == nil && job.of == now) {
             (made, stamping) = ((job.of, stamped), nil)
         }
-        if held != now, let ready = made, ready.of == now {
+        if held != now, let ready = made, ready.of == now, wall - (hiddenAt ?? -.infinity) >= 0.25 {
             when.textureValue = SKTexture(data: ready.stamped.when, size: CGSize(width: ready.stamped.width, height: ready.stamped.height))
             more.textureValue = SKTexture(data: ready.stamped.more, size: CGSize(width: ready.stamped.width, height: ready.stamped.height))
             texels.vectorFloat2Value = [Float(ready.stamped.width), Float(ready.stamped.height)]
@@ -570,13 +590,31 @@ final class Etching: SKScene, BatteryPaced {
         }
         if let wanted = held != now ? now : next, stamping?.of != wanted, made?.of != wanted { stamp(wanted) }
         // (the same picture at the other width of line, or the other fit, stays up, as far drawn, until its own textures land)
+        // The picture on the screen is no longer the cycle's, which moved on while nothing was drawn (a desktop covered
+        // for an hour, a Mac asleep): it fades out as it stands, over a quarter of a second, where it cut to a bare
+        // sheet. One picture handing over to the next, cleared, does so at once, as it always did.
+        let stood = !bare
         bare = held?.picture != now.picture || held?.ghost != now.ghost
+        if bare, stood { hiddenAt = clear.floatValue < 0.999 && moment.cleared < 0.999 ? wall : nil }
+        if !bare { hiddenAt = nil }
 
-        batteryRate = moment.drawn < 1 ? 20 : 10
-        clock.floatValue = Float(moment.drawn * LineRoute.end / 256)
-        clear.floatValue = Float(moment.cleared)
-        ghost.floatValue = Float(1 - simd_smoothstep(0, 1, moment.drawn * seconds[moment.picture] / Cycle.ghosting))
-        show.floatValue = bare ? 0 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))
+        var drawn = moment.drawn
+        if replayDue, !bare {
+            (replayDue, replayFrom) = (false, moment.cleared == 0 && drawn > 0.01 ? wall : nil)
+            if replayFrom != nil { replayed = wall }
+        }
+        if let from = replayFrom {
+            let along = (wall - from) / Self.replaying
+            if along < 1 { drawn *= simd_smoothstep(0, 1, along) } else { replayFrom = nil }
+        }
+        batteryRate = replayFrom != nil ? nil : moment.drawn < 1 ? 20 : 10
+        if !bare { // (a picture fading out keeps the moment it stood at)
+            clock.floatValue = Float(drawn * LineRoute.end / 256)
+            clear.floatValue = Float(moment.cleared)
+            ghost.floatValue = Float(1 - simd_smoothstep(0, 1, moment.drawn * seconds[moment.picture] / Cycle.ghosting))
+        }
+        show.floatValue = bare ? Float(1 - min(max((wall - (hiddenAt ?? -.infinity)) / 0.25, 0), 1))
+            : replayFrom != nil ? 1 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))
     }
 
     /// The shader: the textures of when each texel is first drawn and gone over again, against the clock, on the
