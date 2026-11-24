@@ -147,6 +147,35 @@ import Testing
     #expect(Double(walked) > 0.97 * Double(ticks))
 }
 
+/// The day's seeds. A nest has a store, its first room, and a handful of seeds for it; with seeds on there are none
+/// until two fifths of the digging is done, then all of them on the surface, then one more in the store as the
+/// digging goes on until none is left above, never more or fewer in all, each with a place in the tank; and with
+/// seeds off there are none. In ten minutes of the hour after they are dropped an ant carries one.
+@Test func antColonyStoresItsSeeds() throws {
+    let nest = Nest(seed: 2026101200, cols: 756, rows: 491, bodyLength: 11)
+    var colony = Colony(nest: nest, most: 24, seed: 2026101200, share: 0.42)
+    let larder = try #require(colony.larder)
+    #expect(nest.branches[larder.room].room && (10...34).contains(larder.count) && larder.from >= 0.4 && larder.until > larder.from)
+    #expect(colony.seeds(at: 0.9) == (0, 0), "seeds with the switch off")
+    colony.feeding = true
+    var before = 0
+    for share in stride(from: 0.0, through: 1, by: 0.01) {
+        let lying = colony.seeds(at: share), places = colony.seedPlaces(at: share)
+        #expect(share < larder.from ? lying == (0, 0) : lying.pile + lying.stored == larder.count, "at \(share): \(lying)")
+        #expect(lying.stored >= before && places.pile.count == lying.pile && places.stored.count <= lying.stored)
+        #expect((places.pile + places.stored).allSatisfy { $0.x > 0 && $0.x < Double(nest.cols) && $0.y > 0 && $0.y < Double(nest.rows) })
+        before = lying.stored
+    }
+    #expect(colony.seeds(at: larder.from) == (larder.count, 0) && colony.seeds(at: larder.until) == (0, larder.count))
+    colony.fastForward(180)
+    var carried = false
+    for tick in 0..<36_000 where !carried {
+        colony.step(share: 0.42 + Double(tick) * 1e-6)
+        carried = colony.ants.contains { $0.carrying && $0.cargo == .seed }
+    }
+    #expect(carried, "no ant took a seed in ten minutes")
+}
+
 /// Ants do not stand or walk as one. Two may pass in a tunnel an ant wide, one over the other, but none stays
 /// with its middle within half a body length of another's for long: one behind another takes its pace, those at a
 /// face wait in a line behind the digger, and each has its own place to rest. Over five minutes at two hours of

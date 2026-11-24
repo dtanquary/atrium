@@ -84,7 +84,11 @@ final class AntColony: SKScene {
     nonisolated static let activity = Knob(key: "antcolony.activity", label: "Activity", range: 0.3...1, standard: 1, section: "Ants", format: .times)
     /// From ten at night to six in the morning by the wall's clock, the ants do under half of what Activity asks.
     nonisolated static let night = Knob(key: "antcolony.night", label: "Quieter at Night", range: 0...1, standard: 0, section: "Ants", format: .toggle)
-    nonisolated static let knobs = [look, brightness, speed, lapse, antSize, crowd, activity, night]
+    /// Seeds, in the looks whose ants are harvesters (the sands and earth; in the gels the gel is the food): a
+    /// handful dropped on the surface late in the morning and carried down, a seed at a time, to the first room
+    /// dug, which is their store for the rest of the day (`Colony.larder`).
+    nonisolated static let seeds = Knob(key: "antcolony.seeds", label: "Seeds at Midday", range: 0...1, standard: 1, section: "Ants", format: .toggle)
+    nonisolated static let knobs = [look, brightness, speed, lapse, antSize, crowd, activity, night, seeds]
 
     /// How much of what Activity asks the ants do at a moment of the wall's clock with Quieter at Night on: all of
     /// it by day, 45% from ten at night until six, eased down over the hour before ten.
@@ -268,6 +272,8 @@ final class AntColony: SKScene {
         /// How it is drawn, and which of the sixteen ways its body is painted as lit from (`body`): from above, to begin with.
         let style: Style
         var light = 4
+        /// What the sprite in its jaws is dressed as: a grain, or a seed.
+        var cargo = Ant.Cargo.grain
         /// How wide each line is drawn, in points: a leg thinner than a pixel is drawn a pixel wide and that much
         /// fainter. Its width and its faintness are set once; only its place, turn and length change.
         let thick: [Double]
@@ -369,6 +375,16 @@ final class AntColony: SKScene {
         context.setFillColor(.white)
         context.fillEllipse(in: CGRect(x: 0.5, y: 0.5, width: 7, height: 7))
     }
+    /// A seed: a grass seed's pale husk, darker beneath and at its point, with a line of light along it. It lies
+    /// 0.27 of an ant long.
+    private static let seed: SKTexture = paint(CGSize(width: 16, height: 10)) { context in
+        context.setFillColor(NSColor(srgbRed: 0.50, green: 0.37, blue: 0.20, alpha: 1).cgColor)
+        context.fillEllipse(in: CGRect(x: 0.5, y: 0.5, width: 15, height: 9))
+        context.setFillColor(NSColor(srgbRed: 0.74, green: 0.63, blue: 0.43, alpha: 1).cgColor)
+        context.fillEllipse(in: CGRect(x: 1.2, y: 2.0, width: 13, height: 7))
+        context.setFillColor(NSColor(srgbRed: 0.92, green: 0.85, blue: 0.66, alpha: 0.8).cgColor)
+        context.fillEllipse(in: CGRect(x: 3.5, y: 5.6, width: 8, height: 2))
+    }
     private static let grain: SKTexture = {
         let tile = SKTexture(data: Nest.grain(), size: CGSize(width: 256, height: 256))
         tile.filteringMode = .linear
@@ -401,6 +417,8 @@ final class AntColony: SKScene {
     private var colours: [Int?] = [0, 0]
     /// The farm on the screen, and its ants' sprites, in the style they were made in, and the grains they have dropped.
     private var key: Key?, nest: Nest?, colony: Colony?, figures: [Figure] = [], crumbs: [SKSpriteNode] = [], style: Style?
+    /// The seeds on the surface and in the store, and how many of each when they were last laid out.
+    private var grains: [SKSpriteNode] = [], laid = (pile: -1, stored: -1)
     /// A farm being baked; the surroundings being worked out for a later share of the digging; and the share the
     /// shader has them for, in 4000ths.
     private var baking: (key: Key, landing: Landing<Made>)?, shading: (quantum: Int, landing: Landing<Data>)?, shaded = -1
@@ -556,6 +574,7 @@ final class AntColony: SKScene {
         // the menu with them. The ants stand as they were for the frame or two until those moved on arrive.
         if speed != since.speed || abs(now.hours - since.hours - (wall - since.wall) * speed / 3600) > 0.01 { (since, ticked, catching) = ((wall, now.hours, speed), 0, nil) }
         colony.activity = Self.activity.value * (Self.night.value > 0.5 ? Self.nightly(at: wall) : 1)
+        colony.feeding = Self.seeds.value > 0.5 && (look == 5 ? Self.matched : look) >= 2
         let due = Int(((wall - since.wall) * 60).rounded())
         if let job = catching, let moved = job.landing.take(waiting: false) { (colony, ticked, catching) = (moved, job.due, nil) }
         if catching == nil, due - ticked > 30 {
@@ -634,7 +653,7 @@ final class AntColony: SKScene {
         let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick == 4, gel: colour)
         if style != wantedStyle {
             swarm.removeAllChildren()
-            (figures, crumbs, style) = ([], [], wantedStyle)
+            (figures, crumbs, grains, laid, style) = ([], [], [], (-1, -1), wantedStyle)
         }
         while figures.count < colony.ants.count {
             figures.append(Figure(wantedStyle, pixel: pixel))
@@ -658,6 +677,22 @@ final class AntColony: SKScene {
             let shows = CGFloat(min((45 - (colony.time - grain.at)) / 5, 1)) // it lies 45 seconds, and is then part of the heap
             if crumb.position != lies { crumb.position = lies }
             if crumb.alpha != shows { crumb.alpha = shows }
+        }
+        // The seeds, laid out again when one more is in the store: under the ants, each turned a little its own way.
+        let lying = colony.seeds(at: share)
+        if lying != laid {
+            let places = colony.seedPlaces(at: share), all = places.pile + places.stored
+            while grains.count < all.count {
+                let seed = SKSpriteNode(texture: Self.seed, color: wantedStyle.tone(255, 255, 255), size: CGSize(width: 0.27 * wantedStyle.length, height: 0.17 * wantedStyle.length))
+                (seed.colorBlendFactor, seed.zPosition, seed.zRotation) = (1, -0.5, CGFloat(grains.count * 37 % 11 - 5) * 0.09) // (over the tank, which is a step below the ants, and under their bodies)
+                grains.append(seed)
+                swarm.addChild(seed)
+            }
+            for (n, seed) in grains.enumerated() {
+                seed.isHidden = n >= all.count
+                if n < all.count { seed.position = point(all[n]) }
+            }
+            laid = lying
         }
     }
 
@@ -709,7 +744,16 @@ final class AntColony: SKScene {
             if shadow.yScale != yScale { shadow.yScale = yScale }
         }
         if figure.held != ant.carrying { figure.grain.isHidden = !ant.carrying }
-        if ant.carrying { figure.grain.position = point(ant.mouth(bodyLength: bodyLength)) }
+        if ant.carrying {
+            if figure.cargo != ant.cargo { // a seed in its jaws, or a grain again
+                let seed = ant.cargo == .seed
+                (figure.grain.texture, figure.grain.color) = (seed ? Self.seed : Self.dot, seed ? figure.style.tone(255, 255, 255) : figure.style.grain)
+                figure.grain.size = CGSize(width: (seed ? 0.27 : 0.17) * length, height: (seed ? 0.17 : 0.15) * length)
+                figure.cargo = ant.cargo
+            }
+            figure.grain.position = point(ant.mouth(bodyLength: bodyLength))
+            if ant.cargo == .seed { figure.grain.zRotation = figure.body.zRotation + .pi / 2 } // (held across its jaws)
+        }
 
         // Its legs and its antennae.
         let limbs = ant.limbs(bodyLength: bodyLength)
