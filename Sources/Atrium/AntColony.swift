@@ -190,15 +190,17 @@ final class AntColony: SKScene {
     /// is a red harvester lit from above, its far legs darker, with a shadow on the pane behind it. `gain` dims
     /// the dim sand's ants with their sand.
     private struct Style: Equatable {
-        var lit: Bool, length: Double, gain: Double
+        var lit: Bool, length: Double, gain: Double, soil = false
 
         func tone(_ r: Double, _ g: Double, _ b: Double, _ by: Double = 1) -> NSColor {
             NSColor(srgbRed: min(r * by * gain / 255, 1), green: min(g * by * gain / 255, 1), blue: min(b * by * gain / 255, 1), alpha: 1)
         }
         var limb: NSColor { lit ? tone(150, 80, 40, 0.8) : tone(5, 9, 16) }
         var farLimb: NSColor { lit ? tone(150, 80, 40, 0.5) : tone(5, 9, 16) }
-        /// A grain in its jaws or dropped on the spoil: a crumb of the gel, or of the sand.
-        var grain: NSColor { lit ? tone(222, 212, 194) : tone(118, 172, 240) }
+        /// A grain in its jaws or dropped on the spoil: a crumb of the gel, of the sand, or of the soil (a little
+        /// lighter than the soil is drawn, to show in a dark tunnel; it was the sand's, a white bead on brown earth,
+        /// which read as an egg being carried).
+        var grain: NSColor { soil ? tone(185, 143, 95, 0.84) : lit ? tone(222, 212, 194) : tone(118, 172, 240) }
     }
 
     /// One ant's sprites: its body, the lengths of its legs (three to a leg for the largest ants, two for the
@@ -476,7 +478,7 @@ final class AntColony: SKScene {
         swarm.alpha = CGFloat(show.floatValue)
 
         // The ants and the grains they have dropped, made afresh when the look or the size changes.
-        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: pick == 2 ? 0.86 : 1)
+        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: pick == 2 ? 0.86 : 1, soil: pick == 4)
         if style != wantedStyle {
             swarm.removeAllChildren()
             (figures, crumbs, style) = ([], [], wantedStyle)
