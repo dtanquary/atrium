@@ -140,6 +140,39 @@ import Testing
     #expect(Double(walked) > 0.97 * Double(ticks))
 }
 
+/// Ants do not stand or walk as one. Two may pass in a tunnel an ant wide, one over the other, but none stays
+/// with its middle within half a body length of another's for long: one behind another takes its pace, those at a
+/// face wait in a line behind the digger, and each has its own place to rest. Over five minutes at two hours of
+/// two nests' days, the moments spent so for more than two seconds are under one in a hundred (2.6 in a hundred
+/// before 2026-11-23, when two carrying grains up a shaft were one ant with two heads; 0.5 since).
+@Test func antColonyAntsKeepApart() {
+    var (moments, held, near) = (0, 0, 0)
+    for seed in [2026101200, 2026101700] as [UInt64] {
+        let nest = Nest(seed: seed, cols: 756, rows: 491, bodyLength: 11)
+        for hour in [9.0, 15.0] {
+            var colony = Colony(nest: nest, most: 24, seed: seed, share: AntColony.share(after: hour))
+            colony.fastForward(180)
+            var together: [[Int]: Int] = [:]
+            for tick in 0..<18_000 {
+                let hours = hour + Double(tick) / 216_000
+                colony.step(share: AntColony.share(after: hours), soon: AntColony.share(after: hours + 1.0 / 60))
+                let ants = colony.ants
+                moments += ants.count
+                var now: Set<[Int]> = []
+                for a in ants.indices { for b in ants.indices where b > a && simd_distance(ants[a].position, ants[b].position) < 0.5 * nest.bodyLength { now.insert([a, b]) } }
+                near += 2 * now.count
+                for pair in now { together[pair, default: 0] += 1 }
+                for pair in together.keys where !now.contains(pair) {
+                    if together[pair]! > 120 { held += 2 * together[pair]! }
+                    together[pair] = nil
+                }
+            }
+        }
+    }
+    print("Ant Colony, \(moments) ant-moments: \(String(format: "%.2f", 100 * Double(near) / Double(moments)))% within half a length of another ant, \(String(format: "%.2f", 100 * Double(held) / Double(moments)))% so for more than two seconds")
+    #expect(Double(held) < 0.01 * Double(moments) && Double(near) < 0.045 * Double(moments))
+}
+
 /// A nest is baked from the date every morning, so a trap on one date is a crash at every launch that day. Six
 /// dates on six grids (a 14-inch display's at each size of ant, a portrait display's, a 13-inch's and a 5K's), each
 /// at four ages of its day and once with the clock set back under its ants: nothing traps, every ant is somewhere

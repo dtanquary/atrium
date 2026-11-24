@@ -128,8 +128,9 @@ public struct Ant: Sendable {
 /// the ants are sent to the faces that history says are being worked, a face nobody is at before any other task.
 /// An ant goes to a face and digs, one at a time with up to two more waiting or on their way, until the next is
 /// waiting behind it; then it carries a grain up and drops it on the spoil, rests in a room, or wanders; it walks in bouts with stops; two that meet stop and
-/// touch antennae, and one takes the other wall to pass (docs/ant-colony.md has the measured behaviour these
-/// follow). The colony grows with its nest: a few ants at first, the number asked for when it is grown; and
+/// touch antennae, and one takes the other wall to pass; one behind another going the same way takes its pace, so
+/// they go in single file; those at a face wait in a line behind the digger; and each has a place of its own to
+/// rest (docs/ant-colony.md has the measured behaviour these follow). The colony grows with its nest: a few ants at first, the number asked for when it is grown; and
 /// someone is always walking.
 ///
 /// How an ant is put in the tank. Its place in the nest is a point of a tunnel's centre line; its body's middle
@@ -282,15 +283,45 @@ public struct Colony: Sendable {
 
     /// A place along a branch to stop at with something to stand on: of a few tries, the first where a wall is
     /// where the tunnel's own should be, and not the mouth of a shaft in a room's floor.
-    private mutating func footing(_ branch: Int, upTo reach: Double) -> Double {
-        var at = 0.0
+    /// And one that nobody else has, two body lengths and more back from the branch's face while it is being dug
+    /// (they rested beside the digger); nil if a few tries find none, as in a room just opened or one full of ants.
+    private mutating func footing(_ branch: Int, upTo reach: Double) -> Double? {
+        let dug = reach >= Double(last[branch]) - 0.5, far = max(reach - (dug ? 0.6 : 2.6) * bl, 0.6 * bl)
         for _ in 0..<5 {
-            at = dice.uniform(0.5 * bl, max(reach - 0.6 * bl, 0.6 * bl))
+            let at = dice.uniform(0.5 * bl, far)
             let on = line(branch, at), across = SIMD2(-on.along.y, on.along.x), radii = nest.branches[branch].radius
             let near = min(wall(from: on.point, along: across, upTo: 3 * bl), wall(from: on.point, along: -across, upTo: 3 * bl))
-            if near < radii[min(Int(at), radii.count - 1)] + 0.4 * bl { break }
+            if near < radii[min(Int(at), radii.count - 1)] + 0.4 * bl, !taken(branch, at) { return at }
         }
-        return at
+        return nil
+    }
+
+    /// A branch among `places` and a place to stand in it that nobody has, of a few tries.
+    private mutating func standing(in places: [(branch: Int, reach: Double)]) -> (branch: Int, at: Double)? {
+        for _ in 0..<3 where !places.isEmpty {
+            let place = places[dice.below(places.count)]
+            if let at = footing(place.branch, upTo: place.reach) { return (place.branch, at) }
+        }
+        return nil
+    }
+
+    /// Whether another ant stands within a body length and a fifth of a place along a branch, or is on its way to
+    /// stand there: two were sent to rest on one spot of a room's floor, and stood as one for a minute.
+    private func taken(_ branch: Int, _ at: Double) -> Bool {
+        ants.contains { other in
+            (other.branch == branch && other.state != .walk && abs(other.at - at) < 1.2 * bl)
+                || (other.route.last.map { $0.branch == branch && abs($0.to - at) < 1.2 * bl } ?? false)
+        }
+    }
+
+    /// A column of the surface to stop at that nobody else has, of a few tries.
+    private mutating func spare() -> Double {
+        var x = 0.0
+        for _ in 0..<4 {
+            x = ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))
+            if !taken(-1, x) { break }
+        }
+        return x
     }
 
     private mutating func choose(_ n: Int) {
@@ -302,7 +333,17 @@ public struct Colony: Sendable {
         // The faces that go on within the minute come first (the nest's history has others waiting their turn,
         // which do not move for a while); where the clock a minute on is not known, they all count.
         func moves(_ face: (branch: Int, at: Double)) -> Bool { ahead <= share || reach(face.branch, ahead) > face.at }
-        let free = faces(at: share).filter { busy[$0.branch, default: 0] < 3 }
+        // (one digs and up to two wait in a line behind it; a tunnel too short to hold them takes fewer, or the
+        // digger and the one waiting stood on one spot)
+        // (nor is an ant sent to a face whose digging place is beside another face's digger: a side tunnel begins
+        // at its parent's face, and for its first lengths the two diggers would stand as one)
+        let digging = ants.filter { $0.state == .dig }
+        let free = faces(at: share).filter { face in
+            let at = busy[face.branch, default: 0]
+            guard at < 3, at == 0 || face.at >= (1.1 + 1.2 * Double(at)) * bl else { return false }
+            let place = line(face.branch, max(face.at - 0.8 * bl, 0)).point
+            return !digging.contains { $0.branch != face.branch && simd_distance($0.position, place) < 1.3 * bl }
+        }
             .sorted { (moves($0) ? 0 : 1, busy[$0.branch, default: 0]) < (moves($1) ? 0 : 1, busy[$1.branch, default: 0]) }
         let roll = dice.unit(), bare = free.first { busy[$0.branch] == nil && !nest.branches[$0.branch].room && moves($0) }
         var found = false
@@ -311,23 +352,20 @@ public struct Colony: Sendable {
             // (a room swells slowly all round, and takes its turn with the rest)
             let face = bare ?? free[0] // (and then a moving face before a waiting one, and the one with the fewest at it or on their way)
             ant.job = .dig(face.branch)
-            found = plan(&ant, to: face.branch, at: max(face.at - (bare != nil ? 0.8 : 2.0) * bl, 0))
+            found = plan(&ant, to: face.branch, at: max(face.at - (0.8 + 1.2 * Double(bare != nil ? 0 : max(busy[face.branch, default: 1], 1))) * bl, 0))
         }
         if !found, roll < 0.5 * activity + 0.3 {
             let rooms = open.filter { nest.branches[$0.branch].room }, places = rooms.isEmpty ? open : rooms
             ant.job = .rest
-            if !places.isEmpty, dice.chance(0.85) {
-                let place = places[dice.below(places.count)]
-                found = plan(&ant, to: place.branch, at: footing(place.branch, upTo: place.reach))
-            } else { found = plan(&ant, to: -1, at: ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))) }
+            // (in a room if one has a place free, or else anywhere in the nest; they all stood in the first room)
+            if dice.chance(0.85), let place = standing(in: places) ?? standing(in: open) {
+                found = plan(&ant, to: place.branch, at: place.at)
+            } else { found = plan(&ant, to: -1, at: spare()) }
         }
         if !found {
             ant.job = .wander
-            if !open.isEmpty, dice.chance(0.8) {
-                let place = open[dice.below(open.count)]
-                found = plan(&ant, to: place.branch, at: footing(place.branch, upTo: place.reach))
-            }
-            if !found { found = plan(&ant, to: -1, at: ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))) }
+            if dice.chance(0.8), let place = standing(in: open) { found = plan(&ant, to: place.branch, at: place.at) }
+            if !found { found = plan(&ant, to: -1, at: spare()) }
         }
         guard found else { (ant.job, ant.state, ant.timer) = (.none, .pause, dice.uniform(1, 4)); return }
         (ant.state, ant.bout, ant.pace) = (.walk, dice.uniform(1.5, 5), dice.uniform(0.7, 1.4) * ant.tempo)
@@ -336,12 +374,21 @@ public struct Colony: Sendable {
     private mutating func arrived(_ n: Int) {
         switch ants[n].job {
         case .dig(let face):
-            // one at a time at the face: the second waits two body lengths back until the first has left with its grain
-            let spot = max(reach(face, share) - 0.8 * bl, 0)
-            if ants.contains(where: { $0.id != n && $0.state == .dig && $0.branch == face }) {
+            // One at a time at the face, and those waiting in a line behind it, a body length and a fifth apart:
+            // each stands behind the nearest of them ahead of it in the tunnel, moves up as that one does, and
+            // stands back if it has come too near (it may have set out for the face itself, when nobody was at it,
+            // and been beaten there: it stood on the digger for as long as that one dug).
+            let spot = max(reach(face, share) - 0.8 * bl, 0), me = ants[n]
+            let front = ants.filter { $0.id != n && $0.branch == face && ($0.state == .dig || ($0.job == .dig(face) && ($0.at > me.at || ($0.at == me.at && $0.id < n)))) }.map(\.at).min()
+            let place = me.branch == face ? front.map { $0 - 1.2 * bl } ?? spot : spot
+            // (and if another face's digger has come to stand beside this face meanwhile, it leaves it for now)
+            let beside = ants.contains { $0.id != n && $0.state == .dig && $0.branch != face && simd_distance($0.position, me.position) < 1.1 * bl }
+            if beside || (front != nil && place < 0.2 * bl) {
+                (ants[n].job, ants[n].state, ants[n].timer) = (.none, .pause, dice.uniform(0.3, 1)) // no room behind them: something else
+            } else if me.branch == face, abs(me.at - place) > 0.3 * bl {
+                (ants[n].route, ants[n].state, ants[n].bout) = ([Ant.Leg(branch: face, to: place, hop: nil)], .walk, dice.uniform(2, 5))
+            } else if front != nil {
                 (ants[n].state, ants[n].timer) = (.pause, dice.uniform(1, 2.5))
-            } else if ants[n].branch == face, ants[n].at < spot - 0.3 * bl {
-                (ants[n].route, ants[n].state, ants[n].bout) = ([Ant.Leg(branch: face, to: spot, hop: nil)], .walk, dice.uniform(2, 5))
             } else { (ants[n].state, ants[n].timer, ants[n].bout) = (.dig, dice.uniform(10, 25), dice.uniform(60, 100)) }
         case .dump: (ants[n].state, ants[n].timer) = (.drop, 1.2)
         case .rest: (ants[n].state, ants[n].timer, ants[n].job) = (.idle, dice.uniform(20, 90) / max(activity, 0.2), .none)
@@ -433,7 +480,21 @@ public struct Colony: Sendable {
         let off = target - ant.at, toward = off >= 0 ? 1.0 : -1.0
         if toward != ant.heading, abs(off) > 0.3 * bl { ant.turning = 1; return } // about turn first (`turn`)
         // (one whose body is far behind its place in the nest goes slowly on, so the place does not run ahead of it)
-        let move = ant.pace * (ant.carrying ? 0.8 : 1) * bl * dt * (ant.stalled > 0 ? 0.25 : 1)
+        var move = ant.pace * (ant.carrying ? 0.8 : 1) * bl * dt * (ant.stalled > 0 ? 0.25 : 1)
+        // Behind another walking the same way along the same wall it comes no nearer than a body length, and so
+        // takes the other's pace: ants in a tunnel go in single file (they walked through each other, and two
+        // carrying grains up one shaft were one ant with two heads for seconds at a time).
+        // (by where their bodies are, so that it holds through a junction, where the one ahead is already in the
+        // next tunnel; nearer than a length, it all but stops until the other has drawn ahead)
+        if ant.placed {
+            for other in ants where other.id != ant.id && other.state == .walk && other.placed && other.turning <= 0 {
+                let off = other.position - ant.position, gap = simd_length(off)
+                guard gap < 2 * bl, simd_dot(off, ant.forward) > 0.3 * gap || (gap < 0.2 * bl && other.id < ant.id),
+                      simd_dot(other.forward, ant.forward) > 0.3, simd_dot(other.wall, ant.wall) > 0.3 else { continue }
+                let pace = other.pace * (other.carrying ? 0.8 : 1) * bl * dt
+                move = min(move, gap < 1.05 * bl ? 0.3 * pace : gap - 1.05 * bl + pace)
+            }
+        }
         ant.stepped += min(abs(off), move)
         if abs(off) <= move {
             ant.at = target
@@ -463,6 +524,18 @@ public struct Colony: Sendable {
             for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
             ants[b].crossing = 1
             if dice.chance(0.34), ants[a].job == .wander || ants[a].job == .rest { (ants[a].route, ants[a].job) = ([], .none) }
+        } }
+        // Two that come together out of different tunnels, at a junction: face to face they stop and touch antennae
+        // as two in one tunnel do, and one takes the other wall; going the same way, the later one waits a moment
+        // and follows.
+        for (i, a) in walking.enumerated() { for b in walking[(i + 1)...] where ants[a].state == .walk && ants[b].state == .walk && ants[a].branch != ants[b].branch {
+            let off = ants[b].position - ants[a].position
+            guard simd_length(off) < 1.2 * bl, simd_dot(off, ants[a].forward) > 0, simd_dot(off, ants[b].forward) < 0.4 * bl else { continue }
+            if simd_dot(ants[a].forward, ants[b].forward) < -0.3 {
+                let long = dice.uniform(0.8, 2)
+                for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
+                ants[b].crossing = 1
+            } else { (ants[b].state, ants[b].timer, ants[b].cool) = (.pause, dice.uniform(0.5, 1.2), 3) }
         } }
         for a in ants.indices where ants[a].state == .walk && ants[a].crossing == 0 && ants[a].cool <= 0 && ants[a].branch >= 0 {
             for b in ants.indices where b != a && ants[b].state != .walk && ants[b].branch >= 0 {
