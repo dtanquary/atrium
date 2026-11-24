@@ -262,12 +262,14 @@ import Testing
     try with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
         let screen = try Screen(1512, 982)
         _ = try screen.settled()
+        _ = try screen.picture(after: 1) // (clear of the half second a picture fades up in, which wants every frame)
         let scene = try #require(screen.renderer.scene as? Etching)
         #expect(scene.batteryRate == 20 && scene.mainsRate == 30)
     }
     try with(["etching.drawn": 1, Etching.picture.key: 1]) {
         let screen = try Screen(1512, 982)
         _ = try screen.settled()
+        _ = try screen.picture(after: 1)
         let scene = try #require(screen.renderer.scene as? Etching)
         #expect(scene.batteryRate == 10 && scene.mainsRate == 10)
     }
