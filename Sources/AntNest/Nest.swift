@@ -534,15 +534,19 @@ private struct Builder {
         branches[tip.branch].clock.append(clock)
         branches[tip.branch].radius.append(r)
         let at = Double(branches[tip.branch].points.count - 1)
+        // Rooms and side tunnels open more often near the top and less often deep down: a real nest has most of
+        // its rooms near the surface and thins with depth (Tschinkel 2004), where these were dug evenly from a
+        // fifth of the way down, with the top fifth the emptiest.
+        let deep = min(max((tip.y - Double(y0)) / Double(rows - y0), 0), 1)
         if tip.gone >= tip.length {
-            if dice.chance(0.25) { room(tip.x, tip.y, parent: tip.branch, at: at, side: tip.sign) }
+            if dice.chance(0.42 - 0.34 * deep) { room(tip.x, tip.y, parent: tip.branch, at: at, side: tip.sign) }
             return false
         }
         if tip.merging > 0 || tip.gone < 2.5 * bl || tip.gone - tip.last < 2.5 * bl { return true }
-        if dice.chance(1 / (bl * 40)) {
+        if dice.chance((2.0 - 1.8 * deep) / (bl * 40)) {
             room(tip.x, tip.y, parent: tip.branch, at: at, side: dice.sign())
             tip.last = tip.gone
-        } else if dice.chance(1 / (bl * 5.5)), tips.count(where: { !$0.room }) < 9 {
+        } else if dice.chance((1.4 - 0.8 * deep) / (bl * 5.5)), tips.count(where: { !$0.room }) < 9 {
             let turn = dice.uniform(35, 100) * .pi / 180 * dice.sign()
             var heading = tip.heading + turn
             if sin(heading) < -0.2 { heading = tip.heading - turn }
