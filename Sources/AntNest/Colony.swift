@@ -51,6 +51,9 @@ public struct Ant: Sendable {
     /// how far along the tunnel it has walked since that was last looked at.
     var lateral = 0.0, stepped = 0.0
     var ceiling = 0.0, crossing = 0, turning = 0.0, rolling = 0.0
+    /// Resting, it cleans an antenna with a foreleg now and then: the seconds until it next does, the seconds
+    /// of this spell left, and the leg (the left front or the right).
+    var preen = 0.0, cleaning = 0.0, cleaner = 0
     var feet: [Foot] = []
 
     /// The middle of its body, in cells (y down); which way it faces; and which way is up for it, away from the
@@ -65,6 +68,8 @@ public struct Ant: Sendable {
     public internal(set) var flat = 1.0
     /// The antennae's clock, how far the head is dipped (digging, dropping), and whether it carries a grain.
     public internal(set) var feel = 0.0, nod = 0.0, carrying = false
+    /// How far a foreleg is raised to an antenna, 0 to 1: the antenna on that side is drawn down to meet it.
+    public internal(set) var groom = 0.0
 
     /// Its six claws in its own measure (left front, middle, hind, then right).
     public var claws: [SIMD3<Double>] { feet.map(\.now) }
@@ -91,8 +96,8 @@ public struct Ant: Sendable {
     public func antennae(bodyLength bl: Double) -> [[SIMD2<Double>]] {
         let root = (x: Build.head.x + 0.07, y: Build.head.y + 0.045 - nod)
         return [1.0, -1.0].map { side in
-            let sweep = sin(feel + (side > 0 ? 0 : 2.1))
-            let (a, b) = ((38 + 9 * sweep) * .pi / 180, (-32 + 16 * sin(feel * 1.7 + side)) * .pi / 180)
+            let sweep = sin(feel + (side > 0 ? 0 : 2.1)), drawn = (side > 0) == (cleaner < 3) ? groom : 0
+            let (a, b) = ((38 + 9 * sweep - 26 * drawn) * .pi / 180, (-32 + 16 * sin(feel * 1.7 + side) * (1 - drawn) - 34 * drawn) * .pi / 180)
             let elbow = SIMD3(root.x + Build.scape * cos(a) * 0.8, root.y + Build.scape * sin(a), side * (0.05 + Build.scape * 0.6))
             let tip = elbow + SIMD3(Build.funiculus * cos(b) * 0.9, Build.funiculus * sin(b), side * Build.funiculus * (0.25 + 0.15 * sweep))
             return [Self.pitched(root.x, root.y, side * 0.04), Self.pitched(elbow.x, elbow.y, elbow.z), Self.pitched(tip.x, tip.y, tip.z)].map { point($0, bodyLength: bl) }
@@ -168,6 +173,9 @@ public struct Colony: Sendable {
     /// The furthest point each branch ever opens.
     private let last: [Int]
     public static let tick = 1.0 / 60
+    /// How far back from a face its digger's middle is, in body lengths: its jaws are then a fifth of a length
+    /// from the wall it is at (at 0.8 they were two fifths short, and its forelegs raked at air).
+    static let stand = 0.62
 
     public init(nest: Nest, most: Int, seed: UInt64, share: Double) {
         (self.nest, self.most, self.share, bl) = (nest, most, share, nest.bodyLength)
@@ -194,7 +202,7 @@ public struct Colony: Sendable {
     private mutating func arrive(at x: Double) {
         var ant = Ant(id: ants.count)
         (ant.at, ant.heading, ant.timer) = (x, x < Double(nest.cols) / 2 ? 1 : -1, dice.uniform(0, 3))
-        (ant.phase, ant.feel, ant.tempo) = (dice.unit(), dice.uniform(0, 6), dice.uniform(0.8, 1.25))
+        (ant.phase, ant.feel, ant.tempo, ant.preen) = (dice.unit(), dice.uniform(0, 6), dice.uniform(0.8, 1.25), dice.uniform(2, 14))
         ants.append(ant)
         settle(ants.count - 1)
     }
@@ -344,7 +352,7 @@ public struct Colony: Sendable {
         let free = faces(at: share).filter { face in
             let at = busy[face.branch, default: 0]
             guard at < 3, at == 0 || face.at >= (1.1 + 1.2 * Double(at)) * bl else { return false }
-            let place = line(face.branch, max(face.at - 0.8 * bl, 0)).point
+            let place = line(face.branch, max(face.at - Self.stand * bl, 0)).point
             return !digging.contains { $0.branch != face.branch && simd_distance($0.position, place) < 1.3 * bl }
         }
             .sorted { (moves($0) ? 0 : 1, busy[$0.branch, default: 0]) < (moves($1) ? 0 : 1, busy[$1.branch, default: 0]) }
@@ -355,7 +363,7 @@ public struct Colony: Sendable {
             // (a room swells slowly all round, and takes its turn with the rest)
             let face = bare ?? free[0] // (and then a moving face before a waiting one, and the one with the fewest at it or on their way)
             ant.job = .dig(face.branch)
-            found = plan(&ant, to: face.branch, at: max(face.at - (0.8 + 1.2 * Double(bare != nil ? 0 : max(busy[face.branch, default: 1], 1))) * bl, 0))
+            found = plan(&ant, to: face.branch, at: max(face.at - (Self.stand + 1.2 * Double(bare != nil ? 0 : max(busy[face.branch, default: 1], 1))) * bl, 0))
         }
         // (with less to do, `activity` under 1, more of them rest, and fewer wander)
         if !found, roll < 0.5 * activity + 0.3 + 0.45 * max(1 - activity, 0) {
@@ -382,7 +390,7 @@ public struct Colony: Sendable {
             // each stands behind the nearest of them ahead of it in the tunnel, moves up as that one does, and
             // stands back if it has come too near (it may have set out for the face itself, when nobody was at it,
             // and been beaten there: it stood on the digger for as long as that one dug).
-            let spot = max(reach(face, share) - 0.8 * bl, 0), me = ants[n]
+            let spot = max(reach(face, share) - Self.stand * bl, 0), me = ants[n]
             let front = ants.filter { $0.id != n && $0.branch == face && ($0.state == .dig || ($0.job == .dig(face) && ($0.at > me.at || ($0.at == me.at && $0.id < n)))) }.map(\.at).min()
             let place = me.branch == face ? front.map { $0 - 1.2 * bl } ?? spot : spot
             // (and if another face's digger has come to stand beside this face meanwhile, it leaves it for now)
@@ -424,6 +432,15 @@ public struct Colony: Sendable {
             let quick = ants[n].state == .feel ? 12.0 : ants[n].state == .walk || ants[n].state == .dig ? 5 : 0
             if quick > 0 || coarse != nil { ants[n].feel += dt * max(quick, 1.6) } else if (ticks + n) % 4 == 0 { ants[n].feel += 4 * dt * 1.6 }
             ants[n].cool = max(0, ants[n].cool - dt)
+            // Resting, it cleans an antenna with a foreleg for a couple of seconds every so often, as real ants do
+            // more than anything else when idle (they stood as statues, only their antennae moving).
+            if ants[n].state == .idle, coarse == nil {
+                ants[n].preen -= dt
+                if ants[n].preen <= 0 { (ants[n].preen, ants[n].cleaning, ants[n].cleaner) = (dice.uniform(7, 22), dice.uniform(1.6, 3.4), dice.chance(0.5) ? 0 : 3) }
+                ants[n].cleaning = max(0, ants[n].cleaning - dt)
+            } else { ants[n].cleaning = 0 }
+            ants[n].groom += ((ants[n].cleaning > 0.3 ? 1 : 0) - ants[n].groom) * min(1, 7 * dt)
+            if ants[n].groom < 0.001 { ants[n].groom = 0 }
             while ants[n].branch >= 0, reach(ants[n].branch, share) < 0.5 { // its tunnel is not dug (the clock was set back): out to where it joins
                 let branch = nest.branches[ants[n].branch]
                 (ants[n].branch, ants[n].at, ants[n].route, ants[n].job, ants[n].placed) = (branch.parent, branch.at, [], .none, false)
@@ -436,7 +453,7 @@ public struct Colony: Sendable {
             case .dig:
                 (ants[n].timer, ants[n].bout) = (ants[n].timer - dt, ants[n].bout - dt)
                 ants[n].nod = 0.03 * (1 + sin(time * 2 * .pi * 2.2 + Double(n)))
-                ants[n].at = max(min(reach(ants[n].branch, share) - 0.8 * bl, ants[n].at + 0.3 * bl * dt), 0) // creep on as the face moves
+                ants[n].at = max(min(reach(ants[n].branch, share) - Self.stand * bl, ants[n].at + 0.3 * bl * dt), 0) // creep on as the face moves
                 if ants[n].timer <= 0 { // it leaves with its grain once another is waiting behind it, or after a minute or more; till then it digs on
                     let face = ants[n].branch
                     if ants[n].bout <= 0 || ants.contains(where: { $0.id != n && $0.job == .dig(face) && $0.state == .pause && $0.branch == face }) { carryOut(n) }
@@ -754,6 +771,23 @@ public struct Colony: Sendable {
             let k = leg % 3, rest = Build.foot[k], side = leg < 3 ? 1.0 : -1.0
             let p = (ant.phase + Build.offsets[leg] + 1).truncatingRemainder(dividingBy: 1), down = p < duty || !walking
             var foot = ant.feet[leg], released = false
+            if k == 0, ant.state == .dig {
+                // At a face its forelegs rake, reaching forward and drawing back in turn with each dip of its head
+                // (digging was a nod and nothing else).
+                let beat = time * 2 * .pi * 2.2 + Double(ant.id) + (leg == 0 ? 0 : .pi)
+                foot.hold = nil
+                step(&foot, toward: SIMD3(rest.x + 0.08 + 0.09 * sin(beat), -Build.clear + 0.07 * max(cos(beat), 0), side * rest.y * 0.6), dt)
+                ant.feet[leg] = foot
+                continue
+            }
+            if leg == ant.cleaner, ant.groom > 0 || ant.cleaning > 0 {
+                // Cleaning an antenna: the foreleg comes up beside the head and strokes forward along it.
+                let stroke = time * 2 * .pi * 2.6 + Double(ant.id)
+                foot.hold = nil
+                step(&foot, toward: SIMD3(Build.head.x + 0.10 + 0.05 * sin(stroke), Build.head.y + 0.03 + 0.03 * cos(stroke), side * 0.06), dt)
+                ant.feet[leg] = foot
+                continue
+            }
             if let held = foot.hold {
                 foot.now = own(ant, held, leg)
                 let hip = Build.hips[k], far = simd_length(SIMD3(foot.now.x - hip.x, foot.now.y - hip.y, foot.now.z))
