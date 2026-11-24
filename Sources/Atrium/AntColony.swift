@@ -561,9 +561,9 @@ final class AntColony: SKScene {
     /// Each look is its own source, the two gels and the two sands as well: a variant behind a uniform can move
     /// pixels where it never runs (Sources/CLAUDE.md).
     private static func source(_ look: Int) -> String {
-        let place = [grains(Self.crumb, at: "mix(cell, middle * \(Self.crumb) * u_bl, step(cell.y, ground) * step(middle.y * \(Self.crumb) * u_bl, ground))"),
-                     grains(Self.crumb, at: "mix(cell, middle * \(Self.crumb) * u_bl, step(cell.y, ground) * step(middle.y * \(Self.crumb) * u_bl, ground))"),
-                     grains("0.10", at: "middle * 0.10 * u_bl"), grains("0.10", at: "middle * 0.10 * u_bl"),
+        let place = [grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
+                     grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
+                     grains("0.10", at: "home * 0.10 * u_bl"), grains("0.10", at: "home * 0.10 * u_bl"),
                      "    vec2 at = cell + 0.035 * u_bl * n.rg * step(ground + 0.5, cell.y);"][look]
         let dug = look == 2 || look == 3 ? fourCells : sixteenCells
         let picture = [gelLook, brightGelLook,
@@ -579,9 +579,16 @@ final class AntColony: SKScene {
             float ground = u_cells.z, ppc = u_px / u_cells.x, px = u_bl * ppc / 44.0;
 
             // Grain: a tile of noise, a texel of it to a 44th of an ant, and the same tile far larger for slow blots.
+            // The tile is read a little off its place, by the slow blots, so that it never lines up with itself a
+            // tile on: laid edge to edge it showed as a quilt, twelve times across a 14-inch display (the soil
+            // matched itself 0.96 a tile across and under 0.1 anywhere else). And where a texel is more than a pixel
+            // (the largest ants) the tile is read again, finer, so the medium is as sharp as the ants on it.
             vec2 g = cell / u_bl * 44.0;
-            vec4 n = (texture2D(u_grain, fract(g / 256.0)) - 0.5) * 6.0;
             vec4 slow = (texture2D(u_grain, fract(g / 6144.0)) - 0.5) * 6.0;
+            vec2 drift = 14.0 * slow.ba;
+            float finer = 0.6 * clamp(px - 1.0, 0.0, 1.0);
+            vec4 n = (texture2D(u_grain, fract((g + drift) / 256.0)) - 0.5) * 6.0;
+            n = (n + finer * (texture2D(u_grain, fract((vec2(g.y, -g.x) * 1.93 - 3.0 * drift + 77.0) / 256.0)) - 0.5) * 6.0) / sqrt(1.0 + finer * finer);
             vec4 h = hash42(floor(g));
 
         \(place)
@@ -770,12 +777,16 @@ final class AntColony: SKScene {
     /// baked once into a tile that repeats every 64 squares (`Nest.scatter`), read at a texel's middle: one read
     /// gives the grain a pixel is in, where its middle is, which is where the map is then read (`at`: in sand
     /// everywhere, in the gels only above the ground, so a tunnel there does not crumble), and how big it is.
+    /// The tile is read `shift` off its place, a few grains this way or that by the slow blots, so that its grains
+    /// never line up with themselves a tile on (the sand matched itself 0.68 every 282 pixels, and showed the same
+    /// dark flecks at each); `home` is a grain's middle on the tank, where the map is read for it.
     /// (Looking through the nine squares round the pixel for it cost 3.7 ms of GPU on a 6K display.)
     private static func grains(_ across: String, at: String) -> String {
         """
-            vec2 gp = cell / (\(across) * u_bl), within = fract(gp / 64.0) * 64.0, texel = (floor(within * 8.0) + 0.5) / 8.0;
+            vec2 shift = 3.0 * slow.ba;
+            vec2 gp = cell / (\(across) * u_bl) + shift, within = fract(gp / 64.0) * 64.0, texel = (floor(within * 8.0) + 0.5) / 8.0;
             vec4 mine = texture2D(u_scatter, texel / 64.0);
-            vec2 middle = gp - within + texel + (mine.rg - 0.5) * 3.0;
+            vec2 middle = gp - within + texel + (mine.rg - 0.5) * 3.0, home = middle - shift;
             float away = length(gp - middle);
             vec2 at = \(at);
     """
@@ -839,7 +850,8 @@ final class AntColony: SKScene {
             vec3 back = vec3(0.361, 0.275, 0.180) * (1.0 + 0.04 * n.r + 0.05 * slow.b) * (1.0 - 0.5 * lip) * (1.0 + 0.45 * clamp(lit, 0.0, 1.0) * clamp(wide * 2.4, 0.0, 1.0));
             vec3 wall = soil * (0.60 + 0.22 * lit) * (1.0 - 0.45 * depth) * (1.0 + 0.06 * n.r);
             vec3 hollow = mix(wall, back, pow(depth, 1.2));
-            hollow = mix(hollow, face * 0.78, step(h.x, 0.55 * pow(clamp(close * 1.6, 0.0, 1.0), 1.5)));
+            float left = 0.55 * pow(clamp(close * 1.6, 0.0, 1.0), 1.5); // how thick the crumbs lie: thickest at the wall
+            hollow = mix(hollow, face * 0.78, smoothstep(0.0, 0.5, n.r + 0.6 * n.b - 2.3 + 5.0 * left) * clamp(left * 12.0, 0.0, 1.0));
             hollow = mix(hollow, vec3(0.078, 0.075, 0.078) * (1.25 - 0.5 * down), step(cell.y, ground));
 
             vec3 colour = mix(hollow, face, solid) * 0.60;
