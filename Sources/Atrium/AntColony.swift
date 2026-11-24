@@ -542,7 +542,7 @@ final class AntColony: SKScene {
         return made
     }
 
-    /// Starts baking a farm, with `share` of its digging done, off the main thread: the nest (70 ms for a 14-inch
+    /// Starts baking a farm, with `share` of its digging done, off the main thread: the nest (36 ms for a 14-inch
     /// display at the middle size), its ants three minutes into their work, and the textures. The map has eleven
     /// cells to an ant's length across the display, and as many rows as cover it.
     private func bake(_ key: Key, share: Double) {
@@ -578,8 +578,8 @@ final class AntColony: SKScene {
         defer { seen = wall }
 
         // The farm for this moment: baked when the scene is made, when a farm gives way to the next, and when
-        // Settings asks for another size of ant or another number of them (an ant, grown, to every 130 square ant
-        // lengths of tank, times Colony size, and ninety at the most).
+        // Settings asks for another size of ant or another number of them (an ant, grown, to every 128 square ant
+        // lengths of tank, times Colony size, and ninety at the most, or three hundred of the smallest).
         // (a farm gives way to the next through a picture of itself, `ghost`; through black where there is no view
         // to take one from)
         let room = Double(self.size.width * self.size.height) / (Self.lengths[size] * Self.lengths[size])

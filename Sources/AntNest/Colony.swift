@@ -161,7 +161,7 @@ public struct Ant: Sendable {
 /// the ants are sent to the faces that history says are being worked, a face nobody is at before any other task.
 /// An ant goes to a face and digs, one at a time with up to two more waiting or on their way, until the next is
 /// waiting behind it; then it carries a grain up and drops it on the spoil, rests in a room, or wanders; it walks in bouts with stops; two that meet stop and
-/// touch antennae, and one takes the other wall to pass; one behind another going the same way takes its pace, so
+/// touch antennae, and one takes to the glass to pass; one behind another going the same way takes its pace, so
 /// they go in single file; those at a face wait in a line behind the digger; and each has a place of its own to
 /// rest (docs/ant-colony.md has the measured behaviour these follow). The colony grows with its nest: a few ants at first, the number asked for when it is grown; and
 /// someone is always walking.
@@ -704,7 +704,7 @@ public struct Colony: Sendable {
             if dice.chance(0.34), ants[a].job == .wander || ants[a].job == .rest { (ants[a].route, ants[a].job) = ([], .none) }
         } }
         // Two that come together out of different tunnels, at a junction: face to face they stop and touch antennae
-        // as two in one tunnel do, and one takes the other wall; going the same way, the later one waits a moment
+        // as two in one tunnel do, and one takes to the glass; going the same way, the later one waits a moment
         // and follows.
         for (i, a) in walking.enumerated() { for b in walking[(i + 1)...] where ants[a].state == .walk && ants[b].state == .walk && ants[a].branch != ants[b].branch {
             let off = ants[b].position - ants[a].position
