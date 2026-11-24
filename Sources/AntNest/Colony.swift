@@ -84,16 +84,19 @@ public struct Ant: Sendable {
             let knee = Self.knee(hip, ankle, Build.femur[k], Build.tibia[k] + Build.tarsus[k] * 0.45, toward: SIMD3(0.2 * out, 0.5, side))
             legs.append([hip, knee, ankle, claw].map(place))
         }
-        var antennae: [[SIMD2<Double>]] = []
+        return (legs, antennae(bodyLength: bl))
+    }
+
+    /// Its antennae alone, as `limbs` gives them: for an ant that stands as it did, whose legs need no placing.
+    public func antennae(bodyLength bl: Double) -> [[SIMD2<Double>]] {
         let root = (x: Build.head.x + 0.07, y: Build.head.y + 0.045 - nod)
-        for side in [1.0, -1.0] {
+        return [1.0, -1.0].map { side in
             let sweep = sin(feel + (side > 0 ? 0 : 2.1))
             let (a, b) = ((38 + 9 * sweep) * .pi / 180, (-32 + 16 * sin(feel * 1.7 + side)) * .pi / 180)
             let elbow = SIMD3(root.x + Build.scape * cos(a) * 0.8, root.y + Build.scape * sin(a), side * (0.05 + Build.scape * 0.6))
             let tip = elbow + SIMD3(Build.funiculus * cos(b) * 0.9, Build.funiculus * sin(b), side * Build.funiculus * (0.25 + 0.15 * sweep))
-            antennae.append([pitched(root.x, root.y, side * 0.04), pitched(elbow.x, elbow.y, elbow.z), pitched(tip.x, tip.y, tip.z)].map(place))
+            return [Self.pitched(root.x, root.y, side * 0.04), Self.pitched(elbow.x, elbow.y, elbow.z), Self.pitched(tip.x, tip.y, tip.z)].map { point($0, bodyLength: bl) }
         }
-        return (legs, antennae)
     }
 
     /// Where a point of its own measure (forward, up, to its left) is in the tank, in cells, seen from the side:
@@ -159,7 +162,7 @@ public struct Colony: Sendable {
     public private(set) var gaveUp = 0, leapt = 0
     /// The share of the digging done, as of the last moment stepped.
     public private(set) var share: Double
-    private var dice: Dice, ahead = 0.0
+    private var dice: Dice, ahead = 0.0, ticks = 0
     private let bl: Double
     private var ways: [Int: [(at: Double, to: Int, toAt: Double, opened: Double)]] = [:]
     /// The furthest point each branch ever opens.
@@ -413,8 +416,12 @@ public struct Colony: Sendable {
         grains.removeAll { time - $0.at > 45 }
         // a new ant comes in along the surface from the side of the tank
         if ants.count < count(at: share), coarse != nil || dice.chance(dt / 4) { arrive(at: dice.chance(0.5) ? 0 : Double(nest.cols)) }
+        ticks += 1
         for n in ants.indices {
-            ants[n].feel += dt * (ants[n].state == .feel ? 12 : ants[n].state == .walk || ants[n].state == .dig ? 5 : 1.6)
+            // (a standing ant's antennae move slowly, a seventh of a pixel in a sixtieth of a second, so their clock
+            // goes on every fourth one, four at a time, and whoever draws them need not place them between)
+            let quick = ants[n].state == .feel ? 12.0 : ants[n].state == .walk || ants[n].state == .dig ? 5 : 0
+            if quick > 0 || coarse != nil { ants[n].feel += dt * max(quick, 1.6) } else if (ticks + n) % 4 == 0 { ants[n].feel += 4 * dt * 1.6 }
             ants[n].cool = max(0, ants[n].cool - dt)
             while ants[n].branch >= 0, reach(ants[n].branch, share) < 0.5 { // its tunnel is not dug (the clock was set back): out to where it joins
                 let branch = nest.branches[ants[n].branch]

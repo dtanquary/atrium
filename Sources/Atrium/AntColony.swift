@@ -244,6 +244,8 @@ final class AntColony: SKScene {
     @MainActor private final class Figure {
         let node = SKNode(), body: SKSpriteNode, shadow: SKSpriteNode?, grain = SKSpriteNode(texture: AntColony.dot)
         let lines: [SKSpriteNode], joints: Int
+        /// Its antennae's clock and whether it carried a grain, when they were last placed.
+        var felt = -1.0, held: Bool?
         /// How wide each line is drawn, in points: a leg thinner than a pixel is drawn a pixel wide and that much
         /// fainter. Its width and its faintness are set once; only its place, turn and length change.
         let thick: [Double]
@@ -373,6 +375,8 @@ final class AntColony: SKScene {
     /// A farm being baked; the surroundings being worked out for a later share of the digging; and the share the
     /// shader has them for, in 4000ths.
     private var baking: (key: Key, landing: Landing<Made>)?, shading: (quantum: Int, landing: Landing<Data>)?, shaded = -1
+    /// The ants being moved on after a gap, off the main thread, and the sixtieth of a second they will be at.
+    private var catching: (landing: Landing<Colony>, due: Int)?
     /// When the ants on the screen were last set going: by the wall's clock, in the farm's own hours, and at what
     /// speed; the sixtieths of a second they have been stepped through since; and when the picture last faded up.
     private var since = (wall: 0.0, hours: 0.0, speed: 1.0), ticked = 0, shown = 0.0
@@ -381,6 +385,11 @@ final class AntColony: SKScene {
     /// (`antcolony.hour`). With either the scene keeps a cycle of its own, begun at its first frame by the frame's
     /// clock, and saves nothing.
     private var asked: (day: Int?, hour: Double?) = (nil, nil), own: Cycle?
+    /// The most frames a second it wants on battery (`BatteryPaced`), by the size of its ants. The fastest ant
+    /// walks 1.75 body lengths a second, so at 20 frames a second a Small ant steps 2.3 pixels of a Retina display,
+    /// a Medium one 3.9 and a Large one 6.3, which shows: 15 for Small (3 pixels a frame, and a quarter fewer
+    /// frames), 20 for Medium, and 30, the battery's own rate, for Large (4.2).
+    private(set) var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
 
     override func sceneDidLoad() {
         pixel = 1 / (NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
@@ -473,28 +482,39 @@ final class AntColony: SKScene {
             medium.size = CGSize(width: self.size.width, height: Double(made.nest.rows) * cell)
             // (the same nest with another number of ants goes on as it was; another nest fades up)
             if key?.day != made.key.day || key?.turn != made.key.turn || key?.size != made.key.size { shown = wall }
-            (key, nest, colony, baking, shading, shaded) = (made.key, made.nest, made.colony, nil, nil, -1)
+            (key, nest, colony, baking, shading, shaded, catching) = (made.key, made.nest, made.colony, nil, nil, -1, nil)
             (since, ticked) = ((wall, now.hours, speed), 0)
         }
         // (while the next farm is baked, the one on the screen stays as it was)
         guard let nest, var colony, let key, key.day == wanted.day, key.turn == wanted.turn else { return }
+        if batteryRate != [15, 20, 30][key.size] { batteryRate = [15, 20, 30][key.size] }
         defer { self.colony = colony }
 
         // The ants, in sixtieths of a second counted from when they were set going, each with the share dug at
         // its own moment, so that they are where they are whatever the frame rate; set going again from here
         // when Speed changes the pace. After a gap (the display asleep, the wallpaper covered) they are moved on
-        // without being watched, by two minutes at the most.
-        if speed != since.speed || abs(now.hours - since.hours - (wall - since.wall) * speed / 3600) > 0.01 { (since, ticked) = ((wall, now.hours, speed), 0) }
+        // without being watched, by two minutes at the most, on another thread: it is 40 ms for the standard
+        // colony and 176 ms for ninety ants, which on this one held the first frames of an uncovered desktop, and
+        // the menu with them. The ants stand as they were for the frame or two until those moved on arrive.
+        if speed != since.speed || abs(now.hours - since.hours - (wall - since.wall) * speed / 3600) > 0.01 { (since, ticked, catching) = ((wall, now.hours, speed), 0, nil) }
         let due = Int(((wall - since.wall) * 60).rounded())
-        if due - ticked > 30 {
-            colony.fastForward(min(Double(due - ticked) / 60, 120), share: share)
-        } else if due > ticked {
+        if let job = catching, let moved = job.landing.take(waiting: false) { (colony, ticked, catching) = (moved, job.due, nil) }
+        if catching == nil, due - ticked > 30 {
+            let landing = Landing<Colony>(), seconds = min(Double(due - ticked) / 60, 120), from = colony
+            catching = (landing, due)
+            Task.detached(priority: .userInitiated) {
+                var on = from
+                on.fastForward(seconds, share: share)
+                landing.arrive(on)
+            }
+            if view == nil, let moved = landing.take(waiting: true) { (colony, ticked, catching) = (moved, due, nil) } // (the tests' pictures are of their own moments)
+        } else if catching == nil, due > ticked {
             for tick in (ticked + 1)...due {
                 let hours = since.hours + Double(tick) * speed / 216_000
                 colony.step(share: Self.share(after: hours), soon: Self.share(after: hours + speed / 60))
             }
+            ticked = due
         }
-        ticked = max(due, ticked)
 
         // What the shader is told of each cell's surroundings goes a 4000th of the digging at a time, worked out
         // off the main thread (13 ms).
@@ -543,7 +563,7 @@ final class AntColony: SKScene {
             swarm.addChild(figures.last!.node)
         }
         for (n, figure) in figures.enumerated() {
-            figure.node.isHidden = n >= colony.ants.count
+            if figure.node.isHidden != (n >= colony.ants.count) { figure.node.isHidden = n >= colony.ants.count }
             if n < colony.ants.count { pose(figure, as: colony.ants[n], bodyLength: nest.bodyLength, length: wantedStyle.length) }
         }
         while crumbs.count < colony.grains.count {
@@ -553,11 +573,13 @@ final class AntColony: SKScene {
             swarm.addChild(crumb)
         }
         for (n, crumb) in crumbs.enumerated() {
-            crumb.isHidden = n >= colony.grains.count
+            if crumb.isHidden != (n >= colony.grains.count) { crumb.isHidden = n >= colony.grains.count }
             guard n < colony.grains.count else { continue }
             let grain = colony.grains[n]
-            crumb.position = point(SIMD2(grain.x, Double(nest.ground) - nest.surface(grain.x, at: share) - 0.07 * nest.bodyLength))
-            crumb.alpha = CGFloat(min((45 - (colony.time - grain.at)) / 5, 1)) // it lies 45 seconds, and is then part of the heap
+            let lies = point(SIMD2(grain.x, Double(nest.ground) - nest.surface(grain.x, at: share) - 0.07 * nest.bodyLength))
+            let shows = CGFloat(min((45 - (colony.time - grain.at)) / 5, 1)) // it lies 45 seconds, and is then part of the heap
+            if crumb.position != lies { crumb.position = lies }
+            if crumb.alpha != shows { crumb.alpha = shows }
         }
     }
 
@@ -565,6 +587,23 @@ final class AntColony: SKScene {
     /// over as it rolls, its nose dipped as it digs; each length of leg and antenna between its joints; and its
     /// shadow, where it has one, down and to the right on the pane behind.
     private func pose(_ figure: Figure, as ant: Ant, bodyLength: Double, length: Double) {
+        // An ant that stands as it did is left alone: nearly half of them at any moment, each of which had its body,
+        // shadow and grain placed again where they were and its legs worked out and thrown away. Its antennae,
+        // which are never still, are placed when their clock moves, which for an ant standing is every fourth
+        // sixtieth of a second (`Colony`).
+        let stance = (ant.position, ant.forward, SIMD3(ant.flat, ant.yaw, ant.nod), ant.claws)
+        let still = figure.stood.map { $0.at == stance.0 && $0.facing == stance.1 && $0.turn == stance.2 && $0.claws == stance.3 } ?? false
+        if still, figure.felt == ant.feel, figure.held == ant.carrying { return }
+        defer { (figure.stood, figure.felt, figure.held) = (stance, ant.feel, ant.carrying) }
+        if still { // only its antennae, or the grain it has just dropped or taken up
+            if figure.held != ant.carrying {
+                figure.grain.isHidden = !ant.carrying
+                if ant.carrying { figure.grain.position = point(ant.mouth(bodyLength: bodyLength)) }
+            }
+            var next = 6 * figure.joints
+            for antenna in ant.antennae(bodyLength: bodyLength) { draw(figure, antenna, &next) }
+            return
+        }
         let forward = CGVector(dx: ant.forward.x, dy: -ant.forward.y), up = CGVector(dx: ant.up.x, dy: -ant.up.y)
         let left: CGFloat = forward.dx * up.dy - forward.dy * up.dx >= 0 ? 1 : -1 // whether up is to the left of the way it faces
         figure.body.position = point(ant.position)
@@ -580,26 +619,26 @@ final class AntColony: SKScene {
             if shadow.xScale != xScale { shadow.xScale = xScale }
             if shadow.yScale != yScale { shadow.yScale = yScale }
         }
-        figure.grain.isHidden = !ant.carrying
-        figure.grain.position = point(ant.mouth(bodyLength: bodyLength))
+        if figure.held != ant.carrying { figure.grain.isHidden = !ant.carrying }
+        if ant.carrying { figure.grain.position = point(ant.mouth(bodyLength: bodyLength)) }
 
-        // Its legs, unless it stands as it did; its antennae always, which are never still.
-        let limbs = ant.limbs(bodyLength: bodyLength), stance = (ant.position, ant.forward, SIMD3(ant.flat, ant.yaw, ant.nod), ant.claws)
-        let still = figure.stood.map { $0.at == stance.0 && $0.facing == stance.1 && $0.turn == stance.2 && $0.claws == stance.3 } ?? false
-        figure.stood = stance
+        // Its legs and its antennae.
+        let limbs = ant.limbs(bodyLength: bodyLength)
         var next = 0
-        func draw(_ joints: [SIMD2<Double>]) {
-            for k in 0..<joints.count - 1 where next < figure.lines.count {
-                let (a, b) = (point(joints[k]), point(joints[k + 1])), line = figure.lines[next]
-                line.position = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                line.zRotation = atan2(b.y - a.y, b.x - a.x)
-                line.size.width = hypot(b.x - a.x, b.y - a.y) + figure.thick[next] // its length (size: no KVO, as a scale has)
-                next += 1
-            }
-        }
-        if !still { for leg in limbs.legs { draw(figure.joints == 3 ? leg : [leg[0], leg[1], leg[3]]) } }
+        for leg in limbs.legs { draw(figure, figure.joints == 3 ? leg : [leg[0], leg[1], leg[3]], &next) }
         next = 6 * figure.joints
-        for antenna in limbs.antennae { draw(antenna) }
+        for antenna in limbs.antennae { draw(figure, antenna, &next) }
+    }
+
+    /// Puts a figure's next lines along a leg or an antenna, a line between each joint and the next.
+    private func draw(_ figure: Figure, _ joints: [SIMD2<Double>], _ next: inout Int) {
+        for k in 0..<joints.count - 1 where next < figure.lines.count {
+            let (a, b) = (point(joints[k]), point(joints[k + 1])), line = figure.lines[next]
+            line.position = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            line.zRotation = atan2(b.y - a.y, b.x - a.x)
+            line.size.width = hypot(b.x - a.x, b.y - a.y) + figure.thick[next] // its length (size: no KVO, as a scale has)
+            next += 1
+        }
     }
 
     /// The shader for a look. All begin the same way, with what is dug and what is buried.
@@ -936,6 +975,8 @@ final class AntColony: SKScene {
             colour += 0.012 * exp(-sq((x - 0.25 - 0.35 * down) / 0.07)) * vec3(1.0, 0.957, 0.882); // a reflection in the pane
     """
 }
+
+extension AntColony: BatteryPaced {}
 
 extension AntColony: HeadStart {
     /// For the copy Settings runs behind its page: early in a farm the tank is all but whole and at its end
