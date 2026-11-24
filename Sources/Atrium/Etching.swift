@@ -5,7 +5,7 @@ import Synchronization
 @MainActor func etching(size: CGSize) -> SKScene { Etching(size: size) }
 
 /// A picture drawn in one unbroken line, as on the toy with two dials, whose stylus can never lift. An old print's
-/// own outlines come first, then its shading as rows of hatching, the stylus going back along lines it has drawn
+/// own outlines come first, then its shading as an engraver's hatching, the stylus going back along lines it has drawn
 /// to get from place to place, which darkens them. A finished picture rests, clears as a shake would, unevenly and
 /// leaving a ghost, and another begins over it as the ghost fades. It is drawn on paper, on parchment, on a
 /// blueprint's sheet, or on the toy's own screen of grey powder, where the stylus scrapes the powder off the back

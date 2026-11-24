@@ -9,12 +9,12 @@ import Testing
 /// its grid and never lifts: each step is to a cell beside the last.
 @Test func lineRouteDecodesToItsKnownLength() throws {
     let file = try Data(contentsOf: resource("etching-wave.route")), route = try #require(LineRoute(file))
-    #expect(route.steps == 223_957 && route.x.count == 223_958 && (route.columns, route.rows) == (1024, 640))
-    #expect(abs(route.clock - 114_134.9) < 1 && abs(route.t[route.steps] - route.clock) < 1, "clock \(route.t[route.steps]) against \(route.clock)")
+    #expect(route.steps == 193_386 && route.x.count == 193_387 && (route.columns, route.rows) == (1024, 640))
+    #expect(abs(route.clock - 108_494.4) < 1 && abs(route.t[route.steps] - route.clock) < 1, "clock \(route.t[route.steps]) against \(route.clock)")
     #expect(route.x.allSatisfy { $0 > 0 && $0 < 1024 } && route.y.allSatisfy { $0 > 0 && $0 < 640 })
     // eased by one step, two cells in a row are never more than a diagonal apart; along a stray mark, which is ruled
-    // straight off its cells, a step where another line joins it is a few cells at the most (3.0 over every route)
-    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < (route.stray[$0] == 1 ? 3.5 : 1.01) && abs(route.y[$0] - route.y[$0 - 1]) < (route.stray[$0] == 1 ? 3.5 : 1.01) })
+    // straight off its cells between the points where lines join it, a cell and a half at the most
+    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < (route.stray[$0] == 1 ? 1.6 : 1.01) && abs(route.y[$0] - route.y[$0 - 1]) < (route.stray[$0] == 1 ? 1.6 : 1.01) })
     #expect(LineRoute(file.prefix(40)) == nil && LineRoute(Data("not a route at all, though long enough".utf8)) == nil)
     let heading = try #require(LineRoute(file, walking: false))
     #expect(heading.steps == route.steps && heading.x.isEmpty)
@@ -41,12 +41,12 @@ import Testing
         #expect(alone == picture.name.hasSuffix("(Fine only)"), "\(picture.name)")
         for (fine, grid) in [(false, 1024), (true, 2048)] where fine || !alone {
             let file = try Data(contentsOf: resource("etching-\(picture.file)\(fine ? "-fine" : "").route")), route = try #require(LineRoute(file), "\(picture.name)")
-            #expect(route.columns == grid && route.rows == grid * 5 / 8 && route.x.count == route.steps + 1 && route.steps > 30_000, "\(picture.name), fine \(fine)")
+            #expect(route.columns == grid && route.rows == grid * 5 / 8 && route.x.count == route.steps + 1 && route.steps > 20_000, "\(picture.name), fine \(fine)")
             #expect(route.rect.x > 0 && route.rect.y > 0 && route.rect.x + route.rect.w < grid && route.rect.y + route.rect.h < grid * 5 / 8)
         }
-        // (the least is Mishima Pass, its fine route flattened: 1.20 times as long fine; the quickest the Elliptical Wing,
-        // 10 minutes, and with the fewest steps, 36,500, at the standard line)
-        #expect(seconds[0] > 540 && (alone ? seconds[1] == seconds[0] : seconds[1] > 1.2 * seconds[0]), "\(picture.name) takes \(seconds)")
+        // (as baked on 2026-11-24, with an engraver's hatching: the least is Marsh's Iguanodon, 1.15 times as long fine;
+        // the quickest the Elliptical Wing, 7 minutes, and with the fewest steps, 24,000, at the standard line)
+        #expect(seconds[0] > 360 && (alone ? seconds[1] == seconds[0] : seconds[1] > 1.1 * seconds[0]), "\(picture.name) takes \(seconds)")
     }
     #expect(Etching.fineOnly.count { $0 } == 3)
     #expect(Etching.choices(detail: 1) == Array(Etching.pictures.indices) && Etching.choices(detail: 0) == Etching.pictures.indices.filter { !Etching.fineOnly[$0] })
