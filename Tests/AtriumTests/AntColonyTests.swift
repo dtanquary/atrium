@@ -180,6 +180,33 @@ import Testing
     #expect(Double(held) < 0.01 * Double(moments) && Double(near) < 0.045 * Double(moments))
 }
 
+/// A farm gives way to the next through a picture of itself: in a view (the render tests have none), when another
+/// nest lands, here for another size of ant, a still of the tank and its ants as they were is drawn over the new
+/// farm and is gone within two seconds.
+@MainActor @Test func antColonyGivesWayThroughItsOwnPicture() {
+    let keys = ["antcolony.day", "antcolony.hour", "antcolony.size"]
+    defer { keys.forEach(UserDefaults.standard.removeObject) }
+    UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
+    UserDefaults.standard.set(9.0, forKey: "antcolony.hour")
+    let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = AntColony(size: view.frame.size)
+    view.presentScene(scene)
+    func stills() -> [SKSpriteNode] { scene.children.compactMap { $0 as? SKSpriteNode }.filter { $0.zPosition == 5 } }
+    func run(_ seconds: Double, until done: () -> Bool = { false }) {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while ProcessInfo.processInfo.systemUptime < end, !done() {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+    run(1.5)
+    #expect(stills().isEmpty, "a first farm fades up from black, with nothing to fade from")
+    UserDefaults.standard.set(0.0, forKey: "antcolony.size")
+    run(4) { !stills().isEmpty }
+    #expect(stills().count == 1 && stills().first?.texture != nil, "no picture of the old farm was drawn over the new one")
+    run(2.2)
+    #expect(stills().isEmpty, "the old farm's picture was still there two seconds on")
+}
+
 /// A nest is baked from the date every morning, so a trap on one date is a crash at every launch that day. Six
 /// dates on six grids (a 14-inch display's at each size of ant, a portrait display's, a 13-inch's and a 5K's), each
 /// at four ages of its day and once with the clock set back under its ants: nothing traps, every ant is somewhere

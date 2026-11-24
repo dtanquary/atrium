@@ -168,6 +168,7 @@ Dave asked for a review of the whole wallpaper on 2026-11-23 (its findings are a
   - *Not at a first farm with Match the lock screen on:* the lock screen's still is taken a second and a half after a switch of wallpaper, and would be of a nest a third grown with no ants. After a gap it still runs (the still as the displays sleep is taken before it).
   - *The surroundings* (the rims, the halo, the shadows) follow through the mechanism there was, one set at a time off the main thread, asked for a twentieth of a second ahead of the dig since they land a frame or two late: on a 14-inch display at Medium a set is 13 ms, so they keep up, and the glow runs a little ahead of each face. At the largest tank a set is 178 ms, so there a rim trails its face by a sixth of a second. The bare tank is given the surroundings of an undug one at once, or it would wear the glow of every tunnel to come.
   - *Cost:* the tank drawn again on every frame while it lasts (0.6 to 1 ms of GPU on a 14-inch display) and a texture of the surroundings each frame or two.
+- **A farm gives way to the next through a picture of itself** (`ghost`). It was through black, in under half a second, because a crossfade was taken to need both farms' tanks at once. It needs one and a still: as the next nest lands, the view's own picture of the scene is taken (`texture(from:)`, the call the lock screen's still uses), drawn over the new farm, and faded out over a second and a half. One more screen-sized texture for that long. It is also what a change of Ant size in Settings now fades through. Where there is no view to take the picture from (the render tests) it is through black as before. `antColonyGivesWayThroughItsOwnPicture` runs it in a view with no window. At Speed 1 this is seen once a day, at six in the morning; the review advised against building it for that reason, and Dave asked for all of it.
 
 ## Rights
 
@@ -269,7 +270,7 @@ swiftc -O Sources/AntNest/Nest.swift Sources/AntNest/Colony.swift docs/ant-colon
 ## Shortcuts
 
 - **An ant is eighteen sprites,** each placed and turned every frame it walks, so the colony stops at ninety ants. One shader drawing a whole ant would lift that.
-- **A finished farm gives way to the next through black,** in under half a second. A crossfade needs both farms' textures at once.
+- **A farm gives way to the next through a still of itself** (since 2026-11-23; it was through black). The old farm's ants do not go on walking as they fade.
 - **Every ant is seen from the side.** In a real thin tank some walk on the glass and are seen from above (photograph 4). That is drawn only for the third of a second an ant rolls over.
 - **Ants pass over each other.** Two that meet stop and one takes the other wall, but two overlapping shapes are not two bodies squeezing past. Since 2026-11-23 they no longer walk or stand as one ([After the review](#after-the-review-of-2026-11-23)): what is left is the passing itself.
 - **The nest is one flat layer.** A real gel tank is 3 cm deep, so its tunnels overlap and catch light on facets.
@@ -300,5 +301,5 @@ Worst first, as the builder saw it on stills and strips; Dave has not seen it ru
 
 - One shader for a whole ant, for a tank of several hundred small ones.
 - Ants on the glass, seen from above, where the wall has a gap.
-- A crossfade between farms, and a minute of the finished nest held before it.
+- A minute of the finished nest held before the next begins, above Speed 1.
 - Rooms with a use: a store of seeds. (Their floors are flat since 2026-11-15.)

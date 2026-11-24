@@ -413,6 +413,10 @@ final class AntColony: SKScene {
     /// switch is turned on, so that Settings shows what it does. Never in the render tests, nor on its own behind
     /// Settings' page. `back` is when the last one ended and the ants began to show again, and `seen` the last frame.
     private var replay: (began: Double, lasts: Double)?, back = 0.0, seen = 0.0, lapsing = false, lapseAsked = false, preview = false
+    /// The farm before, as a picture of the tank and its ants taken as the next one landed, drawn over the new farm
+    /// and fading for a second and a half; and when it was taken. (A finished farm gave way to the next through
+    /// black. This needs no second tank: the old one is a still by then, since its ants would have stopped with it.)
+    private var ghost: SKSpriteNode?, ghosted = 0.0
     /// When the ants on the screen were last set going: by the wall's clock, in the farm's own hours, and at what
     /// speed; the sixtieths of a second they have been stepped through since; and when the picture last faded up.
     private var since = (wall: 0.0, hours: 0.0, speed: 1.0), ticked = 0, shown = 0.0
@@ -508,12 +512,19 @@ final class AntColony: SKScene {
         // The farm for this moment: baked when the scene is made, when a farm gives way to the next, and when
         // Settings asks for another size of ant or another number of them (an ant, grown, to every 130 square ant
         // lengths of tank, times Colony size, and ninety at the most).
-        // ponytail: a finished farm gives way to the next through black, in under half a second (`u_show`). A
-        // crossfade needs both farms' textures at once; add it if the cut is ever noticed.
+        // (a farm gives way to the next through a picture of itself, `ghost`; through black where there is no view
+        // to take one from)
         let room = Double(self.size.width * self.size.height) / (Self.lengths[size] * Self.lengths[size])
         let wanted = Key(day: now.day, turn: now.turn, size: size, most: min(max(Int((room / 128 * Self.crowd.value).rounded()), 4), 90))
         if key != wanted, baking == nil { bake(wanted, share: share) }
         if let job = baking, let made = job.landing.take(waiting: view == nil) {
+            // (the farm on the screen, if there is one, as a picture to fade from: taken before anything of the new one is set)
+            if key != nil, let old = view?.texture(from: self) {
+                ghost?.removeFromParent()
+                let still = SKSpriteNode(texture: old, size: self.size)
+                (still.anchorPoint, still.zPosition, ghost, ghosted) = (.zero, 5, still, wall)
+                addChild(still)
+            }
             let extent = CGSize(width: made.nest.cols, height: made.nest.rows)
             map.textureValue = SKTexture(data: made.map, size: extent)
             heap.textureValue = SKTexture(data: made.heap, size: CGSize(width: made.nest.cols, height: Nest.levels + 1))
@@ -523,10 +534,14 @@ final class AntColony: SKScene {
             cell = Double(self.size.width) / Double(made.nest.cols)
             medium.size = CGSize(width: self.size.width, height: Double(made.nest.rows) * cell)
             // (the same nest with another number of ants goes on as it was; another nest fades up)
-            if key?.day != made.key.day || key?.turn != made.key.turn || key?.size != made.key.size { shown = wall }
+            if key?.day != made.key.day || key?.turn != made.key.turn || key?.size != made.key.size { shown = ghosted == wall ? 0 : wall } // (up from black, unless from the farm before)
             if key == nil, lapseWanted || (lapsing && view != nil && !preview && LockScreen.knob.value < 0.5) { lapseAsked = true }
             (key, nest, colony, baking, shading, shaded, catching) = (made.key, made.nest, made.colony, nil, nil, -1, nil)
             (since, ticked) = ((wall, now.hours, speed), 0)
+        }
+        if let still = ghost {
+            let left = CGFloat(1 - simd_smoothstep(0, 1, (wall - ghosted) / 1.5))
+            if left > 0 { still.alpha = left } else { still.removeFromParent(); ghost = nil }
         }
         // (while the next farm is baked, the one on the screen stays as it was)
         guard let nest, var colony, let key, key.day == wanted.day, key.turn == wanted.turn else { return }
