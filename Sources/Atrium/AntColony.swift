@@ -810,11 +810,16 @@ final class AntColony: SKScene {
             // A grain: a bead as big as its neighbour lets it be, brighter on the lamp's side, a few of them dark
             // and a few glinting; and between the beads the shadowed ones behind.
             vec3 sand = \(sand) * (1.0 - clamp(slow.b - 0.6, 0.0, 2.0) * vec3(0.0, 0.018, 0.045));
+            // (each lies its own way and is up to a third again as long as it is wide, never past the round bead its
+            // neighbour leaves room for; one in fourteen is amber and one in twelve grey, as sand's other minerals are)
             vec4 more = hash42(floor(middle) + 53.0);
-            float size = 0.24 + 0.32 * mine.b, bead = clamp((size - away) * 0.10 * u_bl * ppc / 1.3 + 0.5, 0.0, 1.0);
+            vec2 lie = vec2(cos(6.2832 * more.z), sin(6.2832 * more.z)), out = gp - middle;
+            float far = length(vec2(dot(out, lie), dot(out, vec2(-lie.y, lie.x)) * (1.0 + 0.3 * fract(more.w * 9.7))));
+            float size = 0.24 + 0.32 * mine.b, bead = clamp((size - far) * 0.10 * u_bl * ppc / 1.3 + 0.5, 0.0, 1.0);
             float lamp = dot((gp - middle) / size, vec2(-0.5, -0.86));
             float shade = (0.90 + 0.11 * more.w + 0.12 * lamp) * (1.0 + 0.035 * n.b + 0.03 * slow.r) * (1.0 - 0.30 * step(more.x, 0.03));
-            vec3 grain = sand * shade + 0.30 * step(0.955, more.y) * clamp(1.0 - 3.0 * length((gp - middle) / size - vec2(-0.3, -0.4)), 0.0, 1.0);
+            vec3 kind = mix(mix(vec3(1.0), vec3(1.03, 0.92, 0.79), step(0.93, fract(more.x * 7.31))), vec3(0.80, 0.82, 0.86), step(0.917, fract(more.y * 5.17)));
+            vec3 grain = sand * kind * shade + 0.30 * step(0.955, more.y) * clamp(1.0 - 3.0 * length((gp - middle) / size - vec2(-0.3, -0.4)), 0.0, 1.0);
             vec3 between = sand * (0.74 + 0.04 * n.b);
             float edge = clamp((1.0 - close) * 2.0, 0.0, 1.0); // the sand's last grains before a tunnel
             grain *= 1.0 - 0.16 * edge * clamp(-lit, 0.0, 1.0) + 0.08 * edge * clamp(lit, 0.0, 1.0);

@@ -141,6 +141,7 @@ Dave asked for a review of the whole wallpaper on 2026-11-23 (its findings are a
 - **Earth's crumbs beside a tunnel's wall are crumbs.** They were single squares of a hash, a 44th of an ant each, which read as pixel noise and at Large as blocks; they are the noise itself through a threshold, small soft blobs, as thick at the wall as before.
 - **The gel's dark air has no bands.** It fades from the glow to black with no grain in it, and stood in steps up to 42 pixels (21 points) high, a level of 255 each, at levels 7 to 20 where one step shows most, under the menu bar. Every look now adds half a level of noise to each pixel before the colour is written; a column of the air that held one level for 42 rows now holds none for more than 15, and the mean of each 16 rows climbs by half a level. No cost.
 - **In Earth a grain is soil.** A grain in an ant's jaws, or lying on the heap for its 45 seconds, took the sand's pale colour in every lit look, so on brown earth the ants carried white beads that read as eggs. Earth's is its soil's colour, a little lighter than the soil is drawn so that it shows in a dark tunnel.
+- **Sand's grains are not all one bead.** They were round, one hue, three in a hundred dark, and at Large read as foam beads. Each now lies its own way and is up to a third again as long as it is wide (never past the round bead its neighbour leaves room for, so none overlaps), one in fourteen is amber and one in twelve grey. All of it from the hash a grain already had.
 
 ## Rights
 
