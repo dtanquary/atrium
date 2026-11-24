@@ -572,6 +572,12 @@ func pixelSpaceportBurnsEachRocketsFuel(of rocket: String, at seconds: Double, b
         Power.fps(pick: pick, plugged: plugged, fast: fast, cap: cap, heat: .nominal)
     }
     #expect(fps(2, 3, cap: 15) == 15) // battery, 30 → 15
+    // a scene's own ceiling holds on any power, mains too, and with Full Speed on Battery; it never raises or unfreezes
+    func held(_ pick: Double, _ plugged: Double, fast: Bool = false, cap: Int? = nil, to ceiling: Int) -> Int {
+        Power.fps(pick: pick, plugged: plugged, fast: fast, cap: cap, ceiling: ceiling, heat: .nominal)
+    }
+    #expect(held(3, 3, to: 30) == 30 && held(4, 4, fast: true, to: 30) == 30 && held(2, 2, to: 10) == 10 && held(2, 3, cap: 20, to: 30) == 20)
+    #expect(held(1, 3, to: 30) == 15 && held(0, 3, to: 30) == 0 && Power.fps(pick: 3, plugged: 3, fast: false, cap: nil, ceiling: nil, heat: .nominal) == 60)
     #expect(fps(2, 3, cap: 45) == 30) // a cap never raises
     #expect(fps(3, 3, cap: 15) == 60) // plugged in, or Full Speed on Battery
     #expect(fps(4, 4, fast: true, cap: 15) == 120)

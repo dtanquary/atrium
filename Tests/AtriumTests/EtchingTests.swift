@@ -9,11 +9,12 @@ import Testing
 /// its grid and never lifts: each step is to a cell beside the last.
 @Test func lineRouteDecodesToItsKnownLength() throws {
     let file = try Data(contentsOf: resource("etching-wave.route")), route = try #require(LineRoute(file))
-    #expect(route.steps == 223_957 && route.x.count == 223_958 && (route.columns, route.rows) == (1024, 640))
-    #expect(abs(route.clock - 114_134.9) < 1 && abs(route.t[route.steps] - route.clock) < 1, "clock \(route.t[route.steps]) against \(route.clock)")
+    #expect(route.steps == 193_386 && route.x.count == 193_387 && (route.columns, route.rows) == (1024, 640))
+    #expect(abs(route.clock - 108_494.4) < 1 && abs(route.t[route.steps] - route.clock) < 1, "clock \(route.t[route.steps]) against \(route.clock)")
     #expect(route.x.allSatisfy { $0 > 0 && $0 < 1024 } && route.y.allSatisfy { $0 > 0 && $0 < 640 })
-    // eased by one step, two cells in a row are never more than a diagonal apart
-    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < 1.01 && abs(route.y[$0] - route.y[$0 - 1]) < 1.01 })
+    // eased by one step, two cells in a row are never more than a diagonal apart; along a stray mark, which is ruled
+    // straight off its cells between the points where lines join it, a cell and a half at the most
+    #expect((1...route.steps).allSatisfy { abs(route.x[$0] - route.x[$0 - 1]) < (route.stray[$0] == 1 ? 1.6 : 1.01) && abs(route.y[$0] - route.y[$0 - 1]) < (route.stray[$0] == 1 ? 1.6 : 1.01) })
     #expect(LineRoute(file.prefix(40)) == nil && LineRoute(Data("not a route at all, though long enough".utf8)) == nil)
     let heading = try #require(LineRoute(file, walking: false))
     #expect(heading.steps == route.steps && heading.x.isEmpty)
@@ -40,12 +41,12 @@ import Testing
         #expect(alone == picture.name.hasSuffix("(Fine only)"), "\(picture.name)")
         for (fine, grid) in [(false, 1024), (true, 2048)] where fine || !alone {
             let file = try Data(contentsOf: resource("etching-\(picture.file)\(fine ? "-fine" : "").route")), route = try #require(LineRoute(file), "\(picture.name)")
-            #expect(route.columns == grid && route.rows == grid * 5 / 8 && route.x.count == route.steps + 1 && route.steps > 30_000, "\(picture.name), fine \(fine)")
+            #expect(route.columns == grid && route.rows == grid * 5 / 8 && route.x.count == route.steps + 1 && route.steps > 20_000, "\(picture.name), fine \(fine)")
             #expect(route.rect.x > 0 && route.rect.y > 0 && route.rect.x + route.rect.w < grid && route.rect.y + route.rect.h < grid * 5 / 8)
         }
-        // (the least is Mishima Pass, its fine route flattened: 1.20 times as long fine; the quickest the Elliptical Wing,
-        // 10 minutes, and with the fewest steps, 36,500, at the standard line)
-        #expect(seconds[0] > 540 && (alone ? seconds[1] == seconds[0] : seconds[1] > 1.2 * seconds[0]), "\(picture.name) takes \(seconds)")
+        // (as baked on 2026-11-24, with an engraver's hatching: the least is Marsh's Iguanodon, 1.15 times as long fine;
+        // the quickest the Elliptical Wing, 7 minutes, and with the fewest steps, 24,000, at the standard line)
+        #expect(seconds[0] > 360 && (alone ? seconds[1] == seconds[0] : seconds[1] > 1.1 * seconds[0]), "\(picture.name) takes \(seconds)")
     }
     #expect(Etching.fineOnly.count { $0 } == 3)
     #expect(Etching.choices(detail: 1) == Array(Etching.pictures.indices) && Etching.choices(detail: 0) == Etching.pictures.indices.filter { !Etching.fineOnly[$0] })
@@ -124,6 +125,178 @@ import Testing
     let framed = near.indices.filter { near[$0] == 4 }, pale = near.indices.filter { near[$0] == 2 }
     #expect(framed.count > 100 && framed.allSatisfy { when[$0 * 4 + 3] == 0 }, "\(framed.count { when[$0 * 4 + 3] > 0 }) of \(framed.count) texels drawn along the ways to the frame")
     #expect(pale.contains { when[$0 * 4 + 3] > 127 } && pale.allSatisfy { more[$0 * 4] == 255 && more[$0 * 4 + 1] == 255 && more[$0 * 4 + 3] == 255 })
+}
+
+/// Random deals from a deck: every picture comes once before any comes twice, a deck part-way through gives only
+/// what is still open to it (the Maps, when Random is kept to them), and a new pass begins when none of it is left.
+/// Every picture is of one kind and has its maker's line, and Settings is told which is on the screen and how far.
+@MainActor @Test func etchingDealsEveryPictureBeforeAnyTwice() {
+    let all = Etching.choices(detail: 2)
+    var deck: [Int] = [], seen: [Int] = []
+    for _ in all { seen.append(Etching.dealt(from: &deck, open: all) ?? -1) }
+    #expect(Set(seen) == Set(all) && deck.isEmpty)
+    let maps = Etching.choices(detail: 2, from: 4)
+    #expect(maps.count == 7 && Set(maps.map { Etching.pictures[$0].file }) == Etching.kinds[3] && Etching.choices(detail: 0, from: 4).count == 6)
+    var part = all, none: [Int] = []
+    let next = Etching.dealt(from: &part, open: maps) ?? -1
+    #expect(maps.contains(next) && part.count == 6 && part.allSatisfy(maps.contains) && Etching.dealt(from: &none, open: []) == nil)
+    let files = Set(Etching.pictures.map(\.file))
+    #expect(Etching.kinds.reduce(0) { $0 + $1.count } == files.count && Etching.kinds.reduce(Set()) { $0.union($1) } == files && Set(Etching.by.keys) == files)
+    #expect(Etching.from.format == .choice(["Everything", "Animals and fossils", "Machines and buildings", "Aircraft and ships", "Maps", "Art and patterns"]))
+    #expect(Etching.from.shownWhen == Etching.picture.key && Etching.from.shownAt == 0 && Etching.knobs.map(\.key).prefix(2) == [Etching.picture.key, Etching.from.key])
+    #expect(Etching.told(.init(picture: 0, before: nil, drawn: 0.437, cleared: 0, following: nil)) == "The Great Wave · Hokusai, c. 1830–32 · 43% drawn")
+    #expect(Etching.told(.init(picture: 12, before: 0, drawn: 1, cleared: 0, following: nil)) == "Pont Neuf · Louis Bretez and Claude Lucas, the Turgot map, 1739 · finished")
+    #expect(scenes.first { $0.name == "Etching" }?.status?.below == Etching.picture.key)
+}
+
+/// A stray mark is ruled and faint. A made-up route: six steps of line east, a stray mark of eight cells laid as a
+/// staircase (two east, one down and east, three times over), and six more steps of line. Read, the mark's cells lie
+/// evenly along the straight line from the ink it leaves to the ink it reaches; stamped, it has about half a line's cover.
+@Test func lineRouteRulesItsStrayMarks() throws {
+    func deflated(_ bytes: [UInt8]) throws -> Data { try (Data(bytes) as NSData).compressed(using: .zlib) as Data }
+    func words(_ values: [Int]) -> Data { Data(values.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }) }
+    func long(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+    let runs = try deflated([0x05, 0x01, 0x40, 0x01, 0x40, 0x01, 0x40, 0x05]), marks = try deflated([7, 18]) // steps 7 to 15 are along the mark
+    let file = Data("LRT1".utf8) + words([64, 40, 4, 4, 56, 32, 10, 10]) + long(21) + long(Float(22.5).bitPattern) + long(UInt32(runs.count)) + runs + long(UInt32(marks.count)) + marks
+    let route = try #require(LineRoute(file))
+    #expect(route.steps == 21 && route.stray[7...15].allSatisfy { $0 == 1 } && route.stray[..<7].allSatisfy { $0 == 0 } && route.stray[16...].allSatisfy { $0 == 0 })
+    let (ax, ay) = (route.x[6], route.y[6]), (bx, by) = (route.x[15], route.y[15])
+    for k in 7...14 {
+        let share = Float(k - 6) / 9
+        #expect(abs(route.x[k] - (ax + (bx - ax) * share)) < 0.001 && abs(route.y[k] - (ay + (by - ay) * share)) < 0.001, "step \(k) is off the ruled line")
+    }
+    let stamped = route.stamp(width: 256, height: 160, scale: 4, dx: 0, dy: 0), when = [UInt8](stamped.when)
+    func cover(_ step: Int) -> Int { Int(when[((159 - Int(route.y[step] * 4)) * 256 + Int(route.x[step] * 4)) * 4 + 3]) }
+    #expect(cover(3) == 255 && cover(19) == 255 && (120...141).contains(cover(10)) && (120...141).contains(cover(12)), "cover on the line \(cover(3)), \(cover(19)) and on the mark \(cover(10)), \(cover(12))")
+}
+
+/// A display keeps its own pixels up to a 4K display's, the 16-inch MacBook Pro's among them (a texel to two pixels
+/// until 2026-11-24, which was soft); past that a texel covers a pixel and a half each way, and the two textures stay
+/// under 80 MB on a 6K display.
+@Test func etchingKeepsADisplaysPixels() {
+    for (w, h) in [(3024, 1964), (3456, 2234), (3840, 2160), (2560, 1440), (1920, 1080)] { #expect(Etching.texels(across: w, down: h) == (w, h)) }
+    #expect(Etching.texels(across: 5120, down: 2880) == (3413, 1920) && Etching.texels(across: 4480, down: 2520) == (2986, 1680))
+    let big = Etching.texels(across: 6016, down: 3384)
+    #expect(big.wide * big.high * 8 < 80_000_000 && big.wide * 3 >= 6016 * 2 - 3)
+}
+
+/// Fill the screen never costs a picture more than a sixth of itself at each of two sides. On a 14-inch screen, a
+/// 16 : 10 one and a 16 : 9 one every picture still covers the display, as it did; on a display turned upright, or
+/// 32 wide for 9 high, where covering it left the middle third of a picture, it stops at a sixth, and on one 21 wide
+/// for 9 high no picture loses more.
+@MainActor @Test func etchingKeepsMostOfAPictureOnAnyDisplay() throws {
+    for (place, picture) in Etching.pictures.enumerated() where !Etching.whole.contains(picture.file) {
+        let fine = Etching.fineOnly[place] ? "-fine" : ""
+        let route = try #require(LineRoute(try Data(contentsOf: resource("etching-\(picture.file)\(fine).route")), walking: false))
+        func lost(_ w: Int, _ h: Int) -> (across: Double, down: Double) {
+            let at = Etching.placement(of: route, across: w, down: h, fill: true), (wide, high) = (Double(route.rect.w) * at.scale, Double(route.rect.h) * at.scale)
+            return (max(wide - Double(w), 0) / 2 / wide, max(high - Double(h), 0) / 2 / high)
+        }
+        for (w, h) in [(3024, 1964), (2560, 1600), (3840, 2160)] {
+            let at = Etching.placement(of: route, across: w, down: h, fill: true)
+            #expect(Double(route.rect.w) * at.scale > Double(w) - 0.001 && Double(route.rect.h) * at.scale > Double(h) - 0.001, "\(picture.name) no longer covers \(w) by \(h)")
+        }
+        for (w, h) in [(1440, 2560), (2160, 3840), (3440, 1440), (5120, 1440)] {
+            let cut = lost(w, h), most = max(cut.across, cut.down)
+            #expect(most < Etching.cut + 0.0001 && (w > h && w < 5000 || most > Etching.cut - 0.0001), "\(picture.name) on \(w) by \(h) loses \(cut)")
+        }
+    }
+}
+
+/// A view held on its frame (Low Power Mode, the menu's Pause) is set going again for what it could not otherwise
+/// draw: the fade a picture arrives by, once its stamp has landed, and the three seconds of a change of tone.
+@MainActor @Test func etchingKeepsAHeldViewGoing() {
+    with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let view = WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Etching(size: view.frame.size)
+        view.presentScene(scene)
+        view.frozen = true
+        let given = view.awakeUntil, end = ProcessInfo.processInfo.systemUptime + 5
+        while ProcessInfo.processInfo.systemUptime < end, view.awakeUntil == given {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(view.awakeUntil > given, "a picture landed in a held view, which was not set going for its fade")
+        defer { UserDefaults.standard.removeObject(forKey: Etching.screen.key) }
+        UserDefaults.standard.set(1.0, forKey: Etching.screen.key)
+        scene.update(ProcessInfo.processInfo.systemUptime)
+        #expect(view.awakeUntil.timeIntervalSinceNow > 3, "a held view was given \(view.awakeUntil.timeIntervalSinceNow) s for a change of tone that takes three")
+    }
+}
+
+/// One picture a day: before sunrise yesterday's stands finished, and clears in the twelve seconds before it; from
+/// sunrise the day's is drawn evenly, a quarter by a quarter of the way to sunset, and stands finished after. The
+/// day's picture goes by its number alone: each pass of as many days as there are pictures has every one, and no two
+/// days running have the same. Today has a sunrise before its sunset, and tomorrow is the next number. And Draw
+/// only while I can see it is the cycle's clock set on by the time away: the picture is as far along as it was.
+@MainActor @Test func etchingDrawsAPictureADay() {
+    let day = Etching.Day(number: 9460, dawn: 100_000, dusk: 140_000)
+    func at(_ wall: Double) -> Etching.Cycle.Moment { day.moment(at: wall) { $0 % 7 } }
+    #expect(at(99_000) == .init(picture: 9459 % 7, before: 9458 % 7, drawn: 1, cleared: 0, following: nil))
+    #expect(at(99_994) == .init(picture: 9459 % 7, before: 9458 % 7, drawn: 1, cleared: 0.5, following: 9460 % 7))
+    #expect(at(110_000) == .init(picture: 9460 % 7, before: 9459 % 7, drawn: 0.25, cleared: 0, following: nil) && at(150_000).drawn == 1 && at(150_000).cleared == 0)
+    let all = Etching.choices(detail: 2), first = all.count * 108, days = (first..<first + all.count * 5).map { Etching.dayPicture($0, among: all) }
+    #expect((0..<5).allSatisfy { Set(days[$0 * all.count..<($0 + 1) * all.count]) == Set(all) } && zip(days, days.dropFirst()).allSatisfy { $0 != $1 })
+    #expect(Etching.dayPicture(first + 3, among: all) == days[3] && Etching.dayPicture(5, among: [4]) == 4 && [0, 1].contains(Etching.dayPicture(5, among: [0, 1])))
+    let wall = Date.timeIntervalSinceReferenceDate, today = Etching.day(at: wall)
+    #expect(today.dawn < today.dusk && today.span > 3600 && today.span < 86_400 && abs(today.dawn - wall) < 86_400 && Etching.day(at: wall + 86_400).number == today.number + 1)
+    #expect(Etching.pacing.format == .choice(["By the Speed slider", "One picture a day"]) && Etching.pacing.standard == 0 && Etching.seen.standard == 0)
+    #expect([Etching.speed, Etching.hold, Etching.seen].allSatisfy { $0.hiddenWhen == Etching.pacing.key && $0.hiddenAt == 1 })
+    var cycle = Etching.Cycle(picture: 0, before: nil, began: 0, paced: 1, rested: 30, following: nil, picked: 0)
+    func moment(_ wall: Double) -> Etching.Cycle.Moment { cycle.moment(at: wall, speed: 1, rest: 30, pick: 0, seconds: [4000, 4000], another: { 1 - $0 }) }
+    let was = moment(1000)
+    cycle.began += 7200 // two hours unseen
+    #expect(moment(8200) == was && was.drawn == 0.25)
+}
+
+/// The frames a second the picture asks for: at Speed 1, 20 on battery and 30 on mains power while the line is
+/// drawn; all there are at Speed 2 and up on battery, 60 on mains to Speed 3 and all above; 10 for a finished picture
+/// resting, 10 and 30 through the fade of its clearing; and none held back while anything moves faster. A scene in
+/// the render tests, part-way through a picture, holds 20 and 30, and one resting 10 and 10.
+@MainActor @Test func etchingAsksForTheFramesItCanShow() throws {
+    func rates(_ speed: Double, drawn: Double = 0.5, cleared: Double = 0, moving: Bool = false) -> [Int?] {
+        let found = Etching.rates(speed: speed, drawn: drawn, cleared: cleared, moving: moving)
+        return [found.battery, found.mains]
+    }
+    #expect(rates(1) == [20, 30] && rates(1.5) == [20, 30] && rates(2) == [nil, 60] && rates(3) == [nil, 60] && rates(8) == [nil, nil])
+    #expect(rates(1, drawn: 1) == [10, 10] && rates(60, drawn: 1) == [10, 10] && rates(1, drawn: 1, cleared: 0.5) == [10, 30] && rates(1, moving: true) == [nil, nil])
+    try with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let screen = try Screen(1512, 982)
+        _ = try screen.settled()
+        _ = try screen.picture(after: 1) // (clear of the half second a picture fades up in, which wants every frame)
+        let scene = try #require(screen.renderer.scene as? Etching)
+        #expect(scene.batteryRate == 20 && scene.mainsRate == 30)
+    }
+    try with(["etching.drawn": 1, Etching.picture.key: 1]) {
+        let screen = try Screen(1512, 982)
+        _ = try screen.settled()
+        _ = try screen.picture(after: 1)
+        let scene = try #require(screen.renderer.scene as? Etching)
+        #expect(scene.batteryRate == 10 && scene.mainsRate == 10)
+    }
+}
+
+/// A desktop that comes back is shown its picture drawn again from a bare sheet: in a view, a scene half-way through
+/// a picture plays it up to that half in three seconds from its first frame; a gap of a minute and a half without a
+/// frame so soon after does not play it again, and one ten minutes on does. With the switch off, or in a view held
+/// on its frame, the picture is simply there.
+@MainActor @Test func etchingReplaysWhenTheDesktopComesBack() {
+    /// A scene half drawn, in a view, run until its picture has landed; then the share drawn it shows `later` seconds on.
+    func scene(held: Bool = false) -> (Double) -> Double {
+        let view = WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Etching(size: view.frame.size)
+        view.presentScene(scene)
+        view.frozen = held
+        let start = ProcessInfo.processInfo.systemUptime, end = start + 5
+        while ProcessInfo.processInfo.systemUptime < end, scene.given.show == 0 { scene.update(start); Thread.sleep(forTimeInterval: 0.01) }
+        return { later in scene.update(start + later); return scene.given.drawn }
+    }
+    with(["etching.drawn": 0.5, Etching.picture.key: 1]) {
+        let at = scene(), whole = Etching.seconds[2][0] // (the stylus goes on meanwhile: the Wave takes 142 minutes)
+        #expect(at(0.5) > 0 && at(0.5) < 0.1 && at(1.5) > 0.2 && at(1.5) < 0.3 && abs(at(3.1) - 0.5) < 0.001, "a replay shows \(at(0.5)), \(at(1.5)) and \(at(3.1)) of a picture half drawn")
+        #expect(abs(at(90) - 0.5 - 90 / whole) < 0.001 && at(700.5) < 0.1 && abs(at(704) - 0.5 - 704 / whole) < 0.001, "after a minute and a half away \(at(90)); ten minutes on, \(at(700.5)) and \(at(704))")
+        #expect(abs(scene(held: true)(0.5) - 0.5) < 0.001, "a replay in a view held on its frame")
+    }
+    with(["etching.drawn": 0.5, Etching.picture.key: 1, Etching.replay.key: 0]) { #expect(abs(scene()(0.5) - 0.5) < 0.001, "a replay with the switch off") }
+    #expect(Etching.replay.standard == 1 && Etching.replay.format == .toggle)
 }
 
 /// Draws a Etching offscreen on a display `w` by `h` pixels at 2x, a frame at a time.
@@ -239,8 +412,8 @@ private func ink(_ pixels: [UInt32]) -> Int {
 @Test func etchingHoldsAFinishedPicture() {
     typealias Moment = Etching.Cycle.Moment
     let seconds = [600.0, 300, 900], next = { (was: Int) in (was + 1) % 3 }, whole = Moment(picture: 0, before: nil, drawn: 1, cleared: 0, following: nil)
-    #expect(Etching.hold.label == "Hold when finished" && Etching.hold.format == .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes"]))
-    #expect(Etching.holds == [10, 30, 60, 300] && Etching.holds[Int(Etching.hold.standard)] == 30 && Etching.hold.range == 0...3)
+    #expect(Etching.hold.label == "Hold when finished" && Etching.hold.format == .choice(["10 seconds", "30 seconds", "1 minute", "5 minutes", "15 minutes", "1 hour"]))
+    #expect(Etching.holds == [10, 30, 60, 300, 900, 3600] && Etching.holds[Int(Etching.hold.standard)] == 30 && Etching.hold.range == 0...5)
     for rest in Etching.holds {
         for speed in [1, Etching.speed.range.upperBound] {
             var cycle = Etching.Cycle(picture: 0, before: nil, began: 0, paced: speed, rested: rest, following: nil, picked: 0)
@@ -326,6 +499,41 @@ private func ink(_ pixels: [UInt32]) -> Int {
     #expect(try drawn(["etching.drawn": 0.1]) == drawn(["etching.drawn": 0.1, "etching.ghost": 1]))
     let big = ink(try drawn(["etching.drawn": 1], 5120, 2880)), share = Double(big) / Double(5120 * 2880) / (Double(full) / Double(1512 * 982))
     #expect(share > 0.7 && share < 1.4, "at 5K the picture holds \(share) of the line it does at 14 inches, pixel for pixel")
+}
+
+/// The caption, off as it comes: turned on, the picture's name and its maker's line are lettered in the lower left
+/// corner of the sheet and nowhere else, and go as the picture clears.
+@MainActor @Test func etchingLettersItsCaption() throws {
+    func drawn(_ hooks: [String: Double]) throws -> [UInt32] {
+        var pixels: [UInt32] = []
+        try with(hooks.merging([Etching.picture.key: 8, Etching.fill.key: 0]) { $1 }) { pixels = try Screen(1512, 982).settled() }
+        return pixels
+    }
+    let (w, h) = (1512, 982), plain = try drawn(["etching.drawn": 1]), lettered = try drawn(["etching.drawn": 1, Etching.caption.key: 1])
+    let changed = plain.indices.filter { abs(Int(plain[$0] & 255) - Int(lettered[$0] & 255)) > 24 }
+    #expect(changed.count > 300 && changed.allSatisfy { $0 % w < w / 2 && $0 / w > h - 60 }, "the caption changed \(changed.count) pixels, \(changed.count { !($0 % w < w / 2 && $0 / w > h - 60) }) of them outside the lower left corner")
+    let cleared = try drawn(["etching.cleared": 0.9]), under = try drawn(["etching.cleared": 0.9, Etching.caption.key: 1]) // (0.98 by the fourth frame)
+    #expect(!zip(cleared, under).contains { abs(Int($0 & 255) - Int($1 & 255)) > 8 }, "a caption under a picture that has cleared")
+    #expect(Etching.caption.standard == 0 && Etching.lettered(0) == "The Great Wave · Hokusai, c. 1830–32" && Etching.lettered(12).hasPrefix("Pont Neuf · Louis Bretez"))
+}
+
+/// Unravel, the other way a finished picture can go: half-way through its clearing it holds part of its line, and
+/// not the part a fade leaves; at the end nothing, where a fade leaves its ghost. And Wet ink: a line just drawn is
+/// darker for a while behind the stylus, and nowhere lighter; off, as it comes, the picture is as it always was.
+@MainActor @Test func etchingUnravelsAndDries() throws {
+    func drawn(_ hooks: [String: Double]) throws -> [UInt32] {
+        var pixels: [UInt32] = []
+        try with(hooks.merging([Etching.picture.key: 1]) { $1 }) { pixels = try Screen(1512, 982).settled() }
+        return pixels
+    }
+    let full = ink(try drawn(["etching.drawn": 1])), faded = try drawn(["etching.cleared": 0.5]), unravelled = try drawn(["etching.cleared": 0.5, Etching.ending.key: 1])
+    #expect(ink(unravelled) > full / 10 && ink(unravelled) < full * 9 / 10 && unravelled != faded, "half unravelled, ink \(ink(unravelled)) of \(full)")
+    let ghost = ink(try drawn(["etching.cleared": 0.999])), none = ink(try drawn(["etching.cleared": 0.999, Etching.ending.key: 1]))
+    #expect(ghost > 100_000 && none < ghost / 50, "at the end a fade leaves \(ghost) and an unravelling \(none)")
+    #expect(Etching.ending.format == .choice(["Fade", "Unravel"]) && Etching.ending.standard == 0 && Etching.wet.standard == 0)
+    let dry = try drawn(["etching.drawn": 0.3]), wet = try drawn(["etching.drawn": 0.3, Etching.wet.key: 1])
+    let darker = zip(dry, wet).count { Int($0 & 255) - Int($1 & 255) > 40 }, lighter = zip(dry, wet).count { Int($1 & 255) - Int($0 & 255) > 8 }
+    #expect(darker > 30 && darker < 20_000 && lighter == 0, "wet, \(darker) pixels are darker and \(lighter) lighter")
 }
 
 /// The fine line: the same picture from its fine route is drawn, with a thinner line (fewer pixels as dark as a
@@ -467,8 +675,8 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// is left out. Blurred by 16 pixels, the cloudy powder these replaced spread by 1.2% of its level and these by
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
-    #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder"]) && Etching.surface.range == 0...3 && Etching.surface.standard == 0)
-    #expect(Etching.knobs.map(\.label) == ["Picture", "Detail", "Speed", "Hold when finished", "Surface", "Screen", "Fill the screen"])
+    #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder", "Copper Plate", "Slate", "Drafting Film", "Phosphor"]) && Etching.surface.range == 0...7 && Etching.surface.standard == 0)
+    #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Caption", "Pace", "Speed", "Hold when finished", "Draw only while I can see it", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
         for dark in [false, true] {
@@ -482,7 +690,10 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
             } }
             let steps = means.flatMap { row in zip(row, row.dropFirst()).map { $1 - $0 } }, mean = steps.reduce(0, +) / Float(steps.count)
             let spread = (steps.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(steps.count) / 2).squareRoot() / ground.y * 100
-            #expect(simd_reduce_max(simd_abs(ground - table)) <= 2 && varied > 20 && spread < 0.3,
+            // (a plate of metal has a light across it and the grain of its polish, and a sheet with a grid is not
+            // plain either; a dark tube is too dark to have twenty colours)
+            let looks = simd_max(surface.look.light, surface.look.dark), (metal, ruled, glows) = (looks.y > 0, looks.z > 0, looks.w > 0)
+            #expect(simd_reduce_max(simd_abs(ground - table)) <= (metal ? 14 : 2) && (varied > 20 || glows) && (spread < 0.3 || metal || ruled),
                     "\(surface.name), \(dark ? "dark" : "light"): the ground is \(ground) for \(table), with \(varied) colours, and its blocks' spread is \(spread)%")
         }
     }
@@ -529,8 +740,9 @@ private func contrast(_ pixels: [UInt32]) -> (levels: Float, lighter: Bool) {
         for sun in [0.5, -0.5] {
             var found = (levels: Float(0), lighter: false)
             try with(["etching.drawn": 0.7, Etching.picture.key: 1, Etching.surface.key: Double(place), Etching.screen.key: 3, "etching.sun": sun]) { found = contrast(try Screen(1512, 982).settled()) }
-            let chalk = simd_reduce_add(surface.line.dark - surface.ground.dark) > 0
-            #expect(found.levels >= 60 && found.lighter == (chalk && sun < 0), "\(surface.name), the Sun at \(sun)°: the line is \(found.levels) levels from the ground, lighter \(found.lighter)")
+            // (lighter than the ground or darker as the tone the Sun gives has it: Phosphor's line is the lighter in both)
+            let lighter = sun > 0 ? simd_reduce_add(surface.line.light - surface.ground.light) > 0 : simd_reduce_add(surface.line.dark - surface.ground.dark) > 0
+            #expect(found.levels >= 60 && found.lighter == lighter, "\(surface.name), the Sun at \(sun)°: the line is \(found.levels) levels from the ground, lighter \(found.lighter)")
         }
     }
     try with(["etching.drawn": 0.7, Etching.picture.key: 1, Etching.screen.key: 3, "etching.sun": 0.5]) {

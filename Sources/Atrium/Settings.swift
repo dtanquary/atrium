@@ -346,10 +346,13 @@ struct GeneralPage: View {
     /// The frames per second to run at for the pick `pick` in force (0 freezes), with a display above 60 Hz (`fast`)
     /// or without, where a pick of 120 fps runs at 60. A wallpaper's `cap` (`Wallpaper.batteryRate`) holds it lower
     /// while that's below mains power's pick `plugged`, and `heat` to 30 fps at `.serious` and 15 at `.critical`.
-    /// Neither raises a rate or unfreezes.
-    nonisolated static func fps(pick: Double, plugged: Double, fast: Bool, cap: Int?, heat: ProcessInfo.ThermalState) -> Int {
+    /// A scene's `ceiling` (`BatteryPaced.mainsRate`) holds it lower on any power, mains too: a rate above it can't
+    /// be seen in what the scene is doing (Etching's line, which grows about a pixel a frame at 60). None of the
+    /// three raises a rate or unfreezes.
+    nonisolated static func fps(pick: Double, plugged: Double, fast: Bool, cap: Int?, ceiling: Int? = nil, heat: ProcessInfo.ThermalState) -> Int {
         var fps = rate(pick, fast: fast)
         if let cap, fps < rate(plugged, fast: fast) { fps = min(fps, cap) }
+        if let ceiling { fps = min(fps, ceiling) }
         switch heat {
         case .critical: return min(fps, 15)
         case .serious: return min(fps, 30)

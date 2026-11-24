@@ -31,6 +31,9 @@ public struct LineRoute: Sendable {
     /// How many times faster the stylus goes back along a line already drawn than it draws. Nothing shows while it
     /// does, so it hurries: at twice the pace a picture stood still for up to 26 s at a time, at this for 3 to 6.
     public static let haste = 8.0
+    /// How much of a line's cover a stray mark has: a ruled line at about half the weight reads as a draughtsman's
+    /// construction line, where at the full weight of one pass it was the boldest thing on bare paper.
+    static let faint: Float = 0.55
 
     private static let directions: [(Int, Int)] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)]
 
@@ -90,6 +93,57 @@ public struct LineRoute: Sendable {
             end = first + count / 2
             for step in stride(from: first, to: min(end, steps + 1), by: 1) { stray[step] = UInt8(1 + count % 2) }
         }
+        (x, y) = Self.ruled(x, y, cells: zip(cx, cy).map { Int($1) * columns + Int($0) }, of: columns * rows, stray: stray)
+    }
+
+    /// The route's positions with each stray mark ruled: the router lays a crossing of bare screen as runs of straight
+    /// and diagonal steps, a staircase, and the stylus's hand would have gone straight. A cell is a stray mark's own
+    /// if every step that touches it is along one. Such cells make chains: each joined by the route's steps to the one
+    /// before it and the one after, from one end to the other, where an end is ink, or a cell that a third thing goes
+    /// off from, or one the mark stops at. A chain's cells are laid evenly along the straight line between its two
+    /// ends, which stay where they were walked, and every step over them follows. (Ruled as walked, a mark with a
+    /// line going off from its middle left that line hanging 34 cells away.) The clock stays the walked line's, so
+    /// nothing's timing moves.
+    private static func ruled(_ x: [Float], _ y: [Float], cells: [Int], of count: Int, stray: [UInt8]) -> (x: [Float], y: [Float]) {
+        let steps = cells.count - 1
+        guard steps > 0, stray.contains(1) else { return (x, y) }
+        var ink = [Bool](repeating: false, count: count)
+        for i in 1...steps where stray[i] != 1 { ink[cells[i - 1]] = true; ink[cells[i]] = true }
+        // each of the marks' own cells with the cells a step joins it to, up to three, and for every cell on a mark a step that is on it
+        var joined = [Int: [Int]](), on = [Int: Int]()
+        for i in 1...steps where stray[i] == 1 {
+            for (cell, other, step) in [(cells[i - 1], cells[i], i - 1), (cells[i], cells[i - 1], i)] {
+                if on[cell] == nil { on[cell] = step }
+                if !ink[cell], joined[cell, default: []].count < 3, !joined[cell, default: []].contains(other) { joined[cell, default: []].append(other) }
+            }
+        }
+        func free(_ cell: Int) -> Bool { joined[cell]?.count == 2 }
+        var at = [Int: (Float, Float)]()
+        for (cell, sides) in joined where sides.count == 2 && at[cell] == nil {
+            /// The chain from `cell` on through `next`, to and with its end; nothing if it comes round to `cell` again.
+            func out(through next: Int) -> [Int]? {
+                var (before, here, chain) = (cell, next, [Int]())
+                while free(here) {
+                    chain.append(here)
+                    let onward = joined[here]![0] == before ? joined[here]![1] : joined[here]![0]
+                    if onward == cell || chain.count > steps { return nil }
+                    (before, here) = (here, onward)
+                }
+                return chain + [here]
+            }
+            guard let ahead = out(through: sides[0]), let behind = out(through: sides[1]), let a = on[behind.last!], let b = on[ahead.last!], behind.last != ahead.last else {
+                at[cell] = (x[on[cell]!], y[on[cell]!]) // a ring, or a loop off one point: left as walked
+                continue
+            }
+            let chain = behind.dropLast().reversed() + [cell] + ahead.dropLast()
+            for (k, link) in chain.enumerated() {
+                let share = Float(k + 1) / Float(chain.count + 1)
+                at[link] = (x[a] + (x[b] - x[a]) * share, y[a] + (y[b] - y[a]) * share)
+            }
+        }
+        var (x, y) = (x, y)
+        for i in 0...steps where !ink[cells[i]] { if let place = at[cells[i]] { (x[i], y[i]) = place } }
+        return (x, y)
     }
 
     /// The route as two textures' bytes, `width` by `height` texels, bottom row first as SpriteKit takes them.
@@ -175,7 +229,8 @@ public struct LineRoute: Sendable {
     /// A stray mark that is a way to the frame (`stray`, 2) is left out the same, all of it and every step back along
     /// it: with no frame drawn it was a line from the picture's edge to its first ink, or a stub hanging off a piece
     /// of it. Any other stray mark is stamped but never as gone over, however often the stylus goes back along it, so
-    /// it stays the pale line of one pass where the picture's own outlines turn dark.
+    /// it stays the pale line of one pass where the picture's own outlines turn dark; and at `faint` of a line's cover,
+    /// along the straight line `ruled` gave it.
     // ponytail: where a later line overlaps an earlier one's edge by less than a quarter of a texel's cover, that
     // sliver shows with the earlier line; store a time per pass if lines ever cross thickly enough to see it.
     public func stamp(width: Int, height: Int, scale: Double, dx: Double, dy: Double, covered: Double = 0, over ghost: Data? = nil) -> Stamped {
@@ -206,9 +261,9 @@ public struct LineRoute: Sendable {
                         let along = length > 0 ? min(max((qx * ex + qy * ey) / length, 0), 1) : 0
                         let sx = qx - along * ex, sy = qy - along * ey, far = sx * sx + sy * sy
                         guard far < reach * reach else { continue }
-                        let level = UInt8(min(reach - far.squareRoot(), 1) * 255)
+                        let level = UInt8(min(reach - far.squareRoot(), 1) * (mark == 1 ? Self.faint : 1) * 255)
                         guard level > 0 else { continue }
-                        let p = py * width + px, q = UInt32((from + Double(along) * took) * unit)
+                        let p = py * width + px, q = min(UInt32((from + Double(along) * took) * unit), never - 1) // (a file whose clock is short of its steps' must not trap)
                         if first[p] == never || Int(level) > Int(cover[p]) + 64 {
                             first[p] = q; second[p] = never
                         } else if second[p] == never, mark == 0, level > 76, q > first[p] + gap {

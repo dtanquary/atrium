@@ -120,7 +120,7 @@ struct Refresh {
               blurb: "A river wandering across its floodplain, leaving its old courses behind.", make: meander, knobs: Meander.knobs, looks: Meander.palettes, followsAppearance: true,
               batteryRate: 12, batteryScale: 0.75),
     Wallpaper(name: "Etching", icon: "scribble.variable", tint: .gray, blurb: "Old etchings, engravings and woodcuts, drawn in one unbroken line.",
-              make: etching, knobs: Etching.knobs, followsAppearance: true),
+              make: etching, knobs: Etching.knobs, status: (key: "etching.status", below: "etching.picture"), followsAppearance: true),
     Wallpaper(name: "Ant Colony", icon: "ant.fill", tint: .blue, blurb: "Ants digging a new nest every day, seen through the glass.",
               make: antColony, knobs: AntColony.knobs, looks: AntColony.palettes, batteryRate: 20),
     Wallpaper(name: "Beehive", icon: "hexagon.fill", tint: .orange,
@@ -215,11 +215,16 @@ struct Refresh {
 /// through fast ones. While it's set, the view showing the scene holds to it in place of its wallpaper's; nil leaves
 /// the wallpaper's. The scene sets it from the moment it's built, as a view reads it when the scene is presented, and
 /// calls `batteryRateChanged(from:)` whenever it sets it, which tells the view only if it changed.
+///
+/// One whose motion is too slow for mains power's rate to show either can set `mainsRate`, a ceiling on any power:
+/// it posts `.batteryRateChanged` itself when that changes. Nil, as it comes, is none.
 @MainActor protocol BatteryPaced: SKScene {
     var batteryRate: Int? { get }
+    var mainsRate: Int? { get }
 }
 
 extension BatteryPaced {
+    var mainsRate: Int? { nil }
     /// Tells the views showing this scene, if `batteryRate` is no longer `old`. None does in the render tests.
     func batteryRateChanged(from old: Int?) {
         if batteryRate != old { NotificationCenter.default.post(name: .batteryRateChanged, object: self) }

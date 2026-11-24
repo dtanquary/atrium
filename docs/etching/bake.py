@@ -21,6 +21,7 @@ from scipy import ndimage as ndi
 
 Image.MAX_IMAGE_PIXELS = None
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROWS = "--rows" in sys.argv   # the hatching of before 2026-11-24, rows and then columns, as Bourgoin's three (KEPT) still have it
 
 WELLCOME = "https://iiif.wellcomecollection.org/image/%s/full/max/0/default.jpg"
 HYDE_PARK = ("https://archive.org/download/McGillLibrary-rbsc_building-erected-hyde-park_folioNA6750L6D71852-21979/rbsc_building-erected-hyde-park_folioNA6750L6D71852"
@@ -93,7 +94,7 @@ PICTURES = {   # name: file, source, crop as fractions of the file, tone gamma, 
                dict(blank=[(0.497, 0.0, 0.522, 1.0), (0.0, 0.0, 0.33, 0.115), (0.74, 0.0, 1.0, 0.135)])),          # two facing pages: the gutter painted out
     # Leonardo's Codex Madrid I (Biblioteca Nacional de España, Mss/8937): each file is that page of BNE's own viewer, downloaded
     # from its panel as a JPEG (1578 x 2174) and renamed by its folio. The blanks paint out the page's writing.
-    "spring": ("bne-mss8937-f004r.jpg", MADRID % 20, (0.054, 0.204, 0.951, 0.623), 1.0, dict(lift=0.15, blank=[(0.88, 0.0, 1.0, 1.0)], flatten="through")),
+    "spring": ("bne-mss8937-f004r.jpg", MADRID % 20, (0.054, 0.204, 0.951, 0.623), 1.0, dict(lift=0.15, blank=[(0.88, 0.0, 1.0, 1.0)], flatten="through", fine=dict(gamma=1.1))),   # (fine at 1.0 stood still for 3.2 s)
     "fusee": ("bne-mss8937-f016r.jpg", MADRID % 44, (0.044, 0.064, 0.936, 0.482), 1.0, dict(lift=0.15, blank=[(0.0, 0.76, 0.21, 1.0), (0.0, 0.0, 1.0, 0.05)], flatten="through")),
     "twister": ("bne-mss8937-f067v.jpg", MADRID % 131, (0.112, 0.100, 0.888, 0.463), 1.0,
                 dict(lift=0.15, blank=[(0.19, 0.0, 0.77, 0.165), (0.0, 0.0, 0.105, 0.21), (0.0, 0.6, 0.11, 1.0), (0.905, 0.27, 1.0, 1.0), (0.78, 0.0, 0.845, 0.16)], flatten="through")),
@@ -156,16 +157,16 @@ PICTURES = {   # name: file, source, crop as fractions of the file, tone gamma, 
                 dict(rot=-90, blank=[(0.01, 0.21, 0.125, 0.30)])),
     "b24": ("USD129529-p1.png", "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/D129529", (0.06, 0.14, 0.622, 0.765), 1.0,
             dict(rot=90, blank=[(0.045, 0.52, 0.165, 0.60), (0.0, 0.0, 0.2, 0.025)])),   # nose up; "Figure 1" and the edge of "Figure 2" painted out
-    "mtb": ("dimu-mtb1946-bild1.jpg", "https://mm.dimu.org/image/032uK3D2krCA?dimension=max", (0.05, 0.06, 0.662, 0.635), 1.0,
-            dict(lift=0.15, blank=[(0.062, 0.532, 0.163, 0.577), (0.76, 0.54, 0.882, 0.612), (0.882, 0.543, 1, 0.62), (0.975, 0.50, 1, 0.525), (0.08, 0.524, 1, 0.545),
+    "mtb": ("dimu-mtb1946-bild1.jpg", "https://mm.dimu.org/image/032uK3D2krCA?dimension=max", (0.05, 0.06, 0.662, 0.635), 0.9,   # (0.9 and, fine, 1.0: at 1.0 the standard stylus stood still for 4.2 s)
+            dict(lift=0.15, fine=dict(gamma=1.0), blank=[(0.062, 0.532, 0.163, 0.577), (0.76, 0.54, 0.882, 0.612), (0.882, 0.543, 1, 0.62), (0.975, 0.50, 1, 0.525), (0.08, 0.524, 1, 0.545),
                                    (0.965, 0.60, 1, 0.66)])),   # profile over plan; the handwritten notes painted out, and lift drops the fold creases
     # maps. A Kartverket sheet carries a tiny cross for each church: `specks` paints out every small mark standing alone.
-    "craterlake": ("lev-4m90fc943.jpg", LEVENTHAL % "4m90fc943", (0.07, 0.225, 0.93, 0.69), 1.5, dict(lift=0.4)),
+    "craterlake": ("lev-4m90fc943.jpg", LEVENTHAL % "4m90fc943", (0.07, 0.225, 0.93, 0.69), 1.65, dict(lift=0.4, fine=dict(gamma=1.5))),   # (at 1.5 the standard stylus stood still for 3.3 s)
     "sognefjord": ("kv-93_amt1_nordre-bergenhus-amt-9-soe_1874.jpg", "https://kartverket.no/historiske/0/93_amt1_nordre-bergenhus-amt-9-soe_1874_jpg300dpi.jpg",
                    (0.105, 0.085, 0.86, 0.645), 1.4, dict(lift=0.2, specks=(400, 150, 2))),
-    "iceland": ("lev-ht250b072.jpg", LEVENTHAL % "ht250b072", (0.06, 0.05, 0.95, 0.88), 1.3, dict(lift=0.45, blank=[(0.78, 0.74, 1.0, 0.95)])),
+    "iceland": ("lev-ht250b072.jpg", LEVENTHAL % "ht250b072", (0.06, 0.05, 0.95, 0.88), 1.3, dict(lift=0.45, blank=[(0.78, 0.74, 1.0, 0.95), (0.483, 0.0, 0.497, 0.19), (0.483, 0.83, 0.497, 1.0)])),   # the title, and the join of the map's two sheets where it crosses open sea
     "mississippi": ("fisk-22-6.jpg", "https://biotech.law.lsu.edu/climate/mississippi/fisk/plate_22-6.pdf", (0.02, 0.15, 0.72, 0.44), 1.4, dict(lift=0.2)),   # pdfimages -j
-    "yosemite": ("lev-4m90fc57z.jpg", LEVENTHAL % "4m90fc57z", (0.067, 0.122, 0.924, 0.874), 1.5, dict(lift=0.35, blank=[(0.0, 0.0, 0.167, 0.252)])),   # the title painted out
+    "yosemite": ("lev-4m90fc57z.jpg", LEVENTHAL % "4m90fc57z", (0.1356, 0.1671, 0.8554, 0.7988), 1.5, dict(lift=0.5, blank=[(0.0, 0.0, 0.105, 0.23)])),   # the title painted out; closer on the valley, and its trails lifted out, from 2026-11-24 (they read as cracks in the paper)
     # the fifth set, 2026-11-01: dinosaurs, and a flying boat. An Internet Archive book's file is its own JPEG of that leaf (IA).
     # Marsh's plates are printed sideways (rot=90); their crops sit inside each plate's ruled frame, below its running head and above its caption.
     # The T. rex skull's file is the figure as embedded in the AMNH digital library's PDF of Osborn's memoir (`pdfimages -j -f 54 -l 54`, the
@@ -340,6 +341,84 @@ def hatch_layers(d, rng, cut, jitter=0.03, scraps=False):
     scrap = ((rows < 3) & pale)[lab] & light
     return [m & ~scrap if i < 2 else m for i, m in enumerate(out)]
 
+def sheared(a, fall):
+    """`a` with each diagonal as a row: row u holds the cells with x + y = u, or, falling, those with x - y + H - 1 = u,
+    each at its column x. A step along a row is a diagonal step on the grid."""
+    H, W = a.shape
+    A = np.zeros((H + W - 1, W), a.dtype)
+    for v in range(W): A[v:v + H, v] = a[::-1, v] if fall else a[:, v]
+    return A
+
+def unsheared(A, shape, fall):
+    H, W = shape
+    a = np.zeros(shape, A.dtype)
+    for v in range(W): a[:, v] = A[v:v + H, v][::-1] if fall else A[v:v + H, v]
+    return a
+
+# tone -> hatching, as an engraver shades: lines rising to the right, closer and closer, then lines falling across them, then solid
+#   name, falling, every (in diagonals, each 0.7 of a cell from the next), offset, darker than
+DIAGONALS = [("D12", 0, 12, 0, 0.20), ("D6", 0, 12, 6, 0.36), ("D3", 0, 6, 3, 0.52), ("X6", 1, 6, 0, 0.66), ("X3", 1, 6, 3, 0.78)]
+
+def hatch_diagonals(d, rng, cut, keep, jitter=0.03, snap=3):
+    """One mask per layer of an engraver's hatching: `hatch_layers`' six depths, laid as diagonals, three sets rising
+    to the right, two falling across them, then solid. `cut` is the lines drawn before them: a hatch line that stops
+    within `snap` cells of one is carried on to it, so that the stylus gets from one hatch line to the next along the
+    outline and leaves no mark of its own; where there is no outline it crosses as a stray mark, which the app rules
+    and keeps faint. `keep` is where hatching may go (not inside a stroke, which is filled along its length)."""
+    ds = ndi.gaussian_filter(d, 1.2)
+    H, W = ds.shape
+    out = []
+    for name, fall, every, off, thr in DIAGONALS:
+        a, line, room = sheared(ds, fall), sheared(cut, fall), sheared(keep, fall)
+        m = np.zeros(a.shape, bool)
+        idx = np.arange(off, a.shape[0], every)
+        t = thr + rng.uniform(-jitter, jitter, len(idx))[:, None]
+        sub = (a[idx] > t) & room[idx]
+        sub = ndi.binary_opening(ndi.binary_closing(sub, np.ones((1, 4))), np.ones((1, 5)))   # no gaps under 4, no runs under 5
+        for k, r in enumerate(idx):                          # carried on to a line just past either end
+            for (a0, a1) in runs(sub[k]):
+                ahead = np.flatnonzero(line[r, a1 + 1:a1 + 1 + snap]); behind = np.flatnonzero(line[r, max(a0 - snap, 0):a0][::-1])
+                if len(ahead): sub[k, a1:a1 + 1 + ahead[0]] = True
+                if len(behind): sub[k, a0 - behind[0] - 1:a0 + 1] = True
+        m[idx] = sub                                         # (no links from one to the next, as the rows have: they were the brickwork)
+        out.append(unsheared(m, ds.shape, fall))
+    solid = np.zeros(ds.shape, bool); idx = np.arange(1, H, 2)
+    solid[idx] = ndi.binary_opening(ndi.binary_closing((ds[idx] > 0.89) & keep[idx], np.ones((1, 4))), np.ones((1, 5)))
+    out.append(solid)
+    # the scrap rule, by the diagonals of the two lightest layers that cross a patch of tone: the ground their tone
+    # covers, between the lines that part it from the next (a diagonal's cells touch only at their corners, so the
+    # hatching itself is no patch)
+    light = (out[0] | out[1]) & ~cut
+    lab, n = ndi.label(ndi.binary_dilation(light, iterations=4) & ~cut)
+    U = np.add.outer(np.arange(H), np.arange(W))
+    y, x = np.nonzero(light)
+    rows = np.bincount(np.unique(lab[y, x].astype(np.int64) * (H + W) + U[y, x]) // (H + W), minlength=n + 1)
+    pale = np.r_[False, np.asarray(ndi.mean(ds, lab, np.arange(1, n + 1))) < 0.52] if n else np.array([False])
+    scrap = ((rows < 3) & pale)[lab] & light
+    return [m & ~scrap if i < 2 else m for i, m in enumerate(out)]
+
+def stroke_mask(d, sigma=2.5, k=0.11, floor=0.22):
+    """Where the picture is darker than its surroundings, as `line_mask` has it before thinning: its strokes, whole."""
+    ds = ndi.gaussian_filter(d, 0.5)
+    return ((ds - ndi.gaussian_filter(d, sigma)) > k) & (ds > floor)
+
+def unspecked(ink, most, ratio=0.25, reach=48):
+    """`ink` less its specks: small pieces that stand far from the picture for what they hold. Pieces of `most` cells or
+    fewer are gathered into clusters of those within `reach` cells of each other (a broken line's dashes are one
+    cluster), and a cluster goes if its ink is under `ratio` of its distance from the nearest larger piece: the stray
+    mark that reached it would have been four times what it reached."""
+    lab, n = ndi.label(ink, np.ones((3, 3)))
+    if n < 2: return ink
+    size = ndi.sum(ink, lab, np.arange(n + 1))
+    small = ink & (size[lab] <= most)
+    if not small.any() or small.sum() == ink.sum(): return ink
+    far = ndi.distance_transform_edt(~(ink & ~small))
+    clusters, m = ndi.label(ndi.distance_transform_edt(~small) <= reach / 2)
+    clusters = clusters * small
+    held = ndi.sum(small, clusters, np.arange(m + 1)); near = ndi.minimum(far, clusters, np.arange(m + 1))
+    gone = (held < ratio * near) & (held <= 4 * most); gone[0] = False
+    return ink & ~gone[clusters]
+
 def wanted(d, rect, seed=1, scraps=False):
     """The grid of wanted ink as tiers (0 bare; drawn in order 1, 2, ...): a frame and the bold lines, the other
     lines, then each depth of shading over the whole picture. And the cell the stylus starts on."""
@@ -350,9 +429,15 @@ def wanted(d, rect, seed=1, scraps=False):
     frame[y0 - o, x0 - o:x0 + pw + o] = frame[y0 + ph + o - 1, x0 - o:x0 + pw + o] = True
     frame[y0 - o:y0 + ph + o, x0 - o] = frame[y0 - o:y0 + ph + o, x0 + pw + o - 1] = True
     lines, major = line_mask(d)
-    layers = hatch_layers(d, rng, lines | frame, scraps=scraps)
+    if scraps or ROWS:                                               # Bourgoin's three, and the routes as they were
+        body = np.zeros(d.shape, bool)
+        layers = hatch_layers(d, rng, lines | frame, scraps=scraps)
+    else:
+        strokes = stroke_mask(d)
+        body = strokes & (ndi.distance_transform_edt(strokes) >= 1.5) & ~lines   # the inside of a stroke three cells wide or more: filled along its length
+        layers = hatch_diagonals(d, rng, lines | frame, ~strokes)
     last = 3 + len(layers)
-    tier[lines] = 2
+    tier[lines | body] = 2
     tier[major | frame] = 1
     first = lines | frame
     lab, n = ndi.label(first, np.ones((3, 3)))
@@ -360,6 +445,10 @@ def wanted(d, rect, seed=1, scraps=False):
     tier[first & (size[lab] < 60)] = last                           # small islands wait: later shading often reaches them
     for i, m in enumerate(layers):
         tier[m & (tier == 0)] = 3 + i
+    if not (scraps or ROWS):
+        inside = np.zeros(d.shape, bool); inside[y0:y0 + ph, x0:x0 + pw] = True
+        keep = unspecked((tier > 0) & inside, 80 if d.shape[1] > 1500 else 40, reach=48 if d.shape[1] > 1500 else 24)
+        tier[inside & ~keep] = 0
     return tier, (y0 + ph + o - 1) * d.shape[1] + x0 - o            # starting at the frame's lower left corner
 
 def route(tier, start, bridge=20):
@@ -433,6 +522,15 @@ def pack(cells, kind, grid, rect, marks=()):
     head = b"LRT1" + struct.pack("<8HIfI", grid.w, grid.h, *rect, int(x[0]), int(y[0]), len(cells) - 1, clock, len(body))
     return head + body + tail(marks), len(out), clock
 
+def proved(path):
+    """Stops a bake from a file that is not the one the shipped route came from: its SHA-256 has to be the one
+    sources.sha256, beside this script, lists for its name. A file not listed (a new picture's) is let through."""
+    import hashlib
+    listed = dict(line.split()[::-1] for line in open(os.path.join(HERE, "sources.sha256")) if line.strip())
+    name = os.path.basename(path)
+    if name in listed:
+        assert hashlib.sha256(open(path, "rb").read()).hexdigest() == listed[name], f"{name} is not the file sources.sha256 lists"
+
 def check():
     """`bake.py --check`: the scrap rule in hatch_layers, on a made-up picture. Between two lines, a pale band one row
     of hatching tall goes, a dark band as small keeps its light rows, and a pale band four rows tall stays."""
@@ -441,16 +539,34 @@ def check():
     d[13:20, :60] = 0.3; d[13:20, 100:] = 0.7; d[41:80, :60] = 0.3
     light = np.logical_or(*hatch_layers(d, np.random.default_rng(1), cut)[:2])
     assert not light[13:20, :60].any() and light[13:20, 100:].any() and light[41:80, :60].sum() > 200, "hatch_layers: the scrap rule"
+    # the engraver's hatching: a mid tone is lines rising to the right, a dark one has lines falling across them, none
+    # is inside a stroke, and a hatch line that stops two cells short of an outline is carried on to it
+    d = np.zeros((120, 200)); d[20:100, 20:90] = 0.4; d[20:100, 110:180] = 0.8
+    cut = np.zeros(d.shape, bool); cut[20:100, 92] = True
+    keep = np.ones(d.shape, bool); keep[40:60, :] = False
+    layers = hatch_diagonals(d, np.random.default_rng(1), cut, keep)
+    rising, falling = layers[0] | layers[1] | layers[2], layers[3] | layers[4]
+    y, x = np.nonzero(rising[25:95, 25:85])
+    assert len(x) > 200 and not falling[25:95, 25:85].any() and falling[25:95, 115:175].sum() > 200, "hatch_diagonals: tone to layers"
+    assert not (rising | falling)[42:58, :].any() and rising[62:98, 91].any(), "hatch_diagonals: strokes kept clear, and lines carried to an outline"
+    # specks: a speck far from the picture goes, a row of dashes that starts beside it stays, and so does a piece of any size
+    ink = np.zeros((200, 400), bool); ink[20:180, 20:120] = True
+    ink[100, 300:306] = True                                   # six cells, 180 away
+    for k in range(6): ink[40, 124 + k * 30:140 + k * 30] = True   # dashes of 16 cells, 14 apart, from beside the picture
+    ink[150:170, 300:330] = True                               # a far piece of 600 cells
+    kept = unspecked(ink, 80)
+    assert not kept[100, 300:306].any() and kept[40, 124:290].sum() == 96 and kept[150:170, 300:330].all() and kept[20:180, 20:120].all(), "unspecked"
     print("bake.py: checked")
 
 if __name__ == "__main__":
     if "--check" in sys.argv: check(); sys.exit()
-    args = [a for a in sys.argv[1:] if a != "--fine"]; fine = "--fine" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--fine", "--rows")]; fine = "--fine" in sys.argv
     src, dst, names = args[0], args[1], args[2:] or list(PICTURES)
     grid = Grid(fine)
     for name in names:
         if name in FINE_ONLY and not fine: print(f"{name}: fine only, skipped"); continue
         file, _, crop, gamma, more = PICTURES[name]
+        proved(os.path.join(src, file))
         more = dict(more); over = more.pop("fine", {})   # an entry's `fine`: its options (and gamma) for the fine line alone
         if fine: more.update(over)
         gamma = more.pop("gamma", gamma)

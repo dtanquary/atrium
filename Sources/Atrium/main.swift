@@ -36,11 +36,13 @@ final class WallpaperView: SKView, SKViewDelegate {
     /// The ceiling on battery that `applyPowerState` holds it to: the scene's own while it sets one (`BatteryPaced`),
     /// else its wallpaper's.
     var cap: Int? { (shown as? BatteryPaced)?.batteryRate ?? batteryRate }
+    /// The ceiling its scene holds it to on any power, mains too, while it sets one (`BatteryPaced.mainsRate`).
+    var ceiling: Int? { (shown as? BatteryPaced)?.mainsRate }
     /// Holds the current frame still, e.g. in Low Power Mode.
     var frozen = false { didSet { updatePaused() } }
     /// Runs even while frozen until then, so a new scene draws its first frame, or finishes crossfading, and an
     /// uncovered window catches up, before it's held still.
-    private var awakeUntil = Date.distantPast
+    private(set) var awakeUntil = Date.distantPast
     /// When its next frame is due, by SpriteKit's clock (`shouldRenderAtTime`).
     private var due: TimeInterval = 0
 
@@ -70,10 +72,10 @@ final class WallpaperView: SKView, SKViewDelegate {
 
     /// Takes the frame rate and resolution for `scene`, which is shown from now, crossfading or not.
     private func show(_ scene: SKScene?) {
-        let was = cap
+        let was = (cap, ceiling)
         shown = scene
         (scene as? Trimmable)?.trim.scale = drawScale
-        if cap != was { applyPowerState(to: [self]) }
+        if (cap, ceiling) != was { applyPowerState(to: [self]) }
     }
 
     /// Takes the frame rate the scene it shows now asks for: the incoming one, mid-crossfade.
@@ -153,7 +155,7 @@ final class WallpaperView: SKView, SKViewDelegate {
     let pick = powerKnob().value, heat = ProcessInfo.processInfo.thermalState
     let lighter = Power.lighter.value > 0.5
     for view in views {
-        let fps = Power.fps(pick: pick, plugged: Power.plugged.value, fast: Power.fastDisplay, cap: view.cap, heat: heat)
+        let fps = Power.fps(pick: pick, plugged: Power.plugged.value, fast: Power.fastDisplay, cap: view.cap, ceiling: view.ceiling, heat: heat)
         if fps > 0 { view.preferredFramesPerSecond = fps }
         view.frozen = fps == 0 || WallpaperView.paused
         view.drawScale = Power.scale(pick: pick, plugged: Power.plugged.value, fast: Power.fastDisplay, batteryScale: view.batteryScale,
