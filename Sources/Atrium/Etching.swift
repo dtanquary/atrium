@@ -45,6 +45,55 @@ final class Etching: SKScene, BatteryPaced {
         ("Scelidosaurus", "scelidosaurus"), ("Cryptocleidus", "cryptocleidus"), ("Sea Dragons", "plesiosaurus"), ("Struthiomimus", "struthiomimus"),
         ("Flying Boat", "pby"),
     ]
+    /// Who made each picture and when, by its file, in a few words: for the line Settings keeps under the Picture
+    /// menu (`tell`). Where a licence asks for the holder to be named (Wellcome's, the Biblioteca Nacional de España's,
+    /// Sjöhistoriska museet's) or the holder asks (Kartverket, the Historic American Engineering Record), it is here
+    /// too. The makers of the aircraft are the people on the patents, not the companies, whose names are marks.
+    /// Resources/etching-credits.tsv has each one in full.
+    nonisolated static let by: [String: String] = [
+        "wave": "Hokusai, c. 1830–32", "rhinoceros": "Albrecht Dürer, 1515", "flea": "Robert Hooke, Micrographia, 1665 · Wellcome Collection",
+        "interlace": "Jules Bourgoin, 1879", "flyer": "O. and W. Wright, US patent, 1906", "mishima": "Hokusai, c. 1830–32",
+        "velocipede": "P. Lallement, US patent, 1866", "airship": "F. Graf Zeppelin, US patent, 1899", "polyhedra": "Jost Amman after Wenzel Jamnitzer, 1568",
+        "kajikazawa": "Hokusai, c. 1830–32", "stars": "Jules Bourgoin, 1879", "bands": "Jules Bourgoin, 1879",
+        "pontneuf": "Louis Bretez and Claude Lucas, the Turgot map, 1739", "rotonda": "Andrea Palladio, 1570",
+        "ant": "Robert Hooke, Micrographia, 1665 · Wellcome Collection", "fanlight": "Charles Downes, 1852", "crystal": "Charles Downes, 1852",
+        "stjerneborg": "Tycho Brahe, 1598", "telescope": "engraver unknown, 1760s", "press": "Wilson Lowry after John Farey, 1819",
+        "waterworks": "Defehrt after Goussier, the Encyclopédie, 18th century", "steamer": "J. Pass, 1827", "balloons": "Andrew Bell, c. 1784",
+        "cayley": "Sir George Cayley, 1853", "roadengine": "G. B. Selden, US patent, 1895", "draught": "F. H. af Chapman, 1768",
+        "centres": "J. Davis after Thomas Tredgold, 1820", "screw": "Leonardo da Vinci, c. 1487–90", "bear": "Leonardo da Vinci, c. 1482–85",
+        "wing": "Leonardo da Vinci, c. 1485–90", "fountain": "Agostino Ramelli, 1588", "furnaces": "Georgius Agricola, De re metallica, 1556",
+        "peacocks": "al-Jazari, a copy of 1315", "dragon": "Roberto Valturio, 1472",
+        "spring": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España", "fusee": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España",
+        "twister": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España", "sector": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España",
+        "hammers": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España", "rack": "Leonardo da Vinci, c. 1493–97 · Biblioteca Nacional de España",
+        "venuscomb": "Wenceslaus Hollar, 1644–52", "seaserpent": "after Conrad Gessner, 1613", "maze": "after G.-L. Le Rouge, 1776",
+        "nautilus": "Wenceslaus Hollar, 1644–52", "horseskeleton": "George Stubbs, 1766", "clams": "Wenceslaus Hollar, 1644–52",
+        "elephant": "after Conrad Gessner, 1551", "fujiatsea": "Hokusai, c. 1835", "garabit": "Gustave Eiffel, 1888", "crane": "H. Mutlow, 1802",
+        "buddicom": "Armengaud aîné, 1862", "plough": "C. J. Light, 1852", "schooner": "Historic American Engineering Record, National Park Service, 2009",
+        "allerton": "Henry Lord Gay, c. 1884", "neuilly": "Jean-Rodolphe Perronet, 1782", "sawmill": "Johannes van Zyl, 1734",
+        "holt": "B. Holt, US patent, 1907", "b17": "R. J. Minshall, US design patent, 1935", "spitfire": "NACA Wartime Report L-334, 1942",
+        "p80": "C. L. Johnson, US design patent, 1944", "a20": "E. H. Heinemann and E. J. Englebert, US design patent, 1939",
+        "electra": "H. L. Hibbard, US design patent, 1934", "b24": "I. M. Laddon, US design patent, 1941",
+        "mtb": "Föreningen Sveriges Flotta, 1946 · Sjöhistoriska museet, CC BY-SA 4.0", "craterlake": "J. H. Renshawe, US Geological Survey, c. 1914",
+        "sognefjord": "M. T. Kingo and H. N. Bergh, 1874 · Kartverket", "iceland": "Þorvaldur Thoroddsen, 1901", "mississippi": "Harold N. Fisk, 1944",
+        "yosemite": "attributed to Clarence King, c. 1870", "rexskull": "H. F. Osborn, 1912", "rex": "H. F. Osborn, drawn by L. M. Sterling, 1906",
+        "stegosaurus": "O. C. Marsh, 1896", "triceratops": "O. C. Marsh, 1896", "ceratosaurus": "O. C. Marsh, 1896", "brontosaurus": "O. C. Marsh, 1896",
+        "claosaurus": "O. C. Marsh, 1896", "iguanodonmarsh": "O. C. Marsh after G. A. Boulenger, 1896", "iguanodon": "British Museum (Natural History), 1905",
+        "scelidosaurus": "British Museum (Natural History), 1905", "cryptocleidus": "C. W. Andrews, 1910", "plesiosaurus": "W. D. Conybeare, 1824",
+        "struthiomimus": "H. F. Osborn, 1917", "pby": "US Navy handbook AN 01-5MA-2, 1945",
+    ]
+    /// The kinds Random can be kept to, in the order of the Random draws from menu after Everything: each picture's
+    /// file is in one of them, which a test holds, so a new picture has to be given one.
+    nonisolated static let kinds: [Set<String>] = [
+        ["rhinoceros", "flea", "ant", "bear", "elephant", "seaserpent", "venuscomb", "nautilus", "clams", "horseskeleton", "rexskull", "rex", "stegosaurus",
+         "triceratops", "ceratosaurus", "brontosaurus", "claosaurus", "iguanodonmarsh", "iguanodon", "scelidosaurus", "cryptocleidus", "plesiosaurus", "struthiomimus"],
+        ["velocipede", "roadengine", "press", "waterworks", "telescope", "stjerneborg", "rotonda", "fanlight", "crystal", "centres", "screw", "wing", "fountain",
+         "furnaces", "peacocks", "dragon", "spring", "fusee", "twister", "sector", "hammers", "rack", "garabit", "crane", "buddicom", "plough", "allerton", "neuilly",
+         "sawmill", "holt"],
+        ["flyer", "airship", "balloons", "cayley", "steamer", "draught", "schooner", "b17", "spitfire", "p80", "a20", "electra", "b24", "mtb", "pby"],
+        ["pontneuf", "craterlake", "sognefjord", "iceland", "mississippi", "yosemite", "maze"],
+        ["wave", "mishima", "kajikazawa", "fujiatsea", "polyhedra", "interlace", "stars", "bands"],
+    ]
     /// The Picture menu's order, which is not the one its picks are stored by: Random, then every picture by its
     /// name, a leading "The", "A" or "An" left out of the comparison. Worked out from the names, so a new picture
     /// needs no placing.
@@ -69,6 +118,11 @@ final class Etching: SKScene, BatteryPaced {
     /// screen for it there and then.
     nonisolated static let picture = Knob(key: "etching.picture", label: "Picture", range: 0...Double(pictures.count), standard: 0, section: "Drawing",
                                           format: .choice(["Random"] + pictures.map(\.name)), order: listed)
+    /// What Random draws from: every picture, or one of the `kinds`. Listed only while the Picture is Random. The
+    /// picture on the screen is finished whatever is picked; the next comes from the pick.
+    nonisolated static let from = Knob(key: "etching.from", label: "Random draws from", range: 0...Double(kinds.count), standard: 0, section: "Drawing",
+                                       format: .choice(["Everything", "Animals and fossils", "Machines and buildings", "Aircraft and ships", "Maps", "Art and patterns"]),
+                                       shownWhen: "etching.picture", shownAt: 0)
     /// The line's width: the toy's own, about 1/700 of the screen's width, or half that, which holds twice the
     /// detail each way, takes about twice as long, and looks more like a fine pen than the toy (`etching-<file>-fine.route`);
     /// or Auto, the width that suits each picture (`bold`), which is the standard. Stored by place, so Auto is the
@@ -112,7 +166,7 @@ final class Etching: SKScene, BatteryPaced {
     /// Whether the picture is scaled up until it covers the display, what is over cut off at the edges, or is
     /// fitted inside it below the menu bar, with bare ground left beside it or above and below.
     nonisolated static let fill = Knob(key: "etching.fill", label: "Fill the screen", range: 0...1, standard: 1, section: "Drawing", format: .toggle)
-    nonisolated static let knobs = [picture, detail, speed, hold, surface, screen, fill]
+    nonisolated static let knobs = [picture, from, detail, speed, hold, surface, screen, fill]
 
     /// A surface to draw on, in its light tone and its dark one: the bare ground and the line gone over (sRGB, as
     /// shares of 255), and the ground's tooth (`source`): a pixel's own noise and the soft tooth, each as one
@@ -147,10 +201,27 @@ final class Etching: SKScene, BatteryPaced {
     /// Whether a picture ships with no route for the standard line, being a muddle at that width: it is drawn
     /// fine whatever Detail says, its name in the menu says so, and Random leaves it out while Detail is Standard.
     static let fineOnly: [Bool] = pictures.map { !FileManager.default.fileExists(atPath: resource("etching-\($0.file).route").path) }
-    /// The pictures Random may draw under a pick of the Detail menu: all of them, but at Standard those with a route
-    /// for that line.
-    static func choices(detail: Int) -> [Int] {
-        pictures.indices.filter { seconds[detail][$0] > 0 && (detail > 0 || !fineOnly[$0]) }
+    /// The pictures Random may draw under a pick of the Detail menu, and of Random draws from: all of them, but at
+    /// Standard those with a route for that line, and of the one kind if one is picked.
+    static func choices(detail: Int, from kind: Int = 0) -> [Int] {
+        pictures.indices.filter { seconds[detail][$0] > 0 && (detail > 0 || !fineOnly[$0]) && (kind == 0 || kinds[kind - 1].contains(pictures[$0].file)) }
+    }
+    /// The next of Random's pictures: one of `deck`, the pictures not yet drawn in this pass, that is still among
+    /// those `open` to it; or, once none is left, the first of a new pass through them all. So every picture comes
+    /// before any comes twice, where a pick at random from all but the last left one in three of 83 pictures unseen
+    /// after 83, three days of running. Nothing if none is open.
+    static func dealt(from deck: inout [Int], open: [Int]) -> Int? {
+        deck = deck.filter(open.contains)
+        if deck.isEmpty { deck = open }
+        guard let next = deck.randomElement() else { return nil }
+        deck.removeAll { $0 == next }
+        return next
+    }
+    /// What Settings says under the Picture menu while it is at Random: the picture on the screen, who made it, and
+    /// how far along it is.
+    nonisolated static func told(_ moment: Cycle.Moment) -> String {
+        let picture = pictures[moment.picture], state = moment.cleared > 0 ? "clearing" : moment.drawn >= 1 ? "finished" : "\(Int(moment.drawn * 100))% drawn"
+        return "\(picture.name.replacingOccurrences(of: " (Fine only)", with: "")) · \(by[picture.file] ?? "") · \(state)"
     }
 
     /// Screen widths the stylus crosses in a second at speed 1: an eighth of a turn of a dial a second on the toy.
@@ -268,7 +339,7 @@ final class Etching: SKScene, BatteryPaced {
 
     /// The one cycle every copy of the scene follows, the Detail menu's pick it was last worked out for, and what of
     /// it was last saved.
-    private static var cycle: Cycle?, detailed: Int?, saved: (picture: Int, before: Int?, began: Double) = (-1, nil, .nan)
+    private static var cycle: Cycle?, detailed: Int?, saved: (picture: Int, before: Int?, began: Double) = (-1, nil, .nan), status = ""
 
     /// The shared cycle's moment at `wall`, read from the defaults the first time and saved back whenever it moves
     /// to another picture or a setting moves it.
@@ -276,7 +347,13 @@ final class Etching: SKScene, BatteryPaced {
         let speed = Self.speed.value, pick = Int(Self.picture.value), defaults = UserDefaults.standard
         let detail = Int(Self.detail.value), seconds = Self.seconds[detail]
         func place(_ key: String) -> Int? { defaults.string(forKey: key).flatMap { file in pictures.firstIndex { $0.file == file } } }
-        func another(than picture: Int) -> Int { choices(detail: detail).filter { $0 != picture }.randomElement() ?? picture }
+        // Random deals from a deck, kept by the pictures' files (`etching.deck`, 83 short names at the most).
+        func another(than picture: Int) -> Int {
+            var deck = (defaults.string(forKey: "etching.deck") ?? "").split(separator: ",").compactMap { file in pictures.firstIndex { $0.file == file } }
+            let next = dealt(from: &deck, open: choices(detail: detail, from: Int(from.value)).filter { $0 != picture })
+            defaults.set(deck.map { pictures[$0].file }.joined(separator: ","), forKey: "etching.deck")
+            return next ?? picture
+        }
         if cycle == nil {
             if let picture = place("etching.drawing"), let began = defaults.object(forKey: "etching.began") as? Double {
                 cycle = Cycle(picture: picture, before: place("etching.before"), began: began, paced: speed, rested: rest, following: nil, picked: pick)
@@ -292,6 +369,10 @@ final class Etching: SKScene, BatteryPaced {
             defaults.set(pictures[cycle!.picture].file, forKey: "etching.drawing")
             defaults.set(cycle!.before.map { pictures[$0].file } ?? "", forKey: "etching.before")
             defaults.set(cycle!.began, forKey: "etching.began")
+        }
+        if told(moment) != status { // (a hundred and two lines to a picture)
+            status = told(moment)
+            defaults.set(status, forKey: "etching.status")
         }
         return moment
     }

@@ -127,6 +127,28 @@ import Testing
     #expect(pale.contains { when[$0 * 4 + 3] > 127 } && pale.allSatisfy { more[$0 * 4] == 255 && more[$0 * 4 + 1] == 255 && more[$0 * 4 + 3] == 255 })
 }
 
+/// Random deals from a deck: every picture comes once before any comes twice, a deck part-way through gives only
+/// what is still open to it (the Maps, when Random is kept to them), and a new pass begins when none of it is left.
+/// Every picture is of one kind and has its maker's line, and Settings is told which is on the screen and how far.
+@MainActor @Test func etchingDealsEveryPictureBeforeAnyTwice() {
+    let all = Etching.choices(detail: 2)
+    var deck: [Int] = [], seen: [Int] = []
+    for _ in all { seen.append(Etching.dealt(from: &deck, open: all) ?? -1) }
+    #expect(Set(seen) == Set(all) && deck.isEmpty)
+    let maps = Etching.choices(detail: 2, from: 4)
+    #expect(maps.count == 7 && Set(maps.map { Etching.pictures[$0].file }) == Etching.kinds[3] && Etching.choices(detail: 0, from: 4).count == 6)
+    var part = all, none: [Int] = []
+    let next = Etching.dealt(from: &part, open: maps) ?? -1
+    #expect(maps.contains(next) && part.count == 6 && part.allSatisfy(maps.contains) && Etching.dealt(from: &none, open: []) == nil)
+    let files = Set(Etching.pictures.map(\.file))
+    #expect(Etching.kinds.reduce(0) { $0 + $1.count } == files.count && Etching.kinds.reduce(Set()) { $0.union($1) } == files && Set(Etching.by.keys) == files)
+    #expect(Etching.from.format == .choice(["Everything", "Animals and fossils", "Machines and buildings", "Aircraft and ships", "Maps", "Art and patterns"]))
+    #expect(Etching.from.shownWhen == Etching.picture.key && Etching.from.shownAt == 0 && Etching.knobs.map(\.key).prefix(2) == [Etching.picture.key, Etching.from.key])
+    #expect(Etching.told(.init(picture: 0, before: nil, drawn: 0.437, cleared: 0, following: nil)) == "The Great Wave · Hokusai, c. 1830–32 · 43% drawn")
+    #expect(Etching.told(.init(picture: 12, before: 0, drawn: 1, cleared: 0, following: nil)) == "Pont Neuf · Louis Bretez and Claude Lucas, the Turgot map, 1739 · finished")
+    #expect(scenes.first { $0.name == "Etching" }?.status?.below == Etching.picture.key)
+}
+
 /// A stray mark is ruled and faint. A made-up route: six steps of line east, a stray mark of eight cells laid as a
 /// staircase (two east, one down and east, three times over), and six more steps of line. Read, the mark's cells lie
 /// evenly along the straight line from the ink it leaves to the ink it reaches; stamped, it has about half a line's cover.

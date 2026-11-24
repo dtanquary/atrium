@@ -120,7 +120,7 @@ struct Refresh {
               blurb: "A river wandering across its floodplain, leaving its old courses behind.", make: meander, knobs: Meander.knobs, looks: Meander.palettes, followsAppearance: true,
               batteryRate: 12, batteryScale: 0.75),
     Wallpaper(name: "Etching", icon: "scribble.variable", tint: .gray, blurb: "Old etchings, engravings and woodcuts, drawn in one unbroken line.",
-              make: etching, knobs: Etching.knobs, followsAppearance: true),
+              make: etching, knobs: Etching.knobs, status: (key: "etching.status", below: "etching.picture"), followsAppearance: true),
     Wallpaper(name: "Ant Colony", icon: "ant.fill", tint: .blue, blurb: "Ants digging a new nest every day, seen through the glass.",
               make: antColony, knobs: AntColony.knobs, looks: AntColony.palettes, batteryRate: 20),
     Wallpaper(name: "Beehive", icon: "hexagon.fill", tint: .orange,
