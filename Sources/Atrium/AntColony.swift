@@ -608,6 +608,9 @@ final class AntColony: SKScene {
 
         \(picture)
             colour *= 1.0 - 0.38 * (sq(x - 0.5) + sq(down - 0.5));
+            // Half a level of noise to each pixel, so that a slow fade lands on no staircase: the gel's dark air
+            // stood in bands up to 42 pixels high, each one level of 255 from the next.
+            colour += (hash42(floor(vec2(x, down * u_cells.y / u_cells.x) * u_px) + 31.0).x - 0.5) / 255.0;
             gl_FragColor = vec4(clamp(colour, 0.0, 1.0) * u_show, 1.0);
         }
         """
