@@ -70,8 +70,9 @@ public struct Nest: Sendable {
     public static func faces(at share: Double) -> Int { 1 + Int(7 * pow(min(max(share, 0), 1), 0.8)) }
 
     /// A nest for a tank `cols` by `rows` cells with ants `bodyLength` cells long: the top `air` of it air, `dig`
-    /// of the sand dug by the end, the spoil never more than `cap` body lengths high.
-    public init(seed: UInt64, cols: Int, rows: Int, bodyLength: Double, air: Double = 0.17, dig: Double = 0.21, cap: Double = 1.8) {
+    /// of the sand dug by the end, the spoil's mounds never more than `cap` body lengths high, nor more than six
+    /// tenths of the air above the ground (the largest ants have under five lengths of it).
+    public init(seed: UInt64, cols: Int, rows: Int, bodyLength: Double, air: Double = 0.17, dig: Double = 0.21, cap: Double = 4.5) {
         (self.cols, self.rows, self.bodyLength) = (cols, rows, bodyLength)
         ground = max(Int(Double(rows) * air), Int(3 * bodyLength))
         var builder = Builder(seed: seed, cols: cols, rows: rows, bl: bodyLength, y0: ground, dig: dig)
@@ -308,8 +309,11 @@ public struct Nest: Sendable {
                 joined.insert([i, j])
             }
         } }
-        // The ground, which poured sand never leaves level; and the spoil, a thin layer with a small mound either
-        // side of each mouth and a funnel kept open round it, rounded at its crests.
+        // The ground, which poured sand never leaves level; and the spoil, a thin layer with a mound either side of
+        // each mouth and a funnel kept open round it, rounded at its crests. A mound is as wide as its height
+        // asks for at sand's angle of repose, and stands as far from its mouth as the funnel's side needs, so the
+        // highest are a tank's skyline by the evening. (They were under two body lengths high, a small bump each,
+        // and the air above the ground, a sixth of the display, stayed empty all day.)
         entrances = b.entrances
         let xs = (0..<cols).map { Double($0) + 0.5 }
         func line(_ scale: Double, _ seed: UInt64) -> [Double] { xs.map { 2.4 * lumps($0, 0, scale, seed) } }
@@ -326,17 +330,22 @@ public struct Nest: Sendable {
         let (rough, fine) = (line(6 * bl, seeds[4]), line(1.2 * bl, seeds[5]))
         let floor = xs.indices.map { min(max(0.28 * bl + 0.16 * bl * rough[$0] + 0.05 * bl * fine[$0], 0), funnel[$0]) }
         let wander = line(5 * bl, seeds[6]), ripple = line(0.5 * bl, seeds[7])
-        var weight = xs.indices.map { max(0.30 + 0.10 * wander[$0], 0.12) }
+        let high = min(cap, 0.6 * Double(y0) / bl), thin = 0.54 / high // (the layer between the mounds is as thin as it was)
+        var weight = xs.indices.map { max(thin * (1 + 0.33 * wander[$0]), 0.4 * thin) }
         for mouth in entrances { for side in [-1.0, 1.0] {
-            let (tall, off, wide) = (dice.uniform(0.45, 1.0), bl * dice.uniform(1.8, 3.4), bl * dice.uniform(1.0, 1.9))
+            let tall = dice.uniform(0.45, 1.0), reach = tall * high * bl / Self.repose // how far a side of it runs at the angle of repose
+            let (off, wide) = (bl + reach * dice.uniform(0.9, 1.2), reach / 1.65 * dice.uniform(1.0, 1.3)) // (a bell's steepest slope is its height over 1.65 of its width)
             for i in xs.indices { weight[i] += tall * exp(-0.5 * pow((xs[i] - mouth - side * off) / wide, 2)) }
         } }
         let most = weight.max() ?? 1
         weight = weight.indices.map { weight[$0] / most * (1 + 0.05 * ripple[$0]) }
         heap = [Float](repeating: 0, count: (Self.levels + 1) * cols)
         for level in 0...Self.levels {
-            let grown = cap * bl * pow(Double(level) / Double(Self.levels), 0.8)
-            let raw = xs.indices.map { Float(min(min(floor[$0] + grown * weight[$0], Double(y0) - 2), funnel[$0])) }
+            let grown = high * bl * pow(Double(level) / Double(Self.levels), 0.8)
+            var raw = xs.indices.map { Float(min(min(floor[$0] + grown * weight[$0], Double(y0) - 2), funnel[$0])) }
+            // (and no side steeper than sand lies, where two mounds or a mound and a funnel meet)
+            for i in 1..<cols { raw[i] = min(raw[i], raw[i - 1] + Float(Self.repose)) }
+            for i in (0..<cols - 1).reversed() { raw[i] = min(raw[i], raw[i + 1] + Float(Self.repose)) }
             let round = blurred(raw, cols, 1, sigma: 0.35 * bl)
             for i in xs.indices { heap[level * cols + i] = max(min(round[i], Float(funnel[i])), 0) }
         }

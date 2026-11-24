@@ -84,7 +84,7 @@ Looked at, measured for colour (`docs/ant-colony/measure_photos.py`) and compare
 
 What is kept is **one number for each cell: the share of all the digging done when that cell goes.** The nest at any moment is the cells whose number is at most the share dug, so the dug area grows as that share does, and how the share runs against the clock is decided afterwards. A young colony works one face and a grown one eight (`Nest.faces`), and its mouths open one after another, so the first hours are one shaft.
 
-The spoil is its height above the ground at each column, at each of 257 shares (`heap`): a thin layer with a small mound either side of each mouth and a funnel at sand's angle of repose (36 degrees) kept open round it, whose foot is the mouth's own edge. It shows about a twentieth of what is dug: the rest is taken to be carried off, since a slab's own spoil would fill the air above it.
+The spoil is its height above the ground at each column, at each of 257 shares (`heap`): a thin layer with a small mound either side of each mouth and a funnel at sand's angle of repose (36 degrees) kept open round it, whose foot is the mouth's own edge. It showed about a twentieth of what is dug until 2026-11-23, and now a sixth, in mounds ([After the review](#after-the-review-of-2026-11-23)): the rest is taken to be carried off, since a slab's own spoil would fill the air above it.
 
 The tunnels' centre lines and the ways between them (a side branch leaving its parent, a face that broke through, two tunnels that cross) are kept for the ants. A way is open once both its ends and the line between them are dug.
 
@@ -146,6 +146,7 @@ Dave asked for a review of the whole wallpaper on 2026-11-23 (its findings are a
 - **Gel colours** (`gels`). Swatches under Look while it is one of the gels, as Meander's colours hang under its look: Blue, Aqua, Green, Amber, Rose, Magenta, Violet, and Random, which is another with each nest. Each is the blue gel's finished colour put through a matrix written into a source of its own, so Blue's shader is the one it was. Five are the blue turned round the grey axis (35, 75, -115, -75 and -40 degrees, as a television turns a hue), Aqua and Rose a little brighter since a turned blue keeps blue's low lightness. Amber is not a turn, which only ever gave a dusty pink with pink rims: it is the blue with its red and blue changed over, at eight tenths, which is orange gel with pale yellow rims. A crumb in an ant's jaws is turned with its gel. The colours were picked on stills by the builder; Dave has not seen them.
 - **Brightness**, 0.5 to 1.3: the tank's shader and the lit ants' paint together. The tank is drawn again only while the slider moves.
 - **Match Appearance**, the last pick of Look: White Sand in Light Mode, Gel in Dark, changed there and then by the scene itself as any change of look is, so nothing is rebuilt when the system changes. (There is still no light gel or dark sand, by choice.)
+- **The spoil piles into mounds.** The heap was held to 1.8 ant lengths at its highest and showed a twentieth of what was dug, so the air above the ground, 7.5 ant lengths on a 14-inch display at Medium and a sixth of the screen, was still nearly empty at the day's end. The highest mound now stands 4.5 lengths above the layer it rises from, or six tenths of the air where that is less (2.9 lengths for the largest ants, who have under five lengths of air), and a mound is as wide as that height asks for at sand's angle of repose and as far from its mouth as the funnel's side needs; where two mounds or a mound and a funnel meet, no side is steeper than sand lies (measured over ten nests at each size: steepest side 0.73 of a cell a column, which is 36 degrees; highest mound 4.8, 4.6 and 3.2 lengths at Medium, Small and Large). The spoil shows 17% of what is dug at Medium and Large and 9% at Small, where it showed 5%. Ants carry their grains up onto the mounds (within 7 lengths of a mouth, where it was 3.6). The heights were chosen on stills by the builder.
 
 ## Rights
 
@@ -248,7 +249,7 @@ swiftc -O Sources/AntNest/Nest.swift Sources/AntNest/Colony.swift docs/ant-colon
 - **Every ant is seen from the side.** In a real thin tank some walk on the glass and are seen from above (photograph 4). That is drawn only for the third of a second an ant rolls over.
 - **Ants pass through each other.** Two that meet stop and one takes the other wall, but two overlapping shapes are not two bodies squeezing past.
 - **The nest is one flat layer.** A real gel tank is 3 cm deep, so its tunnels overlap and catch light on facets.
-- **The spoil is a twentieth of what is dug,** by a rule, and grows by a table; a dropped grain is a sprite that fades into it.
+- **The spoil is a sixth of what is dug,** by a rule, and grows by a table; a dropped grain is a sprite that fades into it.
 - **Each copy of the scene bakes its own nest** (the desktop's, each display's, Settings'), though one would serve them all.
 - **There is no Light Mode look.** White Sand is the bright one, by choice.
 

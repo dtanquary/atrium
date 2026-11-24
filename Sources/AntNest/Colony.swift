@@ -354,7 +354,7 @@ public struct Colony: Sendable {
         var ant = ants[n]
         (ant.nod, ant.carrying, ant.job) = (0, true, .dump)
         let mouth = nest.entrances.min { abs($0 - ant.position.x) < abs($1 - ant.position.x) } ?? 0
-        let x = mouth + dice.sign() * dice.uniform(1.6, 3.6) * bl
+        let x = mouth + dice.sign() * dice.uniform(1.6, 7) * bl // (somewhere up a mound beside it)
         if !plan(&ant, to: -1, at: min(max(x, 2 * bl), Double(nest.cols) - 2 * bl)) { (ant.carrying, ant.job, ant.route) = (false, .none, []) }
         (ant.state, ant.bout, ant.pace) = (.walk, dice.uniform(3, 7), dice.uniform(0.8, 1.2) * ant.tempo)
         ants[n] = ant
