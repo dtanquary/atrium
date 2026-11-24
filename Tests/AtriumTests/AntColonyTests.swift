@@ -176,6 +176,33 @@ import Testing
     #expect(carried, "no ant took a seed in ten minutes")
 }
 
+/// The surroundings worked out from the last ones, only where the digging between could have changed them, are
+/// the surroundings worked out whole, to a level of 255 here and there (a blur summed from another starting place
+/// rounds the other way), for a step of the dig early, in the middle and late in a day. (On this tank they take
+/// half the time, and on the largest a sixth: the test prints it.)
+@Test func antColonySurroundsOnlyWhatChanged() {
+    let nest = Nest(seed: 2026101700, cols: 756, rows: 491, bodyLength: 11), clock = ContinuousClock()
+    var (off, worst, whole, part) = (0, 0, Duration.zero, Duration.zero)
+    for share in [0.05, 0.4, 0.9] {
+        var last = nest.surroundings(at: share)
+        for step in 1...6 {
+            let next = share + Double(step) / 4000
+            var began = clock.now
+            let full = nest.surroundings(at: next)
+            whole += clock.now - began
+            began = clock.now
+            last = nest.surroundings(at: next, after: last, at: next - 1.0 / 4000)
+            part += clock.now - began
+            for (a, b) in zip(full, last) where a != b { (off, worst) = (off + 1, max(worst, abs(Int(a) - Int(b)))) }
+        }
+    }
+    print("Ant Colony, surroundings for eighteen steps of the dig: \(whole) worked out whole, \(part) from the last; \(off) bytes of \(18 * nest.cols * nest.rows * 4) differ, by \(worst) at the most")
+    #expect(worst <= 1 && off < 18 * nest.cols * nest.rows * 4 / 2000)
+    // The clock set back, or a step that changes most of the tank: the whole, exactly.
+    #expect(nest.surroundings(at: 0.3, after: nest.surroundings(at: 0.9), at: 0.9) == nest.surroundings(at: 0.3))
+    #expect(nest.surroundings(at: 0.9, after: nest.surroundings(at: 0.0), at: 0.0) == nest.surroundings(at: 0.9))
+}
+
 /// The queen, in a colony that has one (earth and the garden). Without one there is none; with one she stands in
 /// her room once it is dug, the deepest that is not the store, clear of the medium, her brood on the floor behind
 /// her, none of it in the medium, and more of it as the day goes on.

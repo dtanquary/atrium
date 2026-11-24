@@ -126,21 +126,68 @@ public struct Nest: Sendable {
     /// the glow above the spoil and the shadow in a tunnel. Top row last. Blurs of the dug mask, a few
     /// milliseconds for a laptop's display; the scene makes one for the share coming, off the main thread.
     public func surroundings(at share: Double) -> Data {
-        let count = cols * rows, bl = bodyLength
-        var mask = [Float](repeating: 0, count: count)
-        for x in 0..<cols {
-            let top = Double(ground) - surface(Double(x) + 0.5, at: share)
-            for y in 0..<rows { mask[y * cols + x] = (y >= ground ? Double(rank[y * cols + x]) > share : Double(y) + 0.5 >= top) ? 1 : 0 }
+        var out = [UInt8](repeating: 0, count: cols * rows * 4)
+        surround(&out, at: share, x: 0..<cols, y: 0..<rows)
+        return Data(out)
+    }
+
+    /// The same when `share` is dug, given those of a little earlier (`old`, when `before` was dug): only the
+    /// squares of the tank that the digging between could have changed are worked out again, a fiftieth of it for
+    /// a step of the dig, where the whole is 13 ms for a laptop's display and 178 ms for the largest tank, every
+    /// second or so at the top Speed. The whole of it if the clock has gone back, or most of the tank has changed.
+    /// It can differ from `surroundings(at:)` by one level of 255 here and there, where a sum taken from another
+    /// starting place rounds the other way.
+    public func surroundings(at share: Double, after old: Data, at before: Double) -> Data {
+        let tile = 64, across = (cols + tile - 1) / tile, down = (rows + tile - 1) / tile
+        guard before <= share, old.count == cols * rows * 4 else { return surroundings(at: share) }
+        // The squares with a cell dug since, or a column of the spoil whose top has crossed a cell's middle, and
+        // those within a blur's reach of one.
+        var dirty = [Bool](repeating: false, count: across * down)
+        func mark(_ x: Int, _ y: Int) {
+            for ty in max((y - Self.reach) / tile, 0)...min((y + Self.reach) / tile, down - 1) {
+                for tx in max((x - Self.reach) / tile, 0)...min((x + Self.reach) / tile, across - 1) { dirty[ty * across + tx] = true }
+            }
         }
-        let near = blurred(mask, cols, rows, sigma: 0.07 * bl), wide = blurred(mask, cols, rows, sigma: 0.20 * bl), far = blurred(mask, cols, rows, sigma: 0.55 * bl)
-        var out = [UInt8](repeating: 0, count: count * 4)
-        for y in 0..<rows { for x in 0..<cols {
-            let i = y * cols + x, to = ((rows - 1 - y) * cols + x) * 4
-            let gx = wide[y * cols + min(x + 1, cols - 1)] - wide[y * cols + max(x - 1, 0)], gy = wide[min(y + 1, rows - 1) * cols + x] - wide[max(y - 1, 0) * cols + x]
-            let lit = (gx * 0.50 + gy * 0.86) / (simd_length(SIMD2(gx, gy)) + 1e-4)
-            (out[to], out[to + 1], out[to + 2], out[to + 3]) = (UInt8(near[i] * 255), UInt8(wide[i] * 255), UInt8((lit * 0.5 + 0.5) * 255), UInt8(far[i] * 255))
+        let (was, now) = (Float(before), Float(share))
+        for y in ground..<rows { for x in 0..<cols where rank[y * cols + x] > was && rank[y * cols + x] <= now { mark(x, y) } }
+        for x in 0..<cols {
+            let (a, b) = (Double(ground) - surface(Double(x) + 0.5, at: before), Double(ground) - surface(Double(x) + 0.5, at: share))
+            let (low, high) = (Int((min(a, b) - 0.5).rounded(.up)), Int((max(a, b) - 0.5).rounded(.up)))
+            if low < high { for y in max(low, 0)..<min(high, rows) { mark(x, y) } }
+        }
+        guard dirty.count(where: { $0 }) * 2 < dirty.count else { return surroundings(at: share) }
+        var out = [UInt8](old)
+        for ty in 0..<down { for tx in 0..<across where dirty[ty * across + tx] {
+            surround(&out, at: share, x: tx * tile..<min((tx + 1) * tile, cols), y: ty * tile..<min((ty + 1) * tile, rows))
         } }
         return Data(out)
+    }
+
+    /// How far a cell's surroundings reach: the widest blur's three passes of six cells either way, and one more for the slope.
+    private static let reach = 20
+
+    /// Works the surroundings out for the cells of a rectangle of the tank, into `out`: from the mask of that
+    /// rectangle and `reach` cells round it, blurred on its own (past the tank's edges the mask goes on as its
+    /// edge value, as for the whole).
+    private func surround(_ out: inout [UInt8], at share: Double, x: Range<Int>, y: Range<Int>) {
+        let bl = bodyLength
+        let (x0, x1, y0, y1) = (max(x.lowerBound - Self.reach, 0), min(x.upperBound + Self.reach, cols), max(y.lowerBound - Self.reach, 0), min(y.upperBound + Self.reach, rows))
+        let (w, h) = (x1 - x0, y1 - y0)
+        var mask = [Float](repeating: 0, count: w * h)
+        for px in x0..<x1 {
+            let top = Double(ground) - surface(Double(px) + 0.5, at: share)
+            for py in y0..<y1 { mask[(py - y0) * w + px - x0] = (py >= ground ? Double(rank[py * cols + px]) > share : Double(py) + 0.5 >= top) ? 1 : 0 }
+        }
+        let near = blurred(mask, w, h, sigma: 0.07 * bl), wide = blurred(mask, w, h, sigma: 0.20 * bl), far = blurred(mask, w, h, sigma: 0.55 * bl)
+        for py in y { for px in x {
+            let (lx, ly) = (px - x0, py - y0), i = ly * w + lx, to = ((rows - 1 - py) * cols + px) * 4
+            let gx = wide[ly * w + min(lx + 1, w - 1)] - wide[ly * w + max(lx - 1, 0)], gy = wide[min(ly + 1, h - 1) * w + lx] - wide[max(ly - 1, 0) * w + lx]
+            // (each to its nearest level, and no slope where there is none to speak of: cut short, a sum that came
+            // out a hair under 1 deep in the medium was 254 in one rectangle and 255 in the next)
+            let steep = simd_length(SIMD2(gx, gy)), lit = steep < 1e-5 ? 0 : (gx * 0.50 + gy * 0.86) / (steep + 1e-4)
+            func level(_ value: Float) -> UInt8 { UInt8(min(max((value * 255).rounded(), 0), 255)) }
+            (out[to], out[to + 1], out[to + 2], out[to + 3]) = (level(near[i]), level(wide[i]), level(lit * 0.5 + 0.5), level(far[i]))
+        } }
     }
 
     /// Noise to grain a medium with, as a square tile of `side` texels that repeats: fine grain in red (a bump every

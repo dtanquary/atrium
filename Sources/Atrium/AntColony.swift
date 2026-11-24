@@ -472,6 +472,8 @@ final class AntColony: SKScene {
     private var baking: (key: Key, landing: Landing<Made>)?, shading: (quantum: Int, landing: Landing<Data>)?, shaded = -1
     /// The ants being moved on after a gap, off the main thread, and the sixtieth of a second they will be at.
     private var catching: (landing: Landing<Colony>, due: Int)?
+    /// The surroundings the shader has, as bytes, for the next to be worked out from (`Nest.surroundings(at:after:at:)`).
+    private var surrounded: Data?
     /// The time-lapse of the day so far, while one runs: when it began by the wall's clock and how long it lasts.
     /// One runs when this scene's first farm lands (but not with Match the lock screen on, whose still is taken a
     /// second and a half after a switch of wallpaper and would be of a nest half grown, without its ants), when a
@@ -594,7 +596,7 @@ final class AntColony: SKScene {
             let extent = CGSize(width: made.nest.cols, height: made.nest.rows)
             map.textureValue = SKTexture(data: made.map, size: extent)
             heap.textureValue = SKTexture(data: made.heap, size: CGSize(width: made.nest.cols, height: Nest.levels + 1))
-            near.textureValue = Self.nowhere
+            (near.textureValue, surrounded) = (Self.nowhere, nil)
             fade.floatValue = Float(made.nest.dug) / 10
             cells.vectorFloat3Value = [Float(made.nest.cols), Float(made.nest.rows), Float(made.nest.ground)]
             cell = Double(self.size.width) / Double(made.nest.cols)
@@ -652,7 +654,7 @@ final class AntColony: SKScene {
             lapseAsked = false
             if share > 0.03 {
                 replay = (wall, 3 + 5 * share)
-                (near.textureValue, shaded, shading) = (Self.nowhere, -1, nil) // (or the tank, bare again, wears the glow of every tunnel to come)
+                (near.textureValue, surrounded, shaded, shading) = (Self.nowhere, nil, -1, nil) // (or the tank, bare again, wears the glow of every tunnel to come)
             }
         }
         var (drawn, ahead) = (share, share)
@@ -665,15 +667,22 @@ final class AntColony: SKScene {
         let quantum = Int(ahead * 4000)
         if let job = shading, let data = job.landing.take(waiting: view == nil && job.quantum == quantum) {
             near.textureValue = SKTexture(data: data, size: CGSize(width: nest.cols, height: nest.rows))
-            (shaded, shading) = (job.quantum, nil)
+            (shaded, shading, surrounded) = (job.quantum, nil, data)
         }
         if shaded != quantum, shading == nil {
             let landing = Landing<Data>()
             shading = (quantum, landing)
-            Task.detached(priority: .utility) { landing.arrive(nest.surroundings(at: Double(quantum) / 4000)) }
+            // (from the last, where there is one and a view: only what the digging since has changed. The render
+            // tests work the whole out each time, so that a picture does not depend on the ones before it.)
+            if view != nil, let last = surrounded, shaded >= 0 {
+                let before = Double(shaded) / 4000
+                Task.detached(priority: .utility) { landing.arrive(nest.surroundings(at: Double(quantum) / 4000, after: last, at: before)) }
+            } else {
+                Task.detached(priority: .utility) { landing.arrive(nest.surroundings(at: Double(quantum) / 4000)) }
+            }
             if view == nil, let data = landing.take(waiting: true) { // (the tests' pictures are of their own moments)
                 near.textureValue = SKTexture(data: data, size: CGSize(width: nest.cols, height: nest.rows))
-                (shaded, shading) = (quantum, nil)
+                (shaded, shading, surrounded) = (quantum, nil, data)
             }
         }
 
