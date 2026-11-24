@@ -30,8 +30,10 @@ public enum Build {
 
 /// One ant: what it is doing, where it is in the nest, and where its body and feet are in the tank.
 public struct Ant: Sendable {
-    public enum State: Sendable { case walk, pause, idle, dig, drop, feel }
-    enum Job: Equatable, Sendable { case none, dig(Int), dump, rest, wander }
+    public enum State: Sendable { case walk, pause, idle, dig, drop, feel, take }
+    enum Job: Equatable, Sendable { case none, dig(Int), dump, rest, wander, fetch, stow }
+    /// What it carries in its jaws, while `carrying`: a grain of the medium out to the spoil, or a seed down to the store.
+    public enum Cargo: Sendable { case grain, seed }
     struct Leg: Sendable { var branch: Int, to: Double, hop: (branch: Int, at: Double)? }
     struct Foot: Sendable {
         /// Where it is planted, in cells; nil while it moves. And where it is now, in the body's own measure.
@@ -50,7 +52,13 @@ public struct Ant: Sendable {
     /// How far its middle is from the tunnel's centre line, in cells, to the left of the way the tunnel runs; and
     /// how far along the tunnel it has walked since that was last looked at.
     var lateral = 0.0, stepped = 0.0
-    var ceiling = 0.0, crossing = 0, turning = 0.0, rolling = 0.0
+    var ceiling = 0.0, turning = 0.0, rolling = 0.0
+    /// To pass another it takes to the glass, where it is seen from above, legs out to both sides: the seconds
+    /// it has still to be there, and how far onto the glass it is, 0 to 1.
+    var pane = 0.0, glass = 0.0
+    /// Resting, it cleans an antenna with a foreleg now and then: the seconds until it next does, the seconds
+    /// of this spell left, and the leg (the left front or the right).
+    var preen = 0.0, cleaning = 0.0, cleaner = 0
     var feet: [Foot] = []
 
     /// The middle of its body, in cells (y down); which way it faces; and which way is up for it, away from the
@@ -64,7 +72,9 @@ public struct Ant: Sendable {
     /// half-way it is seen from above, legs out to both sides, and then comes back the other way up.
     public internal(set) var flat = 1.0
     /// The antennae's clock, how far the head is dipped (digging, dropping), and whether it carries a grain.
-    public internal(set) var feel = 0.0, nod = 0.0, carrying = false
+    public internal(set) var feel = 0.0, nod = 0.0, carrying = false, cargo = Cargo.grain
+    /// How far a foreleg is raised to an antenna, 0 to 1: the antenna on that side is drawn down to meet it.
+    public internal(set) var groom = 0.0
 
     /// Its six claws in its own measure (left front, middle, hind, then right).
     public var claws: [SIMD3<Double>] { feet.map(\.now) }
@@ -84,16 +94,39 @@ public struct Ant: Sendable {
             let knee = Self.knee(hip, ankle, Build.femur[k], Build.tibia[k] + Build.tarsus[k] * 0.45, toward: SIMD3(0.2 * out, 0.5, side))
             legs.append([hip, knee, ankle, claw].map(place))
         }
-        var antennae: [[SIMD2<Double>]] = []
+        return (legs, antennae(bodyLength: bl))
+    }
+
+    /// How far through a stride it is, 0 to 1: for whoever draws its legs from a set of pictures (`figure`).
+    public var stride: Double { phase }
+
+    /// An ant walking on the level, `phase` of the way through a stride, or standing where that is nil: a body
+    /// length long, its middle at the origin, facing +x with +y up, so that `limbs(bodyLength: 1)` is its legs and
+    /// antennae as a picture of it wants them. The gait is the one `Colony` walks its ants by.
+    public static func figure(walking phase: Double?) -> Ant {
+        var ant = Ant(id: -1)
+        (ant.forward, ant.up, ant.placed, ant.feel) = (SIMD2(1, 0), SIMD2(0, 1), true, 2 * .pi * (phase ?? 0.3))
+        let stride = Build.stride(at: 1), duty = Build.duty(at: 1), reach = stride * duty
+        ant.feet = (0..<6).map { leg in
+            let rest = Build.foot[leg % 3], side = leg < 3 ? 1.0 : -1.0
+            guard let phase else { return Foot(hold: nil, now: SIMD3(rest.x, -Build.clear, side * rest.y)) }
+            let p = (phase + Build.offsets[leg] + 1).truncatingRemainder(dividingBy: 1), q = (p - duty) / (1 - duty)
+            return Foot(hold: nil, now: p < duty ? SIMD3(rest.x + reach * (0.5 - p / duty), -Build.clear, side * rest.y)
+                                                 : SIMD3(rest.x - reach / 2 + reach * q * q * (3 - 2 * q), -Build.clear + Build.lift * sin(.pi * q), side * rest.y))
+        }
+        return ant
+    }
+
+    /// Its antennae alone, as `limbs` gives them: for an ant that stands as it did, whose legs need no placing.
+    public func antennae(bodyLength bl: Double) -> [[SIMD2<Double>]] {
         let root = (x: Build.head.x + 0.07, y: Build.head.y + 0.045 - nod)
-        for side in [1.0, -1.0] {
-            let sweep = sin(feel + (side > 0 ? 0 : 2.1))
-            let (a, b) = ((38 + 9 * sweep) * .pi / 180, (-32 + 16 * sin(feel * 1.7 + side)) * .pi / 180)
+        return [1.0, -1.0].map { side in
+            let sweep = sin(feel + (side > 0 ? 0 : 2.1)), drawn = (side > 0) == (cleaner < 3) ? groom : 0
+            let (a, b) = ((38 + 9 * sweep - 26 * drawn) * .pi / 180, (-32 + 16 * sin(feel * 1.7 + side) * (1 - drawn) - 34 * drawn) * .pi / 180)
             let elbow = SIMD3(root.x + Build.scape * cos(a) * 0.8, root.y + Build.scape * sin(a), side * (0.05 + Build.scape * 0.6))
             let tip = elbow + SIMD3(Build.funiculus * cos(b) * 0.9, Build.funiculus * sin(b), side * Build.funiculus * (0.25 + 0.15 * sweep))
-            antennae.append([pitched(root.x, root.y, side * 0.04), pitched(elbow.x, elbow.y, elbow.z), pitched(tip.x, tip.y, tip.z)].map(place))
+            return [Self.pitched(root.x, root.y, side * 0.04), Self.pitched(elbow.x, elbow.y, elbow.z), Self.pitched(tip.x, tip.y, tip.z)].map { point($0, bodyLength: bl) }
         }
-        return (legs, antennae)
     }
 
     /// Where a point of its own measure (forward, up, to its left) is in the tank, in cells, seen from the side:
@@ -128,8 +161,9 @@ public struct Ant: Sendable {
 /// the ants are sent to the faces that history says are being worked, a face nobody is at before any other task.
 /// An ant goes to a face and digs, one at a time with up to two more waiting or on their way, until the next is
 /// waiting behind it; then it carries a grain up and drops it on the spoil, rests in a room, or wanders; it walks in bouts with stops; two that meet stop and
-/// touch antennae, and one takes the other wall to pass (docs/ant-colony.md has the measured behaviour these
-/// follow). The colony grows with its nest: a few ants at first, the number asked for when it is grown; and
+/// touch antennae, and one takes to the glass to pass; one behind another going the same way takes its pace, so
+/// they go in single file; those at a face wait in a line behind the digger; and each has a place of its own to
+/// rest (docs/ant-colony.md has the measured behaviour these follow). The colony grows with its nest: a few ants at first, the number asked for when it is grown; and
 /// someone is always walking.
 ///
 /// How an ant is put in the tank. Its place in the nest is a point of a tunnel's centre line; its body's middle
@@ -141,9 +175,9 @@ public struct Ant: Sendable {
 /// by how far the body really moved. A foot never jumps (one out of reach steps to a new hold at a walking foot's
 /// speed); turning about, the body goes round on the spot, seen end on half-way; crossing to the other wall of a
 /// tunnel, it rolls over as it goes. Everything moves in sixtieths of a second, however many a frame holds, so it
-/// is the same at any frame rate. Every ant is seen from the side.
-// ponytail: in a real thin tank some ants walk on the glass and are seen from above; left out, because changing
-// from one view to the other at a tunnel's mouth is a pop. Add them when a turn onto the glass is drawn.
+/// is the same at any frame rate. An ant is seen from the side, but for one passing another, which takes to the
+/// glass for the few seconds that takes and is seen from above (`Ant.glass`), as in a real thin tank.
+// ponytail: only to pass. Real ants also wander on the glass for its own sake; add that if the glass wants more on it.
 public struct Colony: Sendable {
     public let nest: Nest
     public private(set) var ants: [Ant] = []
@@ -158,12 +192,31 @@ public struct Colony: Sendable {
     public private(set) var gaveUp = 0, leapt = 0
     /// The share of the digging done, as of the last moment stepped.
     public private(set) var share: Double
-    private var dice: Dice, ahead = 0.0
+    private var dice: Dice, ahead = 0.0, ticks = 0
+    /// Whether seeds are put on the tank: the scene's to say (harvesters gather seeds; in the gels the gel is the food).
+    public var feeding = false
+    /// The seeds of the day: the room they are stored in (the first to open), how many, the column of the surface
+    /// they are dropped at, and the shares of the digging between which they are carried in: from two fifths dug,
+    /// which at the day's own pace is half past eleven, or from when the room is three body lengths long if that
+    /// is later, over the next eighth of the digging, about two hours. nil for a nest whose first room opens too
+    /// late in its day, or that has none. The ants do not move the store any more than they dig the nest: how many
+    /// seeds lie where is by the share dug (`seeds`), and those carrying one are sent to and fro to suit.
+    public let larder: (room: Int, count: Int, column: Double, from: Double, until: Double)?
+    /// Whether the colony has a queen: the scene's to say (a nest in earth has one; a tank of sand or gel is
+    /// sold with workers alone).
+    public var court = false
+    /// The queen's room, the deepest that opens in the first half of the digging and is not the store, and where
+    /// along its floor she stands. She is there, and her brood beside her, once its floor is three and a half
+    /// body lengths long. nil for a nest with no such room.
+    public let throne: (room: Int, at: Double)?
     private let bl: Double
     private var ways: [Int: [(at: Double, to: Int, toAt: Double, opened: Double)]] = [:]
     /// The furthest point each branch ever opens.
     private let last: [Int]
     public static let tick = 1.0 / 60
+    /// How far back from a face its digger's middle is, in body lengths: its jaws are then a fifth of a length
+    /// from the wall it is at (at 0.8 they were two fifths short, and its forelegs raked at air).
+    static let stand = 0.62
 
     public init(nest: Nest, most: Int, seed: UInt64, share: Double) {
         (self.nest, self.most, self.share, bl) = (nest, most, share, nest.bodyLength)
@@ -173,7 +226,88 @@ public struct Colony: Sendable {
             ways[link.b, default: []].append((link.to, link.a, link.at, link.opened))
         }
         last = nest.branches.map { branch in branch.opened.lastIndex { $0 <= 1 } ?? 0 }
+        larder = Self.larder(in: nest)
+        let store = larder?.room, bl = nest.bodyLength
+        throne = nest.branches.indices.filter { k in
+            let floor = nest.branches[k].opened
+            return nest.branches[k].room && k != store && floor[0] <= 0.5 && (floor.lastIndex { $0 <= 1 } ?? 0) >= Int(3.6 * bl)
+        }.max { nest.branches[$0].points[0].y < nest.branches[$1].points[0].y }.map { ($0, 2.2 * bl) }
         for _ in 0..<count(at: share) { arrive(at: ashore(dice.uniform(0.08, 0.92) * Double(nest.cols))) }
+    }
+
+    private static func larder(in nest: Nest) -> (room: Int, count: Int, column: Double, from: Double, until: Double)? {
+        let bl = nest.bodyLength, rooms = nest.branches.indices.filter { nest.branches[$0].room && nest.branches[$0].opened[0] <= 1 }
+        guard let room = rooms.min(by: { nest.branches[$0].opened[0] < nest.branches[$1].opened[0] }) else { return nil }
+        let floor = nest.branches[room].opened, long = floor.lastIndex { $0 <= 1 } ?? 0
+        guard long >= Int(3 * bl) else { return nil }
+        let from = max(0.4, floor[Int(3 * bl)] + 0.01)
+        guard from < 0.72 else { return nil }
+        // (dropped in the middle of the widest stretch of surface between two mouths, or a mouth and the tank's side)
+        let marks = [0] + nest.entrances + [Double(nest.cols)]
+        let gap = marks.indices.dropLast().max { marks[$0 + 1] - marks[$0] < marks[$1 + 1] - marks[$1] } ?? 0
+        return (room, min(max(2 * Int((Double(long) - 1.2 * bl) / (0.34 * bl)), 10), 34), (marks[gap] + marks[gap + 1]) / 2, from, from + 0.12)
+    }
+
+    /// How many seeds lie on the surface and how many in the store when `share` of the digging is done, with
+    /// seeds on; none of either before they are dropped.
+    public func seeds(at share: Double) -> (pile: Int, stored: Int) {
+        guard feeding, let larder, share >= larder.from else { return (0, 0) }
+        let stored = Int((Double(larder.count) * min((share - larder.from) / (larder.until - larder.from), 1)).rounded(.down))
+        return (larder.count - stored, stored)
+    }
+
+    /// Where each seed lies in the tank, in cells: the pile on the surface, heaped three deep about its column, and
+    /// the store, laid two deep along the room's floor from its far end back toward its door.
+    public func seedPlaces(at share: Double) -> (pile: [SIMD2<Double>], stored: [SIMD2<Double>]) {
+        guard let larder else { return ([], []) }
+        let lying = seeds(at: share), across = 0.34 * bl, deep = 0.17 * bl
+        func nudge(_ k: Int) -> Double { Double(k * 37 % 11 - 5) / 5 * 0.07 * bl } // (no two lie quite in line)
+        // (a heap three seeds deep, each row one shorter than the one under it; it is taken from the top)
+        let base = (2...14).first { 3 * $0 - 3 >= larder.count } ?? 14
+        let pile = (0..<lying.pile).map { k -> SIMD2<Double> in
+            let (row, place) = k < base ? (0, k) : k < 2 * base - 1 ? (1, k - base) : (2, k - 2 * base + 1)
+            let x = larder.column + (Double(place) - Double(base - row - 1) / 2) * across + nudge(k)
+            return SIMD2(x, Double(nest.ground) - nest.surface(x, at: share) - (Double(row) * 0.85 + 0.5) * deep)
+        }
+        let points = nest.branches[larder.room].points, far = min(reach(larder.room, share), Double(last[larder.room])) - 0.6 * bl
+        let stored = (0..<lying.stored).compactMap { k -> SIMD2<Double>? in
+            let at = far - (Double(k / 2) + (k % 2 == 1 ? 0.5 : 0)) * across + nudge(k)
+            guard at >= 0.6 * bl else { return nil }
+            let on = points[min(max(Int(at), 0), points.count - 1)], drop = wall(from: on, along: SIMD2(0, 1), upTo: 2 * bl)
+            return SIMD2(on.x + at - at.rounded(.down), on.y + drop - (Double(k % 2) * 0.85 + 0.5) * deep)
+        }
+        return (pile, stored)
+    }
+
+    /// The queen as she stands when `share` of the digging is done, with a queen in the colony: half again as long
+    /// as a worker (draw her so), on her room's floor, her antennae moving; nil until her room is long enough.
+    public func queen(at share: Double) -> Ant? {
+        guard court, let throne, reach(throne.room, share) >= 3.5 * bl else { return nil }
+        let on = nest.branches[throne.room].points[Int(throne.at)], floor = wall(from: on, along: SIMD2(0, 1), upTo: 2 * bl)
+        var queen = Ant(id: -1)
+        // (she faces into the room, away from its door, and rides a queen's height above its floor)
+        let far = nest.branches[throne.room].points[min(Int(throne.at) + 4, nest.branches[throne.room].points.count - 1)]
+        (queen.forward, queen.up, queen.placed) = (SIMD2(far.x >= on.x ? 1 : -1, 0), SIMD2(0, -1), true)
+        queen.position = SIMD2(on.x, on.y + floor - (Build.clear * 1.5 * bl + 0.5))
+        queen.feet = (0..<6).map { leg in Ant.Foot(hold: nil, now: SIMD3(Build.foot[leg % 3].x, -Build.clear, (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y)) }
+        queen.feel = (time * 15).rounded(.down) / 15 * 1.3 // (her antennae's clock, fifteen steps a second: whoever draws her places them only then)
+        return queen
+    }
+
+    /// Her brood, as places in the tank: eggs and larvae laid two deep along the floor behind her, four when she
+    /// comes and more as the nest is dug, up to twenty-six; and how big each is, 0.5 to 1 (the eggs are the small ones).
+    public func brood(at share: Double) -> [(at: SIMD2<Double>, size: Double)] {
+        guard court, let throne, let queen = queen(at: share) else { return [] }
+        let points = nest.branches[throne.room].points, back = -queen.forward.x
+        let from = share - (nest.branches[throne.room].opened[min(Int(3.5 * bl), points.count - 1)])
+        let count = min(4 + Int(max(from, 0) * 44), 26)
+        return (0..<count).compactMap { k in
+            let x = queen.position.x + back * (0.85 * bl + Double(k / 2) * 0.24 * bl + Double(k * 37 % 11 - 5) / 5 * 0.05 * bl)
+            guard x > 2, x < Double(nest.cols) - 2 else { return nil }
+            let top = SIMD2(x, queen.position.y), floor = wall(from: top, along: SIMD2(0, 1), upTo: 2.5 * bl)
+            guard floor < 2.5 * bl, !nest.solid(x, top.y, at: share) else { return nil }
+            return (SIMD2(x, top.y + floor - (Double(k % 2) * 0.8 + 0.5) * 0.13 * bl), 0.5 + 0.5 * Double(k * 53 % 7) / 6)
+        }
     }
 
     /// How many ants the colony has when `share` of the digging is done: four on bare sand, all of them at the end.
@@ -190,7 +324,7 @@ public struct Colony: Sendable {
     private mutating func arrive(at x: Double) {
         var ant = Ant(id: ants.count)
         (ant.at, ant.heading, ant.timer) = (x, x < Double(nest.cols) / 2 ? 1 : -1, dice.uniform(0, 3))
-        (ant.phase, ant.feel, ant.tempo) = (dice.unit(), dice.uniform(0, 6), dice.uniform(0.8, 1.25))
+        (ant.phase, ant.feel, ant.tempo, ant.preen) = (dice.unit(), dice.uniform(0, 6), dice.uniform(0.8, 1.25), dice.uniform(2, 14))
         ants.append(ant)
         settle(ants.count - 1)
     }
@@ -282,15 +416,45 @@ public struct Colony: Sendable {
 
     /// A place along a branch to stop at with something to stand on: of a few tries, the first where a wall is
     /// where the tunnel's own should be, and not the mouth of a shaft in a room's floor.
-    private mutating func footing(_ branch: Int, upTo reach: Double) -> Double {
-        var at = 0.0
+    /// And one that nobody else has, two body lengths and more back from the branch's face while it is being dug
+    /// (they rested beside the digger); nil if a few tries find none, as in a room just opened or one full of ants.
+    private mutating func footing(_ branch: Int, upTo reach: Double) -> Double? {
+        let dug = reach >= Double(last[branch]) - 0.5, far = max(reach - (dug ? 0.6 : 2.6) * bl, 0.6 * bl)
         for _ in 0..<5 {
-            at = dice.uniform(0.5 * bl, max(reach - 0.6 * bl, 0.6 * bl))
+            let at = dice.uniform(0.5 * bl, far)
             let on = line(branch, at), across = SIMD2(-on.along.y, on.along.x), radii = nest.branches[branch].radius
             let near = min(wall(from: on.point, along: across, upTo: 3 * bl), wall(from: on.point, along: -across, upTo: 3 * bl))
-            if near < radii[min(Int(at), radii.count - 1)] + 0.4 * bl { break }
+            if near < radii[min(Int(at), radii.count - 1)] + 0.4 * bl, !taken(branch, at) { return at }
         }
-        return at
+        return nil
+    }
+
+    /// A branch among `places` and a place to stand in it that nobody has, of a few tries.
+    private mutating func standing(in places: [(branch: Int, reach: Double)]) -> (branch: Int, at: Double)? {
+        for _ in 0..<3 where !places.isEmpty {
+            let place = places[dice.below(places.count)]
+            if let at = footing(place.branch, upTo: place.reach) { return (place.branch, at) }
+        }
+        return nil
+    }
+
+    /// Whether another ant stands within a body length and a fifth of a place along a branch, or is on its way to
+    /// stand there: two were sent to rest on one spot of a room's floor, and stood as one for a minute.
+    private func taken(_ branch: Int, _ at: Double) -> Bool {
+        ants.contains { other in
+            (other.branch == branch && other.state != .walk && abs(other.at - at) < 1.2 * bl)
+                || (other.route.last.map { $0.branch == branch && abs($0.to - at) < 1.2 * bl } ?? false)
+        }
+    }
+
+    /// A column of the surface to stop at that nobody else has, of a few tries.
+    private mutating func spare() -> Double {
+        var x = 0.0
+        for _ in 0..<4 {
+            x = ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))
+            if !taken(-1, x) { break }
+        }
+        return x
     }
 
     private mutating func choose(_ n: Int) {
@@ -302,32 +466,50 @@ public struct Colony: Sendable {
         // The faces that go on within the minute come first (the nest's history has others waiting their turn,
         // which do not move for a while); where the clock a minute on is not known, they all count.
         func moves(_ face: (branch: Int, at: Double)) -> Bool { ahead <= share || reach(face.branch, ahead) > face.at }
-        let free = faces(at: share).filter { busy[$0.branch, default: 0] < 3 }
+        // (one digs and up to two wait in a line behind it; a tunnel too short to hold them takes fewer, or the
+        // digger and the one waiting stood on one spot)
+        // (nor is an ant sent to a face whose digging place is beside another face's digger: a side tunnel begins
+        // at its parent's face, and for its first lengths the two diggers would stand as one)
+        let digging = ants.filter { $0.state == .dig }
+        let free = faces(at: share).filter { face in
+            let at = busy[face.branch, default: 0]
+            guard at < 3, at == 0 || face.at >= (1.1 + 1.2 * Double(at)) * bl else { return false }
+            let place = line(face.branch, max(face.at - Self.stand * bl, 0)).point
+            return !digging.contains { $0.branch != face.branch && simd_distance($0.position, place) < 1.3 * bl }
+        }
             .sorted { (moves($0) ? 0 : 1, busy[$0.branch, default: 0]) < (moves($1) ? 0 : 1, busy[$1.branch, default: 0]) }
         let roll = dice.unit(), bare = free.first { busy[$0.branch] == nil && !nest.branches[$0.branch].room && moves($0) }
         var found = false
-        if !free.isEmpty, roll < 0.5 * activity || bare != nil {
+        // Seeds lying on the surface are carried down to the store, one ant at it at a time, between their other
+        // work (a trip every two minutes or so, where the store takes a seed in every six); a tunnel's bare face
+        // still comes first.
+        if feeding, bare == nil, let larder, seeds(at: share).pile > 0, reach(larder.room, share) > 2 * bl,
+           !ants.contains(where: { $0.job == .fetch || $0.job == .stow }), dice.chance(0.3) {
+            ant.job = .fetch
+            found = plan(&ant, to: -1, at: larder.column + dice.uniform(-1.5, 1.5) * bl)
+        }
+        if !found, !free.isEmpty, roll < 0.5 * activity || bare != nil {
             // a tunnel's moving face nobody is at comes before any other task: a face is not left to dig itself
             // (a room swells slowly all round, and takes its turn with the rest)
             let face = bare ?? free[0] // (and then a moving face before a waiting one, and the one with the fewest at it or on their way)
             ant.job = .dig(face.branch)
-            found = plan(&ant, to: face.branch, at: max(face.at - (bare != nil ? 0.8 : 2.0) * bl, 0))
+            found = plan(&ant, to: face.branch, at: max(face.at - (Self.stand + 1.2 * Double(bare != nil ? 0 : max(busy[face.branch, default: 1], 1))) * bl, 0))
         }
-        if !found, roll < 0.5 * activity + 0.3 {
+        // (with less to do, `activity` under 1, more of them rest, and fewer wander)
+        if !found, roll < 0.5 * activity + 0.3 + 0.45 * max(1 - activity, 0) {
             let rooms = open.filter { nest.branches[$0.branch].room }, places = rooms.isEmpty ? open : rooms
             ant.job = .rest
-            if !places.isEmpty, dice.chance(0.85) {
-                let place = places[dice.below(places.count)]
-                found = plan(&ant, to: place.branch, at: footing(place.branch, upTo: place.reach))
-            } else { found = plan(&ant, to: -1, at: ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))) }
+            // (where there is a queen, a third of them rest in her room, by her and her brood)
+            let royal = court && queen(at: share) != nil && dice.chance(0.33) ? open.filter { $0.branch == throne?.room } : []
+            // (in a room if one has a place free, or else anywhere in the nest; they all stood in the first room)
+            if dice.chance(0.85), let place = standing(in: royal) ?? standing(in: places) ?? standing(in: open) {
+                found = plan(&ant, to: place.branch, at: place.at)
+            } else { found = plan(&ant, to: -1, at: spare()) }
         }
         if !found {
             ant.job = .wander
-            if !open.isEmpty, dice.chance(0.8) {
-                let place = open[dice.below(open.count)]
-                found = plan(&ant, to: place.branch, at: footing(place.branch, upTo: place.reach))
-            }
-            if !found { found = plan(&ant, to: -1, at: ashore(dice.uniform(0.05, 0.95) * Double(nest.cols))) }
+            if dice.chance(0.8), let place = standing(in: open) { found = plan(&ant, to: place.branch, at: place.at) }
+            if !found { found = plan(&ant, to: -1, at: spare()) }
         }
         guard found else { (ant.job, ant.state, ant.timer) = (.none, .pause, dice.uniform(1, 4)); return }
         (ant.state, ant.bout, ant.pace) = (.walk, dice.uniform(1.5, 5), dice.uniform(0.7, 1.4) * ant.tempo)
@@ -336,25 +518,49 @@ public struct Colony: Sendable {
     private mutating func arrived(_ n: Int) {
         switch ants[n].job {
         case .dig(let face):
-            // one at a time at the face: the second waits two body lengths back until the first has left with its grain
-            let spot = max(reach(face, share) - 0.8 * bl, 0)
-            if ants.contains(where: { $0.id != n && $0.state == .dig && $0.branch == face }) {
+            // One at a time at the face, and those waiting in a line behind it, a body length and a fifth apart:
+            // each stands behind the nearest of them ahead of it in the tunnel, moves up as that one does, and
+            // stands back if it has come too near (it may have set out for the face itself, when nobody was at it,
+            // and been beaten there: it stood on the digger for as long as that one dug).
+            let spot = max(reach(face, share) - Self.stand * bl, 0), me = ants[n]
+            let front = ants.filter { $0.id != n && $0.branch == face && ($0.state == .dig || ($0.job == .dig(face) && ($0.at > me.at || ($0.at == me.at && $0.id < n)))) }.map(\.at).min()
+            let place = me.branch == face ? front.map { $0 - 1.2 * bl } ?? spot : spot
+            // (and if another face's digger has come to stand beside this face meanwhile, it leaves it for now)
+            let beside = ants.contains { $0.id != n && $0.state == .dig && $0.branch != face && simd_distance($0.position, me.position) < 1.1 * bl }
+            if beside || (front != nil && place < 0.2 * bl) {
+                (ants[n].job, ants[n].state, ants[n].timer) = (.none, .pause, dice.uniform(0.3, 1)) // no room behind them: something else
+            } else if me.branch == face, abs(me.at - place) > 0.3 * bl {
+                (ants[n].route, ants[n].state, ants[n].bout) = ([Ant.Leg(branch: face, to: place, hop: nil)], .walk, dice.uniform(2, 5))
+            } else if front != nil {
                 (ants[n].state, ants[n].timer) = (.pause, dice.uniform(1, 2.5))
-            } else if ants[n].branch == face, ants[n].at < spot - 0.3 * bl {
-                (ants[n].route, ants[n].state, ants[n].bout) = ([Ant.Leg(branch: face, to: spot, hop: nil)], .walk, dice.uniform(2, 5))
             } else { (ants[n].state, ants[n].timer, ants[n].bout) = (.dig, dice.uniform(10, 25), dice.uniform(60, 100)) }
-        case .dump: (ants[n].state, ants[n].timer) = (.drop, 1.2)
+        case .dump, .stow: (ants[n].state, ants[n].timer) = (.drop, 1.2)
+        case .fetch: (ants[n].state, ants[n].timer) = (.take, 0.9)
         case .rest: (ants[n].state, ants[n].timer, ants[n].job) = (.idle, dice.uniform(20, 90) / max(activity, 0.2), .none)
         default: (ants[n].state, ants[n].timer, ants[n].job) = (.pause, dice.uniform(0.5, 3), .none)
         }
     }
 
+    /// Sends an ant at the pile down to the store with a seed, to a place along the room's floor.
+    private mutating func stow(_ n: Int) {
+        var ant = ants[n]
+        (ant.nod, ant.job, ant.state, ant.timer) = (0, .none, .pause, dice.uniform(0.3, 1))
+        if let larder, seeds(at: share).pile > 0 {
+            (ant.carrying, ant.cargo, ant.job) = (true, .seed, .stow)
+            let far = max(reach(larder.room, share) - 0.6 * bl, 0.7 * bl)
+            if plan(&ant, to: larder.room, at: dice.uniform(0.6 * bl, far)) {
+                (ant.state, ant.bout, ant.pace) = (.walk, dice.uniform(3, 7), dice.uniform(0.8, 1.2) * ant.tempo)
+            } else { (ant.carrying, ant.job, ant.route) = (false, .none, []) }
+        }
+        ants[n] = ant
+    }
+
     /// Sends an ant with a grain out to the spoil by the mouth nearest it.
     private mutating func carryOut(_ n: Int) {
         var ant = ants[n]
-        (ant.nod, ant.carrying, ant.job) = (0, true, .dump)
+        (ant.nod, ant.carrying, ant.cargo, ant.job) = (0, true, .grain, .dump)
         let mouth = nest.entrances.min { abs($0 - ant.position.x) < abs($1 - ant.position.x) } ?? 0
-        let x = mouth + dice.sign() * dice.uniform(1.6, 3.6) * bl
+        let x = mouth + dice.sign() * dice.uniform(1.6, 7) * bl // (somewhere up a mound beside it)
         if !plan(&ant, to: -1, at: min(max(x, 2 * bl), Double(nest.cols) - 2 * bl)) { (ant.carrying, ant.job, ant.route) = (false, .none, []) }
         (ant.state, ant.bout, ant.pace) = (.walk, dice.uniform(3, 7), dice.uniform(0.8, 1.2) * ant.tempo)
         ants[n] = ant
@@ -366,9 +572,22 @@ public struct Colony: Sendable {
         grains.removeAll { time - $0.at > 45 }
         // a new ant comes in along the surface from the side of the tank
         if ants.count < count(at: share), coarse != nil || dice.chance(dt / 4) { arrive(at: dice.chance(0.5) ? 0 : Double(nest.cols)) }
+        ticks += 1
         for n in ants.indices {
-            ants[n].feel += dt * (ants[n].state == .feel ? 12 : ants[n].state == .walk || ants[n].state == .dig ? 5 : 1.6)
+            // (a standing ant's antennae move slowly, a seventh of a pixel in a sixtieth of a second, so their clock
+            // goes on every fourth one, four at a time, and whoever draws them need not place them between)
+            let quick = ants[n].state == .feel ? 12.0 : ants[n].state == .walk || ants[n].state == .dig ? 5 : 0
+            if quick > 0 || coarse != nil { ants[n].feel += dt * max(quick, 1.6) } else if (ticks + n) % 4 == 0 { ants[n].feel += 4 * dt * 1.6 }
             ants[n].cool = max(0, ants[n].cool - dt)
+            // Resting, it cleans an antenna with a foreleg for a couple of seconds every so often, as real ants do
+            // more than anything else when idle (they stood as statues, only their antennae moving).
+            if ants[n].state == .idle, coarse == nil {
+                ants[n].preen -= dt
+                if ants[n].preen <= 0 { (ants[n].preen, ants[n].cleaning, ants[n].cleaner) = (dice.uniform(7, 22), dice.uniform(1.6, 3.4), dice.chance(0.5) ? 0 : 3) }
+                ants[n].cleaning = max(0, ants[n].cleaning - dt)
+            } else { ants[n].cleaning = 0 }
+            ants[n].groom += ((ants[n].cleaning > 0.3 ? 1 : 0) - ants[n].groom) * min(1, 7 * dt)
+            if ants[n].groom < 0.001 { ants[n].groom = 0 }
             while ants[n].branch >= 0, reach(ants[n].branch, share) < 0.5 { // its tunnel is not dug (the clock was set back): out to where it joins
                 let branch = nest.branches[ants[n].branch]
                 (ants[n].branch, ants[n].at, ants[n].route, ants[n].job, ants[n].placed) = (branch.parent, branch.at, [], .none, false)
@@ -381,7 +600,7 @@ public struct Colony: Sendable {
             case .dig:
                 (ants[n].timer, ants[n].bout) = (ants[n].timer - dt, ants[n].bout - dt)
                 ants[n].nod = 0.03 * (1 + sin(time * 2 * .pi * 2.2 + Double(n)))
-                ants[n].at = max(min(reach(ants[n].branch, share) - 0.8 * bl, ants[n].at + 0.3 * bl * dt), 0) // creep on as the face moves
+                ants[n].at = max(min(reach(ants[n].branch, share) - Self.stand * bl, ants[n].at + 0.3 * bl * dt), 0) // creep on as the face moves
                 if ants[n].timer <= 0 { // it leaves with its grain once another is waiting behind it, or after a minute or more; till then it digs on
                     let face = ants[n].branch
                     if ants[n].bout <= 0 || ants.contains(where: { $0.id != n && $0.job == .dig(face) && $0.state == .pause && $0.branch == face }) { carryOut(n) }
@@ -392,9 +611,13 @@ public struct Colony: Sendable {
                 ants[n].nod = 0.05 * sin(min(1, (1.2 - ants[n].timer) / 0.6) * .pi)
                 if ants[n].carrying, ants[n].timer < 0.6 {
                     ants[n].carrying = false
-                    grains.append((ants[n].position.x + ants[n].forward.x * 0.45 * bl, time))
+                    if ants[n].cargo == .grain { grains.append((ants[n].position.x + ants[n].forward.x * 0.45 * bl, time)) } // (a seed joins the store, which is by the clock)
                 }
                 if ants[n].timer <= 0 { (ants[n].nod, ants[n].job, ants[n].state, ants[n].timer) = (0, .none, .pause, dice.uniform(0.4, 1.5)) }
+            case .take: // at the pile: its head dips, and it comes up with a seed and sets off for the store
+                ants[n].timer -= dt
+                ants[n].nod = 0.05 * sin(min(1, (0.9 - ants[n].timer) / 0.6) * .pi)
+                if ants[n].timer <= 0 { stow(n) }
             case .pause, .idle, .feel:
                 ants[n].timer -= dt
                 guard ants[n].timer <= 0 else { break }
@@ -428,12 +651,26 @@ public struct Colony: Sendable {
             // a stop between bursts, less often on the way to a face or out with a grain
             if dice.chance(ant.job == .wander || ant.job == .rest ? 0.7 : 0.3) { (ant.state, ant.timer) = (.pause, dice.uniform(0.4, 3)); return }
         }
-        guard leg.branch == ant.branch else { (ant.route, ant.job) = ([], ant.carrying ? .dump : .none); return } // the route no longer fits: think again
+        guard leg.branch == ant.branch else { (ant.route, ant.job) = ([], ant.carrying ? (ant.cargo == .seed ? .stow : .dump) : .none); return } // the route no longer fits: think again
         let target = leg.branch >= 0 ? min(leg.to, reach(leg.branch, share) - 0.45 * bl) : leg.to
         let off = target - ant.at, toward = off >= 0 ? 1.0 : -1.0
         if toward != ant.heading, abs(off) > 0.3 * bl { ant.turning = 1; return } // about turn first (`turn`)
         // (one whose body is far behind its place in the nest goes slowly on, so the place does not run ahead of it)
-        let move = ant.pace * (ant.carrying ? 0.8 : 1) * bl * dt * (ant.stalled > 0 ? 0.25 : 1)
+        var move = ant.pace * (ant.carrying ? 0.8 : 1) * bl * dt * (ant.stalled > 0 ? 0.25 : 1)
+        // Behind another walking the same way along the same wall it comes no nearer than a body length, and so
+        // takes the other's pace: ants in a tunnel go in single file (they walked through each other, and two
+        // carrying grains up one shaft were one ant with two heads for seconds at a time).
+        // (by where their bodies are, so that it holds through a junction, where the one ahead is already in the
+        // next tunnel; nearer than a length, it all but stops until the other has drawn ahead)
+        if ant.placed {
+            for other in ants where other.id != ant.id && other.state == .walk && other.placed && other.turning <= 0 && (other.glass > 0.5) == (ant.glass > 0.5) {
+                let off = other.position - ant.position, gap = simd_length(off)
+                guard gap < 2 * bl, simd_dot(off, ant.forward) > 0.3 * gap || (gap < 0.2 * bl && other.id < ant.id),
+                      simd_dot(other.forward, ant.forward) > 0.3, simd_dot(other.wall, ant.wall) > 0.3 else { continue }
+                let pace = other.pace * (other.carrying ? 0.8 : 1) * bl * dt
+                move = min(move, gap < 1.05 * bl ? 0.3 * pace : gap - 1.05 * bl + pace)
+            }
+        }
         ant.stepped += min(abs(off), move)
         if abs(off) <= move {
             ant.at = target
@@ -441,7 +678,7 @@ public struct Colony: Sendable {
             if let hop = leg.hop {
                 // (a way that is not open at either end: the clock has been set back; think again)
                 guard leg.branch < 0 || reach(leg.branch, share) >= leg.to, hop.branch < 0 || reach(hop.branch, share) >= hop.at else {
-                    (ant.route, ant.job) = ([], ant.carrying ? .dump : .none)
+                    (ant.route, ant.job) = ([], ant.carrying ? (ant.cargo == .seed ? .stow : .dump) : .none)
                     return
                 }
                 (ant.branch, ant.at, ant.lateral) = (hop.branch, hop.at, .nan)
@@ -451,8 +688,10 @@ public struct Colony: Sendable {
     }
 
     /// Two walking toward each other in one tunnel stop a body length apart and touch antennae; a third of the time
-    /// one then turns back, and otherwise one takes the other wall and they pass. And a walking ant goes round one
-    /// standing in its way by the other wall.
+    /// one then turns back, and otherwise one takes to the glass and they pass, one over the other. And a walking ant
+    /// goes over one standing in its way by the glass too. (They took the other wall, which in a tunnel an ant wide
+    /// is no room to pass, and on the surface there is no other wall: two shapes one through the other. An ant on the
+    /// glass over one on the sand is what a thin tank shows, photograph 4.)
     private mutating func meetings() {
         let walking = ants.indices.filter { ants[$0].state == .walk && ants[$0].cool <= 0 && ants[$0].placed && ants[$0].turning <= 0 }
         for (i, a) in walking.enumerated() { for b in walking[(i + 1)...] where ants[a].state == .walk && ants[b].state == .walk {
@@ -461,14 +700,26 @@ public struct Colony: Sendable {
             guard gap > 0, gap < 1.3 * bl else { continue }
             let long = dice.uniform(0.8, 2)
             for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
-            ants[b].crossing = 1
+            ants[b].pane = long + 2.4
             if dice.chance(0.34), ants[a].job == .wander || ants[a].job == .rest { (ants[a].route, ants[a].job) = ([], .none) }
         } }
-        for a in ants.indices where ants[a].state == .walk && ants[a].crossing == 0 && ants[a].cool <= 0 && ants[a].branch >= 0 {
-            for b in ants.indices where b != a && ants[b].state != .walk && ants[b].branch >= 0 {
+        // Two that come together out of different tunnels, at a junction: face to face they stop and touch antennae
+        // as two in one tunnel do, and one takes to the glass; going the same way, the later one waits a moment
+        // and follows.
+        for (i, a) in walking.enumerated() { for b in walking[(i + 1)...] where ants[a].state == .walk && ants[b].state == .walk && ants[a].branch != ants[b].branch {
+            let off = ants[b].position - ants[a].position
+            guard simd_length(off) < 1.2 * bl, simd_dot(off, ants[a].forward) > 0, simd_dot(off, ants[b].forward) < 0.4 * bl else { continue }
+            if simd_dot(ants[a].forward, ants[b].forward) < -0.3 {
+                let long = dice.uniform(0.8, 2)
+                for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
+                ants[b].pane = long + 2.4
+            } else { (ants[b].state, ants[b].timer, ants[b].cool) = (.pause, dice.uniform(0.5, 1.2), 3) }
+        } }
+        for a in ants.indices where ants[a].state == .walk && ants[a].pane <= 0 && ants[a].placed {
+            for b in ants.indices where b != a && ants[b].state != .walk && ants[b].glass < 0.5 && (ants[a].branch < 0) == (ants[b].branch < 0) {
                 let off = ants[b].position - ants[a].position
                 guard simd_length(off) < 1.3 * bl, simd_dot(off, ants[a].forward) > 0.3 * bl, simd_dot(ants[a].wall, ants[b].wall) > 0.3 else { continue }
-                (ants[a].crossing, ants[a].cool) = (1, 4)
+                ants[a].pane = 2.2
                 break
             }
         }
@@ -546,13 +797,12 @@ public struct Colony: Sendable {
             // more so after a ceiling walked too long; and the wall it is on before one it must roll over to reach
             var cost = (room[side] >= cap ? 2.2 * bl : min(abs(room[side] - local), 2 * bl)) + 0.7 * bl * max(0, -way.y) * (ant.ceiling > 3 * bl ? 4 : 1)
             if ant.placed { cost += 0.6 * bl * (1 - simd_dot(way, ant.wall)) }
-            if ant.crossing == 1 { cost = -cost }
             if best == nil || cost < best!.cost { best = (cost, side) }
         }
         let side = best!.side, sign = side == 0 ? 1.0 : -1.0
         // (at the mouth of another tunnel, no further out than this one's own wall would be)
         let mouth = (ways[ant.branch] ?? []).contains { $0.opened <= share && abs($0.at - at) < 0.8 * bl }
-        let want = sign * max((least[side] >= cap ? local : mouth ? min(least[side], local + 0.3 * bl) : least[side]) - ride, 0)
+        let want = sign * max((least[side] >= cap ? local : mouth ? min(least[side], local + 0.3 * bl) : least[side]) - ride, 0) * (1 - ant.glass) // (on the glass, the middle of the tunnel)
         if ant.lateral.isNaN { ant.lateral = simd_dot(ant.position - on.point, across) } // just turned into this tunnel: as it is
         if let dt { let most = 0.8 * ant.stepped + 0.15 * bl * dt; ant.lateral += min(max(want - ant.lateral, -most), most) } else { ant.lateral = want }
         ant.lateral = min(max(ant.lateral, -max(room[1] - ride, 0)), max(room[0] - ride, 0))
@@ -580,7 +830,7 @@ public struct Colony: Sendable {
     private mutating func settle(_ n: Int) {
         var ant = ants[n]
         defer { ants[n] = ant }
-        (ant.trail, ant.crossing, ant.turning, ant.yaw, ant.stalled, ant.rolling, ant.flat, ant.placed) = ([], 0, 0, 0, 0, 0, 1, false)
+        (ant.trail, ant.pane, ant.glass, ant.turning, ant.yaw, ant.stalled, ant.rolling, ant.flat, ant.placed) = ([], 0, 0, 0, 0, 0, 0, 1, false)
         let to = berth(&ant, nil)
         (ant.position, ant.wall, ant.forward, ant.placed) = (to.at, to.wall, to.along * ant.heading, true)
         ant.up = SIMD2(ant.forward.y, -ant.forward.x)
@@ -597,8 +847,10 @@ public struct Colony: Sendable {
         var ant = ants[n]
         defer { ants[n] = ant }
         let walking = ant.state == .walk, from = ant.position, to = berth(&ant, dt)
-        if ant.crossing == 1 { ant.crossing = 2 }
-        if ant.crossing == 2, ant.cool < 3 { ant.crossing = 0 }
+        // Onto the glass and off it again, a third of a second each way; it stays on while another ant is under it.
+        ant.pane = max(0, ant.pane - dt)
+        if ant.pane < 0.4, ant.glass > 0, ants.contains(where: { $0.id != ant.id && $0.glass < 0.5 && simd_distance($0.position, ant.position) < 0.9 * bl }) { ant.pane = 0.4 }
+        ant.glass += min(max((ant.pane > 0 ? 1 : 0) - ant.glass, -dt / 0.3), dt / 0.3)
         // Its middle goes toward where it belongs no faster than a hurried walk. Where the straight way there is
         // not open (a corner between two tunnels) it goes toward the middle of the tunnel, or as much of the way
         // as is across or up and down alone; and if none of those is open it is there at once, never in the medium.
@@ -627,7 +879,8 @@ public struct Colony: Sendable {
         var up = SIMD2(forward.y, -forward.x)
         if simd_dot(up, ant.up) < 0 { up = -up }
         if simd_dot(up, to.under) > 0.35 { (up, ant.rolling) = (-up, ant.rolling > 0 ? 1 - ant.rolling : 1) }
-        ant.flat = ant.rolling > 0 ? -cos(.pi * (1 - ant.rolling)) : 1
+        // (and on the glass it is seen from above: all but flat, its legs out to both sides)
+        ant.flat = (ant.rolling > 0 ? -cos(.pi * (1 - ant.rolling)) : 1) * (1 - 0.96 * ant.glass * ant.glass * (3 - 2 * ant.glass))
         ant.rolling = max(0, ant.rolling - dt / 0.35)
         if ant.branch >= 0 { ant.ceiling = to.wall.y < -0.5 ? ant.ceiling + went : 0 }
         (ant.position, ant.forward, ant.up, ant.wall) = (now, forward, up, to.wall)
@@ -635,10 +888,10 @@ public struct Colony: Sendable {
         // grain it carries.
         ant.stalled = walking && simd_distance(now, to.at) > 0.4 * bl ? ant.stalled + dt : 0
         if ant.stalled > 2 {
-            (ant.route, ant.job, ant.state, ant.timer, ant.stalled) = ([], ant.carrying ? .dump : .none, .pause, dice.uniform(0.3, 1), 0)
+            (ant.route, ant.job, ant.state, ant.timer, ant.stalled) = ([], ant.carrying ? (ant.cargo == .seed ? .stow : .dump) : .none, .pause, dice.uniform(0.3, 1), 0)
             gaveUp += 1
         }
-        if ant.rolling > 0 { // rolling over: every foot steps round to where it would rest
+        if ant.rolling > 0 || (ant.glass > 0 && ant.glass < 1) { // rolling over, or on its way to the glass or off it: every foot steps round to where it would rest
             for leg in ant.feet.indices {
                 ant.feet[leg].hold = nil
                 step(&ant.feet[leg], toward: SIMD3(Build.foot[leg % 3].x, -Build.clear, (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y), dt)
@@ -651,6 +904,8 @@ public struct Colony: Sendable {
     /// the wall a leg's reach ahead or behind; or, where there is none at all, where a floor would be, as on the glass.
     private func hold(_ ant: Ant, _ leg: Int, _ along: Double) -> SIMD2<Double> {
         let under = ant.position + ant.forward * along * bl
+        // (on the glass a foot holds the pane itself, out to its own side of the body)
+        if ant.glass >= 1 { return under + SIMD2(ant.forward.y, -ant.forward.x) * ((leg < 3 ? 1 : -1) * Build.foot[leg % 3].y * bl) }
         if ant.branch < 0 { return SIMD2(under.x, Double(nest.ground) - nest.surface(under.x, at: share)) }
         let far = (Build.clear + 0.45) * bl
         for tilt in [0, 0.5, -0.5, 1, -1] {
@@ -663,6 +918,7 @@ public struct Colony: Sendable {
     /// A point of the tank in the ant's own measure (forward, up, sideways), for a leg.
     private func own(_ ant: Ant, _ point: SIMD2<Double>, _ leg: Int) -> SIMD3<Double> {
         let off = (point - ant.position) / bl
+        if ant.glass >= 1 { return SIMD3(simd_dot(off, ant.forward), -Build.clear, simd_dot(off, SIMD2(ant.forward.y, -ant.forward.x))) }
         return SIMD3(simd_dot(off, ant.forward), simd_dot(off, ant.up), (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y)
     }
 
@@ -673,6 +929,23 @@ public struct Colony: Sendable {
             let k = leg % 3, rest = Build.foot[k], side = leg < 3 ? 1.0 : -1.0
             let p = (ant.phase + Build.offsets[leg] + 1).truncatingRemainder(dividingBy: 1), down = p < duty || !walking
             var foot = ant.feet[leg], released = false
+            if k == 0, ant.state == .dig {
+                // At a face its forelegs rake, reaching forward and drawing back in turn with each dip of its head
+                // (digging was a nod and nothing else).
+                let beat = time * 2 * .pi * 2.2 + Double(ant.id) + (leg == 0 ? 0 : .pi)
+                foot.hold = nil
+                step(&foot, toward: SIMD3(rest.x + 0.08 + 0.09 * sin(beat), -Build.clear + 0.07 * max(cos(beat), 0), side * rest.y * 0.6), dt)
+                ant.feet[leg] = foot
+                continue
+            }
+            if leg == ant.cleaner, ant.groom > 0 || ant.cleaning > 0 {
+                // Cleaning an antenna: the foreleg comes up beside the head and strokes forward along it.
+                let stroke = time * 2 * .pi * 2.6 + Double(ant.id)
+                foot.hold = nil
+                step(&foot, toward: SIMD3(Build.head.x + 0.10 + 0.05 * sin(stroke), Build.head.y + 0.03 + 0.03 * cos(stroke), side * 0.06), dt)
+                ant.feet[leg] = foot
+                continue
+            }
             if let held = foot.hold {
                 foot.now = own(ant, held, leg)
                 let hip = Build.hips[k], far = simd_length(SIMD3(foot.now.x - hip.x, foot.now.y - hip.y, foot.now.z))

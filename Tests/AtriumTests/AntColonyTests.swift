@@ -24,6 +24,13 @@ import Testing
         #expect(abs(Double(open) / Double(nest.dug) - share) < 0.01, "at \(share), \(open) cells are dug of \(nest.dug)")
     }
     #expect(Nest.faces(at: 0.02) == 1 && Nest.faces(at: 0.1) == 2 && Nest.faces(at: 1) == 8)
+    // Quieter at Night: all of Activity by day, under half of it from ten at night until six.
+    var chicago = Calendar(identifier: .gregorian)
+    chicago.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+    func nightly(_ hour: Int, _ minute: Int = 0) -> Double {
+        AntColony.nightly(at: chicago.date(from: DateComponents(year: 2026, month: 10, day: 12, hour: hour, minute: minute))!.timeIntervalSinceReferenceDate, calendar: chicago)
+    }
+    #expect(nightly(6) == 1 && nightly(14) == 1 && nightly(21) == 1 && abs(nightly(21, 30) - 0.725) < 1e-9 && abs(nightly(22) - 0.45) < 1e-9 && abs(nightly(3) - 0.45) < 1e-9)
     #expect(nest.branches.count { $0.parent < 0 && $0.opened[0] <= 0.05 } == 1, "more than one shaft begun in the first twentieth")
     // Tunnels a little over an ant wide once dug, measured straight across them every few cells away from their
     // ends (half again as wide before 2026-11-15), and a dozen or so rooms, not twenty.
@@ -140,6 +147,162 @@ import Testing
     #expect(Double(walked) > 0.97 * Double(ticks))
 }
 
+/// The day's seeds. A nest has a store, its first room, and a handful of seeds for it; with seeds on there are none
+/// until two fifths of the digging is done, then all of them on the surface, then one more in the store as the
+/// digging goes on until none is left above, never more or fewer in all, each with a place in the tank; and with
+/// seeds off there are none. In ten minutes of the hour after they are dropped an ant carries one.
+@Test func antColonyStoresItsSeeds() throws {
+    let nest = Nest(seed: 2026101200, cols: 756, rows: 491, bodyLength: 11)
+    var colony = Colony(nest: nest, most: 24, seed: 2026101200, share: 0.42)
+    let larder = try #require(colony.larder)
+    #expect(nest.branches[larder.room].room && (10...34).contains(larder.count) && larder.from >= 0.4 && larder.until > larder.from)
+    #expect(colony.seeds(at: 0.9) == (0, 0), "seeds with the switch off")
+    colony.feeding = true
+    var before = 0
+    for share in stride(from: 0.0, through: 1, by: 0.01) {
+        let lying = colony.seeds(at: share), places = colony.seedPlaces(at: share)
+        #expect(share < larder.from ? lying == (0, 0) : lying.pile + lying.stored == larder.count, "at \(share): \(lying)")
+        #expect(lying.stored >= before && places.pile.count == lying.pile && places.stored.count <= lying.stored)
+        #expect((places.pile + places.stored).allSatisfy { $0.x > 0 && $0.x < Double(nest.cols) && $0.y > 0 && $0.y < Double(nest.rows) })
+        before = lying.stored
+    }
+    #expect(colony.seeds(at: larder.from) == (larder.count, 0) && colony.seeds(at: larder.until) == (0, larder.count))
+    colony.fastForward(180)
+    var carried = false
+    for tick in 0..<36_000 where !carried {
+        colony.step(share: 0.42 + Double(tick) * 1e-6)
+        carried = colony.ants.contains { $0.carrying && $0.cargo == .seed }
+    }
+    #expect(carried, "no ant took a seed in ten minutes")
+}
+
+/// The surroundings worked out from the last ones, only where the digging between could have changed them, are
+/// the surroundings worked out whole, to a level of 255 here and there (a blur summed from another starting place
+/// rounds the other way), for a step of the dig early, in the middle and late in a day. (On this tank they take
+/// half the time, and on the largest a sixth: the test prints it.)
+@Test func antColonySurroundsOnlyWhatChanged() {
+    let nest = Nest(seed: 2026101700, cols: 756, rows: 491, bodyLength: 11), clock = ContinuousClock()
+    var (off, worst, whole, part) = (0, 0, Duration.zero, Duration.zero)
+    for share in [0.05, 0.4, 0.9] {
+        var last = nest.surroundings(at: share)
+        for step in 1...6 {
+            let next = share + Double(step) / 4000
+            var began = clock.now
+            let full = nest.surroundings(at: next)
+            whole += clock.now - began
+            began = clock.now
+            last = nest.surroundings(at: next, after: last, at: next - 1.0 / 4000)
+            part += clock.now - began
+            for (a, b) in zip(full, last) where a != b { (off, worst) = (off + 1, max(worst, abs(Int(a) - Int(b)))) }
+        }
+    }
+    print("Ant Colony, surroundings for eighteen steps of the dig: \(whole) worked out whole, \(part) from the last; \(off) bytes of \(18 * nest.cols * nest.rows * 4) differ, by \(worst) at the most")
+    #expect(worst <= 1 && off < 18 * nest.cols * nest.rows * 4 / 2000)
+    // The clock set back, or a step that changes most of the tank: the whole, exactly.
+    #expect(nest.surroundings(at: 0.3, after: nest.surroundings(at: 0.9), at: 0.9) == nest.surroundings(at: 0.3))
+    #expect(nest.surroundings(at: 0.9, after: nest.surroundings(at: 0.0), at: 0.0) == nest.surroundings(at: 0.9))
+}
+
+/// The queen, in a colony that has one (earth and the garden). Without one there is none; with one she stands in
+/// her room once it is dug, the deepest that is not the store, clear of the medium, her brood on the floor behind
+/// her, none of it in the medium, and more of it as the day goes on.
+@Test func antColonyHasAQueenInEarth() throws {
+    let nest = Nest(seed: 2026101700, cols: 756, rows: 491, bodyLength: 11)
+    var colony = Colony(nest: nest, most: 24, seed: 2026101700, share: 1)
+    #expect(colony.queen(at: 1) == nil && colony.brood(at: 1).isEmpty, "a queen in a colony with none")
+    colony.court = true
+    let throne = try #require(colony.throne), queen = try #require(colony.queen(at: 1))
+    #expect(nest.branches[throne.room].room && throne.room != colony.larder?.room && colony.queen(at: 0.02) == nil)
+    #expect(!nest.solid(queen.position.x, queen.position.y, at: 1) && queen.claws.count == 6)
+    let (early, late) = (colony.brood(at: nest.branches[throne.room].opened[40] + 0.02), colony.brood(at: 1))
+    #expect(early.count >= 2 && late.count > early.count && late.count <= 26)
+    #expect(late.allSatisfy { !nest.solid($0.at.x, $0.at.y - 1, at: 1) && (0.5...1).contains($0.size) })
+}
+
+/// Ants do not stand or walk as one. Two may pass in a tunnel an ant wide, one over the other, but none stays
+/// with its middle within half a body length of another's for long: one behind another takes its pace, those at a
+/// face wait in a line behind the digger, and each has its own place to rest. Over five minutes at two hours of
+/// two nests' days, the moments spent so for more than two seconds are under one in a hundred (2.6 in a hundred
+/// before 2026-11-23, when two carrying grains up a shaft were one ant with two heads; 0.5 since).
+@Test func antColonyAntsKeepApart() {
+    var (moments, held, near) = (0, 0, 0)
+    for seed in [2026101200, 2026101700] as [UInt64] {
+        let nest = Nest(seed: seed, cols: 756, rows: 491, bodyLength: 11)
+        for hour in [9.0, 15.0] {
+            var colony = Colony(nest: nest, most: 24, seed: seed, share: AntColony.share(after: hour))
+            colony.fastForward(180)
+            var together: [[Int]: Int] = [:]
+            for tick in 0..<18_000 {
+                let hours = hour + Double(tick) / 216_000
+                colony.step(share: AntColony.share(after: hours), soon: AntColony.share(after: hours + 1.0 / 60))
+                let ants = colony.ants
+                moments += ants.count
+                var now: Set<[Int]> = []
+                // (one on the glass over one on the sand is not two as one: that is how they pass)
+                for a in ants.indices { for b in ants.indices where b > a && (ants[a].glass > 0.5) == (ants[b].glass > 0.5) && simd_distance(ants[a].position, ants[b].position) < 0.5 * nest.bodyLength { now.insert([a, b]) } }
+                near += 2 * now.count
+                for pair in now { together[pair, default: 0] += 1 }
+                for pair in together.keys where !now.contains(pair) {
+                    if together[pair]! > 120 { held += 2 * together[pair]! }
+                    together[pair] = nil
+                }
+            }
+        }
+    }
+    print("Ant Colony, \(moments) ant-moments: \(String(format: "%.2f", 100 * Double(near) / Double(moments)))% within half a length of another ant, \(String(format: "%.2f", 100 * Double(held) / Double(moments)))% so for more than two seconds")
+    #expect(Double(held) < 0.01 * Double(moments) && Double(near) < 0.045 * Double(moments))
+}
+
+/// A farm gives way to the next through a picture of itself: in a view (the render tests have none), when another
+/// nest lands, here for another size of ant, a still of the tank and its ants as they were is drawn over the new
+/// farm and is gone within two seconds.
+@MainActor @Test func antColonyGivesWayThroughItsOwnPicture() {
+    let keys = ["antcolony.day", "antcolony.hour", "antcolony.size"]
+    defer { keys.forEach(UserDefaults.standard.removeObject) }
+    UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
+    UserDefaults.standard.set(9.0, forKey: "antcolony.hour")
+    let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = AntColony(size: view.frame.size)
+    view.presentScene(scene)
+    func stills() -> [SKSpriteNode] { scene.children.compactMap { $0 as? SKSpriteNode }.filter { $0.zPosition == 5 } }
+    func run(_ seconds: Double, until done: () -> Bool = { false }) {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while ProcessInfo.processInfo.systemUptime < end, !done() {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+    run(1.5)
+    #expect(stills().isEmpty, "a first farm fades up from black, with nothing to fade from")
+    UserDefaults.standard.set(0.0, forKey: "antcolony.size")
+    run(4) { !stills().isEmpty }
+    #expect(stills().count == 1 && stills().first?.texture != nil, "no picture of the old farm was drawn over the new one")
+    run(2.2)
+    #expect(stills().isEmpty, "the old farm's picture was still there two seconds on")
+}
+
+/// The time-lapse runs where it can finish. In a view, a scene's first farm is dug again from a whole tank, and
+/// its ants are not drawn meanwhile; in a view held on its frame (Low Power Mode, Pause), which draws for half a
+/// second and then holds still, there is none, and the ants are there: it would be held part-way, a nest half
+/// grown with no ants.
+@MainActor @Test func antColonyLapsesOnlyWhereItCanFinish() {
+    let keys = ["antcolony.day", "antcolony.hour"]
+    defer { keys.forEach(UserDefaults.standard.removeObject) }
+    UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
+    UserDefaults.standard.set(9.0, forKey: "antcolony.hour")
+    func antsShown(in view: SKView, held: Bool = false) -> CGFloat? {
+        let scene = AntColony(size: view.frame.size), end = ProcessInfo.processInfo.systemUptime + 1.5
+        view.presentScene(scene)
+        (view as? WallpaperView)?.frozen = held // (after it is given its scene, when the view takes the power's state)
+        while ProcessInfo.processInfo.systemUptime < end {
+            scene.update(ProcessInfo.processInfo.systemUptime)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return scene.children.first { !($0 is SKEffectNode) && !($0 is SKSpriteNode) }?.alpha // (the ants' node)
+    }
+    #expect(antsShown(in: SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246))) == 0, "no time-lapse a second and a half after a scene's first farm landed in a view")
+    #expect(antsShown(in: WallpaperView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), held: true) == 1, "a time-lapse began in a view held on its frame")
+}
+
 /// A nest is baked from the date every morning, so a trap on one date is a crash at every launch that day. Six
 /// dates on six grids (a 14-inch display's at each size of ant, a portrait display's, a 13-inch's and a 5K's), each
 /// at four ages of its day and once with the clock set back under its ants: nothing traps, every ant is somewhere
@@ -180,7 +343,7 @@ import Testing
 /// smallest ants, twice as many of them, at the top speed. And each of the five looks is its own: the gels blue
 /// and one brighter, the sand warm, the white sand paler, the earth brown. And the copy Settings runs behind its page opens on a nest worth judging its settings by.
 @MainActor @Test func antColonyLooksTheSameAtAnyFrameRate() throws {
-    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed"]
+    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed", "antcolony.gel", "antcolony.brightness", "antcolony.replay"]
     defer { keys.forEach(UserDefaults.standard.removeObject) }
     UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
     let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
@@ -248,6 +411,18 @@ import Testing
     print("Ant Colony, tunnel in white sand at nine: \(slow) pixels at Speed 1, \(up) the frame after Speed goes to 8, \(on) a minute on; \(fast) at Speed 8, \(down) the frame after it goes back to 1")
     #expect(abs(up - slow) < 0.002 * slow && on > 1.02 * slow && abs(down - fast) < 0.002 * fast)
 
+    // The time-lapse of the day so far: four seconds into one at six in the evening, which lasts 6.75, there is
+    // well under the tunnel there is without it and no ant is drawn; two seconds after it ends the picture is the
+    // one it would have been, ants and all.
+    let plain = try [0.0, 4].map { try picture(hour: 12, rate: 30, for: $0) }
+    UserDefaults.standard.set(1.0, forKey: "antcolony.replay")
+    let lapse = try [0.0, 4].map { try picture(hour: 12, rate: 30, for: $0) }
+    UserDefaults.standard.removeObject(forKey: "antcolony.replay")
+    func reds(_ picture: [UInt32]) -> Int { count(picture) { r, g, b in r > 110 && r - b > 60 && g < 110 } } // the sand's ants
+    print("Ant Colony, a time-lapse at six in the evening: \(tunnel(lapse[0])) pixels of tunnel four seconds in, of \(tunnel(plain[0])); \(reds(lapse[0])) pixels of ant, of \(reds(plain[0]))")
+    #expect(tunnel(lapse[0]) < 0.8 * tunnel(plain[0]) && tunnel(lapse[0]) > 0.3 * tunnel(plain[0]) && reds(plain[0]) > 100 && reds(lapse[0]) == 0)
+    #expect(lapse[1] == plain[1], "eight seconds on, the picture after a time-lapse is not the picture without one")
+
     func mean(_ picture: [UInt32]) -> SIMD3<Double> {
         picture[(w * h / 4)...].reduce(into: SIMD3<Double>()) { $0 += SIMD3(Double($1 >> 16 & 255), Double($1 >> 8 & 255), Double($1 & 255)) } / Double(w * h * 3 / 4)
     }
@@ -260,6 +435,21 @@ import Testing
     #expect(looks[0].z > 2 * looks[0].x && looks[1].z > 1.1 * looks[0].z, "the gels are not blue, or the bright one no brighter")
     #expect(looks[2].x > 1.15 * looks[2].z && looks[2].x > 70 && looks[3].x > 1.3 * looks[2].x, "the sand is not warm, or the white sand no whiter")
     #expect(looks[4].x > 1.4 * looks[4].z && looks[4].x / looks[4].z > looks[2].x / looks[2].z, "the earth is not brown, or no browner than sand")
+    // A gel in another colour, by its swatch's name, is that colour (amber is red where the gel was blue); and
+    // Brightness dims the tank by as much as it says.
+    UserDefaults.standard.set(0.0, forKey: "antcolony.look")
+    UserDefaults.standard.set("Amber", forKey: "antcolony.gel")
+    let amber = mean(try picture(hour: 3, rate: 30))
+    UserDefaults.standard.removeObject(forKey: "antcolony.gel")
+    UserDefaults.standard.set(0.6, forKey: "antcolony.brightness")
+    let dim = mean(try picture(hour: 3, rate: 30))
+    UserDefaults.standard.removeObject(forKey: "antcolony.brightness")
+    // The garden, the menu's seventh: at noon by its own clock, brown earth under a sky that is blue.
+    UserDefaults.standard.set(6.0, forKey: "antcolony.look")
+    let garden = try picture(hour: 6, rate: 30), sky = garden[w * 30 + w / 2], ground = mean(garden)
+    #expect(Int(sky & 255) > Int(sky >> 16 & 255) + 30 && ground.x > 1.3 * ground.z, "the garden's sky at noon is not blue (\(sky >> 16 & 255), \(sky >> 8 & 255), \(sky & 255)), or its earth not brown (\(ground))")
+    UserDefaults.standard.set(4.0, forKey: "antcolony.look")
+    #expect(amber.x > 2 * amber.z && abs(dim.z - 0.6 * looks[0].z) < 0.04 * looks[0].z, "the amber gel is not amber (\(amber)), or Brightness at 0.6 is not six tenths as bright (\(dim))")
     // The tank is drawn once and kept until something in it changes: the frame after the look goes from earth to
     // gel is the gel (and a minute at Speed 8, above, digs more).
     let switched = mean(try picture(hour: 3, rate: 30, then: { UserDefaults.standard.set(0.0, forKey: "antcolony.look") }, for: 1.0 / 30))
