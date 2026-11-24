@@ -607,7 +607,7 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
 /// is left out. Blurred by 16 pixels, the cloudy powder these replaced spread by 1.2% of its level and these by
 /// 0.06% to 0.17%: docs/etching.md.)
 @MainActor @Test func etchingSurfacesHaveTheirGrounds() throws {
-    #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder"]) && Etching.surface.range == 0...3 && Etching.surface.standard == 0)
+    #expect(Etching.surface.format == .choice(["Paper", "Parchment", "Blueprint", "Powder", "Copper Plate", "Slate", "Drafting Film", "Phosphor"]) && Etching.surface.range == 0...7 && Etching.surface.standard == 0)
     #expect(Etching.knobs.map(\.label) == ["Picture", "Random draws from", "Detail", "Fill the screen", "Speed", "Hold when finished", "When finished", "Replay when the desktop comes back", "Surface", "Screen", "Wet ink"])
     let (w, h, block) = (1512, 982, 56)
     for (place, surface) in Etching.surfaces.enumerated() {
@@ -622,7 +622,10 @@ private func middle(_ colours: [SIMD3<Float>]) -> SIMD3<Float> {
             } }
             let steps = means.flatMap { row in zip(row, row.dropFirst()).map { $1 - $0 } }, mean = steps.reduce(0, +) / Float(steps.count)
             let spread = (steps.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(steps.count) / 2).squareRoot() / ground.y * 100
-            #expect(simd_reduce_max(simd_abs(ground - table)) <= 2 && varied > 20 && spread < 0.3,
+            // (a plate of metal has a light across it and the grain of its polish, and a sheet with a grid is not
+            // plain either; a dark tube is too dark to have twenty colours)
+            let looks = simd_max(surface.look.light, surface.look.dark), (metal, ruled, glows) = (looks.y > 0, looks.z > 0, looks.w > 0)
+            #expect(simd_reduce_max(simd_abs(ground - table)) <= (metal ? 14 : 2) && (varied > 20 || glows) && (spread < 0.3 || metal || ruled),
                     "\(surface.name), \(dark ? "dark" : "light"): the ground is \(ground) for \(table), with \(varied) colours, and its blocks' spread is \(spread)%")
         }
     }
@@ -669,8 +672,9 @@ private func contrast(_ pixels: [UInt32]) -> (levels: Float, lighter: Bool) {
         for sun in [0.5, -0.5] {
             var found = (levels: Float(0), lighter: false)
             try with(["etching.drawn": 0.7, Etching.picture.key: 1, Etching.surface.key: Double(place), Etching.screen.key: 3, "etching.sun": sun]) { found = contrast(try Screen(1512, 982).settled()) }
-            let chalk = simd_reduce_add(surface.line.dark - surface.ground.dark) > 0
-            #expect(found.levels >= 60 && found.lighter == (chalk && sun < 0), "\(surface.name), the Sun at \(sun)°: the line is \(found.levels) levels from the ground, lighter \(found.lighter)")
+            // (lighter than the ground or darker as the tone the Sun gives has it: Phosphor's line is the lighter in both)
+            let lighter = sun > 0 ? simd_reduce_add(surface.line.light - surface.ground.light) > 0 : simd_reduce_add(surface.line.dark - surface.ground.dark) > 0
+            #expect(found.levels >= 60 && found.lighter == lighter, "\(surface.name), the Sun at \(sun)°: the line is \(found.levels) levels from the ground, lighter \(found.lighter)")
         }
     }
     try with(["etching.drawn": 0.7, Etching.picture.key: 1, Etching.screen.key: 3, "etching.sun": 0.5]) {

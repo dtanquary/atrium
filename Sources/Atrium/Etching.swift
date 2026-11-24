@@ -194,21 +194,44 @@ final class Etching: SKScene, BatteryPaced {
         typealias Tones = (light: SIMD3<Float>, dark: SIMD3<Float>)
         var name: String
         var ground: Tones, line: Tones, tooth: Tones
+        /// What else each tone has, each from 0 for none (`u_look` in the shader): how far the tooth breaks the line,
+        /// as it does chalk's; a metal's sheen; a ruled grid under the picture; and a glow round the line.
+        var look: (light: SIMD4<Float>, dark: SIMD4<Float>) = (.zero, .zero)
 
         /// This surface a share of the way to another, for easing from the one to the other.
         func mixed(with other: Surface, _ share: Float) -> Surface {
             func mix(_ a: Tones, _ b: Tones) -> Tones { (simd_mix(a.light, b.light, SIMD3(repeating: share)), simd_mix(a.dark, b.dark, SIMD3(repeating: share))) }
-            return Surface(name: other.name, ground: mix(ground, other.ground), line: mix(line, other.line), tooth: mix(tooth, other.tooth))
+            return Surface(name: other.name, ground: mix(ground, other.ground), line: mix(line, other.line), tooth: mix(tooth, other.tooth),
+                           look: (simd_mix(look.light, other.look.light, SIMD4(repeating: share)), simd_mix(look.dark, other.look.dark, SIMD4(repeating: share))))
         }
     }
+    /// The looks' places in `Surface.look`.
+    nonisolated private static func look(chalk: Float = 0, metal: Float = 0, grid: Float = 0, glow: Float = 0) -> SIMD4<Float> { [chalk, metal, grid, glow] }
     nonisolated private static func tone(_ r: Float, _ g: Float, _ b: Float) -> SIMD3<Float> { SIMD3(r, g, b) / 255 }
     /// The surfaces, in the Surface menu's order, which is stored by place: a new one goes at the end. Powder is
     /// the toy's own screen, whose levels docs/etching.md measures against photos of the real one.
+    ///
+    /// The four after Powder came with the review of 2026-11-23, and with them the looks: the dark tones of Paper and
+    /// Parchment are chalk, whose line the tooth breaks a little (a blueprint's white line is printed, and is not).
+    /// Copper Plate is the two states of an etcher's plate: bitten and inked, black lines in polished copper, and
+    /// before that under its dark ground, where the needle leaves bright copper. Slate is pencil on pale slate and
+    /// chalk on a blackboard. Drafting Film has a ruled grid under the line. Phosphor is a trace on a dark tube,
+    /// amber as its "light" tone and green as its dark one, with a glow, and its newest line the brightest.
     nonisolated static let surfaces = [
-        Surface(name: "Paper", ground: (tone(236, 230, 216), tone(58, 56, 53)), line: (tone(36, 33, 31), tone(228, 224, 214)), tooth: ([0.009, 0.008, 0.025], [0.020, 0.024, 0.05])),
-        Surface(name: "Parchment", ground: (tone(216, 199, 165), tone(74, 58, 42)), line: (tone(62, 42, 27), tone(232, 216, 184)), tooth: ([0.011, 0.010, 0.032], [0.020, 0.024, 0.05])),
+        Surface(name: "Paper", ground: (tone(236, 230, 216), tone(58, 56, 53)), line: (tone(36, 33, 31), tone(228, 224, 214)), tooth: ([0.009, 0.008, 0.025], [0.020, 0.024, 0.05]),
+                look: (look(), look(chalk: 0.45))),
+        Surface(name: "Parchment", ground: (tone(216, 199, 165), tone(74, 58, 42)), line: (tone(62, 42, 27), tone(232, 216, 184)), tooth: ([0.011, 0.010, 0.032], [0.020, 0.024, 0.05]),
+                look: (look(), look(chalk: 0.45))),
         Surface(name: "Blueprint", ground: (tone(226, 232, 238), tone(24, 60, 116)), line: (tone(38, 72, 138), tone(232, 240, 248)), tooth: ([0.009, 0.008, 0.025], [0.020, 0.024, 0.05])),
         Surface(name: "Powder", ground: (tone(152, 154, 151), tone(104, 106, 104)), line: (tone(50, 52, 54), tone(34, 35, 37)), tooth: ([0.009, 0.008, 0.025], [0.013, 0.015, 0.035])),
+        Surface(name: "Copper Plate", ground: (tone(206, 140, 98), tone(40, 32, 29)), line: (tone(34, 24, 20), tone(232, 158, 108)), tooth: ([0.006, 0.004, 0], [0.024, 0.028, 0]),
+                look: (look(metal: 1), look(metal: 1))),
+        Surface(name: "Slate", ground: (tone(190, 194, 192), tone(38, 44, 46)), line: (tone(56, 58, 62), tone(236, 234, 226)), tooth: ([0.010, 0.010, 0.012], [0.022, 0.026, 0.02]),
+                look: (look(chalk: 0.35), look(chalk: 0.6))),
+        Surface(name: "Drafting Film", ground: (tone(231, 236, 232), tone(28, 38, 50)), line: (tone(38, 42, 50), tone(226, 232, 240)), tooth: ([0.006, 0.006, 0], [0.014, 0.016, 0]),
+                look: (look(grid: 1), look(grid: 1))),
+        Surface(name: "Phosphor", ground: (tone(20, 14, 9), tone(8, 14, 10)), line: (tone(255, 178, 66), tone(104, 255, 156)), tooth: ([0.03, 0.03, 0], [0.03, 0.03, 0]),
+                look: (look(glow: 1), look(glow: 1))),
     ]
 
     /// A picture's route at one of the two widths of line.
@@ -424,6 +447,16 @@ final class Etching: SKScene, BatteryPaced {
     private let more = SKUniform(name: "u_more", texture: SKTexture(data: Data([255, 255, 0, 255]), size: CGSize(width: 1, height: 1))) // (never gone over, no ghost)
     /// The bare ground, the line gone over, and the ground's tooth, as `tint` sets them.
     private let ground = SKUniform(name: "u_ground", vectorFloat3: .zero), ink = SKUniform(name: "u_ink", vectorFloat3: .zero), tooth = SKUniform(name: "u_tooth", vectorFloat3: .zero)
+    /// The surface's looks (`Surface.look`): chalk, metal, grid and glow.
+    private let look = SKUniform(name: "u_look", vectorFloat4: .zero)
+    /// The looks that cost a frame something, which a shader has only if its surface does (`dress`).
+    struct Looks: OptionSet {
+        let rawValue: Int
+        static let metal = Looks(rawValue: 1), grid = Looks(rawValue: 2), glow = Looks(rawValue: 4)
+    }
+    /// Every uniform, for the next shader built; whether the textures have fewer texels than the display has pixels;
+    /// and the looks the sprite's shader was built with.
+    private var uniforms: [SKUniform] = [], spread = false, dressed: Looks?
     /// The textures' size, and the grid's fit in them: texels to a cell of the standard grid of 1024 by 640.
     private var wide = 1, high = 1
     /// What the textures hold; this picture's cover, at their size, for the next one's ghost; a stamp being made;
@@ -488,13 +521,24 @@ final class Etching: SKScene, BatteryPaced {
         (wide, high) = Self.texels(across: Int(pixels.x), down: Int(pixels.y))
         sprite.size = size
         sprite.anchorPoint = .zero
-        sprite.shader = SKShader(source: shaderCommon + Self.source(spread: wide != Int(pixels.x)), uniforms: [
-            SKUniform(name: "u_px", vectorFloat2: [Float(pixels.x), Float(pixels.y)]), SKUniform(name: "u_grain", texture: Self.grain),
-            texels, when, more, clock, show, clear, ghost, ground, ink, tooth, wetness])
+        spread = wide != Int(pixels.x)
+        uniforms = [SKUniform(name: "u_px", vectorFloat2: [Float(pixels.x), Float(pixels.y)]), SKUniform(name: "u_grain", texture: Self.grain),
+                    texels, when, more, clock, show, clear, ghost, ground, ink, tooth, wetness, look]
+        dress()
         addChild(sprite)
 
         let defaults = UserDefaults.standard, hooks = ["etching.drawn", "etching.cleared", "etching.ghost"].map { defaults.object(forKey: $0) as? Double }
         if hooks.contains(where: { $0 != nil }) { asked = (min(max(hooks[0] ?? 0, 0), 1), min(max(hooks[1] ?? 0, 0), 1), (hooks[2] ?? 0) > 0.5) }
+    }
+
+    /// Gives the sprite the shader for the surface on the screen: the one with that surface's looks written into it
+    /// and no others. Part-way from one surface to another it has both's. Building one is a few milliseconds, at a
+    /// change of Surface.
+    private func dress() {
+        let has = simd_max(shown.look.light, shown.look.dark), needed = Looks(rawValue: (has.y > 0 ? 1 : 0) | (has.z > 0 ? 2 : 0) | (has.w > 0 ? 4 : 0))
+        guard needed != dressed else { return }
+        dressed = needed
+        sprite.shader = SKShader(source: shaderCommon + Self.source(spread: spread, looks: needed), uniforms: uniforms)
     }
 
     /// Asks where the Mac is, once, and only while the Screen follows the Sun: the first time, macOS asks leave.
@@ -512,6 +556,7 @@ final class Etching: SKScene, BatteryPaced {
         ground.vectorFloat3Value = eased(shown.ground, shade)
         tooth.vectorFloat3Value = eased(shown.tooth, shade)
         ink.vectorFloat3Value = eased(shown.line, inked)
+        look.vectorFloat4Value = simd_mix(shown.look.light, shown.look.dark, SIMD4(repeating: Float(simd_smoothstep(0, 1, shade))))
     }
 
     /// Starts stamping a picture's route over its ghost, off the main thread. The ghost's cover is the one the
@@ -571,6 +616,7 @@ final class Etching: SKScene, BatteryPaced {
             (shade, inked, turned) = (toward(wanted, from: shade), toward(lined, from: inked), toward(1, from: turned))
             shown = from.mixed(with: Self.surfaces[picked], Float(simd_smoothstep(0, 1, turned)))
             tint()
+            dress()
         } else {
             easing = false
         }
@@ -628,7 +674,9 @@ final class Etching: SKScene, BatteryPaced {
             clear.floatValue = unravel ? 0 : Float(moment.cleared)
             ghost.floatValue = unravel ? 0 : Float(1 - simd_smoothstep(0, 1, moment.drawn * seconds[moment.picture] / Cycle.ghosting))
             stoodCleared = moment.cleared
-            wetness.floatValue = Self.wet.value > 0.5 ? Float(Self.drying * speed / max(seconds[moment.picture], 1) * LineRoute.end / 256) : 0
+            // (a glowing trace's newest line is its brightest, whatever Wet ink says, and stays so twice as long)
+            let glows = Double(look.vectorFloat4Value.w), wetFor = max(Self.wet.value > 0.5 ? Self.drying : 0, glows * Self.drying * 2)
+            wetness.floatValue = Float(wetFor * speed / max(seconds[moment.picture], 1) * LineRoute.end / 256)
         }
         show.floatValue = bare ? Float(1 - min(max((wall - (hiddenAt ?? -.infinity)) / 0.25, 0), 1))
             : replayFrom != nil ? 1 : Float(simd_smoothstep(0, 1, (wall - (shownAt ?? wall)) / 0.4))
@@ -639,7 +687,7 @@ final class Etching: SKScene, BatteryPaced {
     /// a drawn texel and a bare one is a time when nothing happened, so every read is at a texel's centre. With a
     /// texel to each pixel that is one read of each texture; with fewer texels than pixels (`spread`) it is the four
     /// round the pixel, each compared with the clock on its own and only then mixed.
-    private static func source(spread: Bool) -> String {
+    private static func source(spread: Bool, looks: Looks) -> String {
         let read = spread ? """
             vec2 q = v_tex_coord * u_tex - 0.5, f = fract(q), b = floor(q);
             float line = 0.0, cover = 0.0, ghost = 0.0;
@@ -661,6 +709,29 @@ final class Etching: SKScene, BatteryPaced {
             float drawn = step(when24(w), u_clock), fresh = drawn * clamp(u_wet - u_clock + when24(w), 0.0, u_wet) / max(u_wet, 0.000001);
             float line = w.a * (0.62 * drawn + 0.38 * max(step(again24(m), u_clock), fresh));
             float cover = w.a, ghost = m.b;
+        """
+        // The looks' own lines, written into the source only for a surface that has them: left in behind a test of
+        // `u_look`, the eight reads of the glow were made on every surface, and a frame on Paper cost 0.57 ms for 0.30.
+        // The glow reads eight texels, or four where the picture is already read four times a pixel (a 5K display).
+        let taps = spread ? 4 : 8
+        let grid = """
+            vec2 fine = abs(fract((px + 0.5) / 48.0 + 0.5) - 0.5) * 48.0, coarse = abs(fract((px + 0.5) / 240.0 + 0.5) - 0.5) * 240.0;
+            float ruled = u_look.z * 0.09 * (max(step(fine.x, 0.75), step(fine.y, 0.75)) + max(step(coarse.x, 0.75), step(coarse.y, 0.75)));
+            tone = mix(mix(u_ground, u_ink, ruled), u_ink, a);
+        """, metal = """
+            float band = (v_tex_coord.x * 0.8 + v_tex_coord.y - 0.95) * 3.0;
+            float polish = (texture2D(u_grain, vec2(px.x / 4096.0, (px.y + 0.5) / 512.0)).r - 0.5) * 0.10 + (n.w - 0.5) * 0.02;
+            float sheen = u_look.y * (0.10 * (v_tex_coord.y - v_tex_coord.x) + 0.07 * exp(-band * band) + polish);
+            tone += max(u_ground, u_ink) * sheen * (u_ground.r > u_ink.r ? 1.0 - a : a);
+        """, glow = """
+            float halo = 0.0;
+            vec2 here = floor(v_tex_coord * u_tex), per = u_tex / u_px;
+            for (float k = 0.0; k < \(taps).0 - 0.5; k += 1.0) {
+                vec2 off = vec2(cos(k * 6.2832 / \(taps).0), sin(k * 6.2832 / \(taps).0)) * (mod(k, 2.0) < 0.5 ? 3.0 : 6.5) * per;
+                vec4 t = texture2D(u_when, (clamp(here + floor(off + 0.5), vec2(0.0), u_tex - 1.0) + 0.5) / u_tex);
+                halo += t.a * step(when24(t), u_clock);
+            }
+            tone += u_ink * u_look.w * 0.5 * (halo / \(taps).0) * (1.0 - a) * (1.0 - gone) * u_show;
         """
         return """
         // When a texel was first drawn, from three of its bytes, in 65,536ths of the picture's clock to a 256th of
@@ -705,7 +776,16 @@ final class Etching: SKScene, BatteryPaced {
             float a = max(mix(line, 0.08 * cover, gone), 0.08 * ghost * u_ghost * (1.0 - gone)) * u_show;
             // The tooth is the ground's: a line darker than the ground takes it in its own measure, so its tone
             // is even, and one lighter than the ground takes no more levels of it than the ground has.
+            // The surface's looks. Chalk: the tooth breaks the line. Then, each only in a shader built for a surface
+            // that has it: a grid, lines a pixel wide every 48 and again every 240, a tenth of the way to the line's
+            // colour; metal, a light across the plate, a soft band of it and the grain of its polish, on whichever
+            // of the ground and the line is the copper; and a glow, the line's light spread about it, from texels
+            // on two rings.
+            a *= 1.0 - u_look.x * clamp(0.5 + soft * 2.2 + (n.z - 0.5) * 0.9, 0.0, 1.0);
             vec3 tone = mix(u_ground, u_ink, a);
+        \(looks.contains(.grid) ? grid : "")
+        \(looks.contains(.metal) ? metal : "")
+        \(looks.contains(.glow) ? glow : "")
             gl_FragColor = vec4(tone * (1.0 + 0.02 * (v_tex_coord.y - v_tex_coord.x)) + tooth * min(tone, u_ground), 1.0);
         }
         """
