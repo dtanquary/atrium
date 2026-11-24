@@ -21,8 +21,40 @@ import Synchronization
 final class AntColony: SKScene {
     /// The tank's medium, every one Dave was shown: the blue gel lit from its base, deep and dim, or brighter with
     /// a bloom over each lamp; sand, dimmed and warm as a wallpaper wants it, or as white as the toy's; or earth.
-    nonisolated static let look = Knob(key: "antcolony.look", label: "Look", range: 0...4, standard: 0, section: "Tank",
-                                       format: .choice(["Gel", "Bright Gel", "Sand", "White Sand", "Earth"]))
+    /// The last pick follows the system: White Sand in Light Mode and Gel in Dark, changed there and then like any
+    /// other change of look (by choice there is no light gel or dark sand: White Sand is the bright one).
+    nonisolated static let look = Knob(key: "antcolony.look", label: "Look", range: 0...5, standard: 0, section: "Tank",
+                                       format: .choice(["Gel", "Bright Gel", "Sand", "White Sand", "Earth", "Match Appearance"]))
+    /// The look Match Appearance stands for.
+    @MainActor private static var matched: Int { systemIsDark ? 0 : 3 }
+    /// How bright the tank and its ants are drawn, for a dimmer desktop than a look comes with, or a brighter one.
+    nonisolated static let brightness = Knob(key: "antcolony.brightness", label: "Brightness", range: 0.5...1.3, standard: 1, section: "Tank")
+
+    /// The gel in other colours, each a matrix that the blue gel's finished colour is put through. Most are the
+    /// blue turned round the grey axis by so many degrees, as a television turns a hue (its lightness kept), and
+    /// brightened a little where the turned blue reads as dark. Amber is the blue with its red and blue changed
+    /// over, dimmed: turned, a blue never comes to orange with pale yellow rims. Blue is the gel as Dave chose it,
+    /// and its shader is untouched: each other colour is a source of its own with its matrix written in.
+    nonisolated static let gels: [(name: String, mix: simd_double3x3)] = [
+        ("Blue", matrix_identity_double3x3), ("Aqua", turned(35, 1.12)), ("Green", turned(75, 1)),
+        ("Amber", 0.8 * simd_double3x3(rows: [SIMD3(0, 0, 1), SIMD3(0, 1, 0), SIMD3(1, 0, 0)])),
+        ("Rose", turned(-115, 1.1)), ("Magenta", turned(-75, 1)), ("Violet", turned(-40, 1))]
+    /// Colours turned round the grey axis by `degrees`, and `gain` times as bright.
+    nonisolated static func turned(_ degrees: Double, _ gain: Double) -> simd_double3x3 {
+        let yiq = simd_double3x3(rows: [SIMD3(0.299, 0.587, 0.114), SIMD3(0.596, -0.274, -0.322), SIMD3(0.211, -0.523, 0.312)])
+        let a = degrees * .pi / 180
+        return gain * (yiq.inverse * simd_double3x3(rows: [SIMD3(1, 0, 0), SIMD3(0, cos(a), -sin(a)), SIMD3(0, sin(a), cos(a))]) * yiq)
+    }
+    /// A colour of the blue gel as it is in the gel at `index` of `gels`.
+    nonisolated static func gel(_ colour: SIMD3<Double>, _ index: Int) -> SIMD3<Double> { simd_max(gels[index].mix * colour, SIMD3(repeating: 0)) }
+    /// Each gel's colours, as swatches under Look while it is that gel: its depths, a tunnel and a tunnel's rim. A
+    /// gel keeps its own pick; Random is another colour with each nest.
+    nonisolated static let palettes = ["antcolony.gel", "antcolony.brightgel"].enumerated().map { look, key in
+        PaletteChoice(key: key, options: gels.indices.map { k in
+            let swatch = [SIMD3(0.03, 0.15, 0.55), SIMD3(0.149, 0.439, 0.925), SIMD3(0.690, 0.945, 0.984)].map { SIMD3<Float>(gel($0, k)) }
+            return (gels[k].name, swatch, swatch)
+        }, standard: "Blue", shownWhen: AntColony.look.key, shownAt: Double(look))
+    }
     /// How fast a nest is dug: at 1 it takes the day, and at the top three hours. Moving it never moves the dig:
     /// the nest goes on from where it is at the new pace (`Cycle`). The ants walk no faster for it, so the faster
     /// the digging the more of it goes on with no ant at the face: the top is where a face that moves still has an
@@ -40,7 +72,7 @@ final class AntColony: SKScene {
     // walks: ninety ants are 2 ms of a frame's CPU on the largest display. One shader drawing a whole ant would
     // lift that.
     nonisolated static let crowd = Knob(key: "antcolony.ants", label: "Colony size", range: 0.5...2, standard: 1, section: "Ants", format: .times)
-    nonisolated static let knobs = [look, speed, antSize, crowd]
+    nonisolated static let knobs = [look, brightness, speed, antSize, crowd]
 
     /// An ant's length in points at each size, and in cells of the nest's map at every size.
     nonisolated private static let lengths = [13.0, 22.0, 36.0], antCells = 11.0
@@ -190,7 +222,7 @@ final class AntColony: SKScene {
     /// is a red harvester lit from above, its far legs darker, with a shadow on the pane behind it. `gain` dims
     /// the dim sand's ants with their sand.
     private struct Style: Equatable {
-        var lit: Bool, length: Double, gain: Double, soil = false
+        var lit: Bool, length: Double, gain: Double, soil = false, gel = 0
 
         func tone(_ r: Double, _ g: Double, _ b: Double, _ by: Double = 1) -> NSColor {
             NSColor(srgbRed: min(r * by * gain / 255, 1), green: min(g * by * gain / 255, 1), blue: min(b * by * gain / 255, 1), alpha: 1)
@@ -200,7 +232,10 @@ final class AntColony: SKScene {
         /// A grain in its jaws or dropped on the spoil: a crumb of the gel, of the sand, or of the soil (a little
         /// lighter than the soil is drawn, to show in a dark tunnel; it was the sand's, a white bead on brown earth,
         /// which read as an egg being carried).
-        var grain: NSColor { soil ? tone(185, 143, 95, 0.84) : lit ? tone(222, 212, 194) : tone(118, 172, 240) }
+        var grain: NSColor {
+            let crumb = AntColony.gel(SIMD3(118, 172, 240), gel)
+            return soil ? tone(185, 143, 95, 0.84) : lit ? tone(222, 212, 194) : tone(crumb.x, crumb.y, crumb.z)
+        }
     }
 
     /// One ant's sprites: its body, the lengths of its legs (three to a leg for the largest ants, two for the
@@ -287,6 +322,7 @@ final class AntColony: SKScene {
                 context.strokePath()
             }
         }
+        if bodies.count >= 8 { bodies.removeFirst() } // (Brightness makes a new style at each step of its slider)
         bodies.append((style, texture))
         return texture
     }
@@ -317,6 +353,8 @@ final class AntColony: SKScene {
     /// The share dug, in steps (`update`); how many times that share a cell's rank is from it, for the shader to
     /// open a cell over the digging of the twenty before it; and the whole picture's fade up when a farm lands.
     private let dug = SKUniform(name: "u_dug", float: 0), fade = SKUniform(name: "u_fade", float: 1), show = SKUniform(name: "u_show", float: 0)
+    /// Brightness, as the shader has it.
+    private let bright = SKUniform(name: "u_bright", float: 1)
     /// The tank in cells and the row of its ground line, for the shader.
     private let cells = SKUniform(name: "u_cells", vectorFloat3: [1, 1, 0])
     /// The nest's map, the spoil's heights and the surroundings: a single texel each until a nest lands, by when
@@ -328,6 +366,8 @@ final class AntColony: SKScene {
     private static let nowhere = SKTexture(data: Data([255, 255, 128, 255]), size: CGSize(width: 1, height: 1))
     /// A cell and a pixel in points, and each look's shader, made when first wanted.
     private var cell = 2.0, pixel = 0.5, shaders: [Int: SKShader] = [:]
+    /// Each gel's colour as Settings has it, by its place in `gels`; nil is Random, another with each nest.
+    private var colours: [Int?] = [0, 0]
     /// The farm on the screen, and its ants' sprites, in the style they were made in, and the grains they have dropped.
     private var key: Key?, nest: Nest?, colony: Colony?, figures: [Figure] = [], crumbs: [SKSpriteNode] = [], style: Style?
     /// A farm being baked; the surroundings being worked out for a later share of the digging; and the share the
@@ -356,16 +396,27 @@ final class AntColony: SKScene {
 
         let defaults = UserDefaults.standard
         asked = ((defaults.object(forKey: "antcolony.day") as? Double).map { Int($0) }, defaults.object(forKey: "antcolony.hour") as? Double)
+        settingsChanged()
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: UserDefaults.didChangeNotification, object: nil)
     }
 
-    /// The shader for a look, by its place in the Look menu.
-    private func shader(_ look: Int) -> SKShader {
-        if let made = shaders[look] { return made }
-        let made = SKShader(source: shaderCommon + Self.source(look), uniforms: [
+    /// What Settings holds that is not a knob: each gel's colour, by name (a name no gel has, as an older or a
+    /// newer version's might be, is the standard).
+    @objc private func settingsChanged() {
+        colours = Self.palettes.map { choice in
+            let name = UserDefaults.standard.string(forKey: choice.key) ?? choice.standard
+            return name.isEmpty ? nil : Self.gels.firstIndex { $0.name == name } ?? 0
+        }
+    }
+
+    /// The shader for a look, by its place in the Look menu, and for a gel in the colour at `colour` of `gels`.
+    private func shader(_ look: Int, _ colour: Int) -> SKShader {
+        if let made = shaders[look * 16 + colour] { return made }
+        let made = SKShader(source: shaderCommon + Self.source(look, gel: colour), uniforms: [
             cells, SKUniform(name: "u_bl", float: Float(Self.antCells)), SKUniform(name: "u_px", float: Float(size.width / pixel)),
-            SKUniform(name: "u_grain", texture: Self.grain), map, heap, near, dug, fade, show]
+            SKUniform(name: "u_grain", texture: Self.grain), map, heap, near, dug, fade, show, bright]
             + (look < 4 ? [SKUniform(name: "u_scatter", texture: Self.scatter)] : []))
-        shaders[look] = made
+        shaders[look * 16 + colour] = made
         return made
     }
 
@@ -464,8 +515,12 @@ final class AntColony: SKScene {
 
         // The look: its shader, and the ants to suit it (shapes against the gel, lit in sand and in earth, and
         // dimmed with the dim sand).
-        let pick = min(max(look, 0), 4)
-        if medium.shader !== shader(pick) { medium.shader = shader(pick) }
+        let pick = look == 5 ? Self.matched : min(max(look, 0), 4)
+        // (a gel's colour: the one picked, or on Random another with each nest)
+        let colour = pick < 2 ? colours[pick] ?? (key.day * 100 + key.turn) % Self.gels.count : 0
+        if medium.shader !== shader(pick, colour) { medium.shader = shader(pick, colour) }
+        let brightness = Self.brightness.value
+        if bright.floatValue != Float(brightness) { bright.floatValue = Float(brightness) }
         medium.isHidden = false
         // The dig as the shader shows it moves in whole steps, so the tank is drawn again only when it has moved:
         // a cell at a time, or as many as the farm digs in half a second at its fastest at this Speed (a large tank
@@ -478,7 +533,7 @@ final class AntColony: SKScene {
         swarm.alpha = CGFloat(show.floatValue)
 
         // The ants and the grains they have dropped, made afresh when the look or the size changes.
-        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: pick == 2 ? 0.86 : 1, soil: pick == 4)
+        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick == 4, gel: colour)
         if style != wantedStyle {
             swarm.removeAllChildren()
             (figures, crumbs, style) = ([], [], wantedStyle)
@@ -562,7 +617,7 @@ final class AntColony: SKScene {
     ///
     /// Each look is its own source, the two gels and the two sands as well: a variant behind a uniform can move
     /// pixels where it never runs (Sources/CLAUDE.md).
-    private static func source(_ look: Int) -> String {
+    private static func source(_ look: Int, gel: Int = 0) -> String {
         let place = [grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
                      grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
                      grains("0.10", at: "home * 0.10 * u_bl"), grains("0.10", at: "home * 0.10 * u_bl"),
@@ -571,6 +626,9 @@ final class AntColony: SKScene {
         let picture = [gelLook, brightGelLook,
                        sandLook(sand: "vec3(0.860, 0.790, 0.680)", pane: "vec3(0.557, 0.502, 0.431)", tone: "0.66"),
                        sandLook(sand: "vec3(0.905, 0.868, 0.800)", pane: "vec3(0.560, 0.562, 0.560)", tone: "1.12"), earthLook][look]
+        // A gel of another colour is the blue gel with its finished colour turned (`gels`), written into its source.
+        let to = Self.gels[gel].mix.columns
+        let turned = look > 1 || gel == 0 ? "" : "    colour = max(colour.r * vec3(\(to.0.x), \(to.0.y), \(to.0.z)) + colour.g * vec3(\(to.1.x), \(to.1.y), \(to.1.z)) + colour.b * vec3(\(to.2.x), \(to.2.y), \(to.2.z)), 0.0);"
         return """
         float sq(float x) { return x * x; }
 
@@ -609,7 +667,8 @@ final class AntColony: SKScene {
             float x = v_tex_coord.x, down = 1.0 - v_tex_coord.y;
 
         \(picture)
-            colour *= 1.0 - 0.38 * (sq(x - 0.5) + sq(down - 0.5));
+        \(turned)
+            colour *= (1.0 - 0.38 * (sq(x - 0.5) + sq(down - 0.5))) * u_bright;
             // Half a level of noise to each pixel, so that a slow fade lands on no staircase: the gel's dark air
             // stood in bands up to 42 pixels high, each one level of 255 from the next.
             colour += (hash42(floor(vec2(x, down * u_cells.y / u_cells.x) * u_px) + 31.0).x - 0.5) / 255.0;

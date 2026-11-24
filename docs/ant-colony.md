@@ -143,6 +143,9 @@ Dave asked for a review of the whole wallpaper on 2026-11-23 (its findings are a
 - **In Earth a grain is soil.** A grain in an ant's jaws, or lying on the heap for its 45 seconds, took the sand's pale colour in every lit look, so on brown earth the ants carried white beads that read as eggs. Earth's is its soil's colour, a little lighter than the soil is drawn so that it shows in a dark tunnel.
 - **Sand's grains are not all one bead.** They were round, one hue, three in a hundred dark, and at Large read as foam beads. Each now lies its own way and is up to a third again as long as it is wide (never past the round bead its neighbour leaves room for, so none overlaps), one in fourteen is amber and one in twelve grey. All of it from the hash a grain already had.
 - **The gel's light comes up in shafts.** The gel's glow varied from place to place by the slow blots, round, 5% and 3%, and the gel looked cloudy where real gel is clear. The same blots are drawn ten times as tall as they are wide, half as wide as they were: faint shafts of the lamps' light, in both gels. One more read of the noise on a frame that draws the tank again. Dave chose the gel's look from the mock-ups with the clouds in it, and has not ruled on this.
+- **Gel colours** (`gels`). Swatches under Look while it is one of the gels, as Meander's colours hang under its look: Blue, Aqua, Green, Amber, Rose, Magenta, Violet, and Random, which is another with each nest. Each is the blue gel's finished colour put through a matrix written into a source of its own, so Blue's shader is the one it was. Five are the blue turned round the grey axis (35, 75, -115, -75 and -40 degrees, as a television turns a hue), Aqua and Rose a little brighter since a turned blue keeps blue's low lightness. Amber is not a turn, which only ever gave a dusty pink with pink rims: it is the blue with its red and blue changed over, at eight tenths, which is orange gel with pale yellow rims. A crumb in an ant's jaws is turned with its gel. The colours were picked on stills by the builder; Dave has not seen them.
+- **Brightness**, 0.5 to 1.3: the tank's shader and the lit ants' paint together. The tank is drawn again only while the slider moves.
+- **Match Appearance**, the last pick of Look: White Sand in Light Mode, Gel in Dark, changed there and then by the scene itself as any change of look is, so nothing is rebuilt when the system changes. (There is still no light gel or dark sand, by choice.)
 
 ## Rights
 
@@ -158,7 +161,9 @@ From the search of 2026-10-12, by a helper who read the USPTO's records; the bui
 
 | Setting | Key | What it does | Default |
 |---|---|---|---|
-| Look | `antcolony.look` | Gel, Bright Gel, Sand, White Sand or Earth, stored as 0 to 4. The shader and the ants change there and then; the nest stays | Gel |
+| Look | `antcolony.look` | Gel, Bright Gel, Sand, White Sand, Earth, or Match Appearance (White Sand in Light Mode and Gel in Dark), stored as 0 to 5. The shader and the ants change there and then; the nest stays | Gel |
+| Colors | `antcolony.gel`, `antcolony.brightgel` | Under Look while it is a gel: Blue, Aqua, Green, Amber, Rose, Magenta or Violet, by name, each gel keeping its own; Random (stored empty) is another colour with each nest | Blue |
+| Brightness | `antcolony.brightness` | 0.5 to 1.3 times as bright, the tank and its ants together | 1 |
 | Speed | `antcolony.speed` | 1× to 8×: a nest takes 24 hours divided by it. Moving it never moves the dig; the nest goes on from where it is at the new pace. At 1 a farm begins only at six; above 1, as the last ends | 1× |
 | Ant size | `antcolony.size` | Small, Medium, Large: an ant 13, 22 or 36 points long. The tank is the display at any size, so smaller ants get a bigger nest, baked afresh | Medium |
 | Colony size | `antcolony.ants` | 0.5× to 2× an ant to every 130 square ant lengths of tank when the nest is done (24 on a 14-inch display at Medium, 69 at Small), ninety at the most | 1× |

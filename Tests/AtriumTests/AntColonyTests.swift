@@ -180,7 +180,7 @@ import Testing
 /// smallest ants, twice as many of them, at the top speed. And each of the five looks is its own: the gels blue
 /// and one brighter, the sand warm, the white sand paler, the earth brown. And the copy Settings runs behind its page opens on a nest worth judging its settings by.
 @MainActor @Test func antColonyLooksTheSameAtAnyFrameRate() throws {
-    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed"]
+    let keys = ["antcolony.day", "antcolony.hour", "antcolony.look", "antcolony.size", "antcolony.ants", "antcolony.speed", "antcolony.gel", "antcolony.brightness"]
     defer { keys.forEach(UserDefaults.standard.removeObject) }
     UserDefaults.standard.set(20261012.0, forKey: "antcolony.day")
     let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
@@ -260,6 +260,17 @@ import Testing
     #expect(looks[0].z > 2 * looks[0].x && looks[1].z > 1.1 * looks[0].z, "the gels are not blue, or the bright one no brighter")
     #expect(looks[2].x > 1.15 * looks[2].z && looks[2].x > 70 && looks[3].x > 1.3 * looks[2].x, "the sand is not warm, or the white sand no whiter")
     #expect(looks[4].x > 1.4 * looks[4].z && looks[4].x / looks[4].z > looks[2].x / looks[2].z, "the earth is not brown, or no browner than sand")
+    // A gel in another colour, by its swatch's name, is that colour (amber is red where the gel was blue); and
+    // Brightness dims the tank by as much as it says.
+    UserDefaults.standard.set(0.0, forKey: "antcolony.look")
+    UserDefaults.standard.set("Amber", forKey: "antcolony.gel")
+    let amber = mean(try picture(hour: 3, rate: 30))
+    UserDefaults.standard.removeObject(forKey: "antcolony.gel")
+    UserDefaults.standard.set(0.6, forKey: "antcolony.brightness")
+    let dim = mean(try picture(hour: 3, rate: 30))
+    UserDefaults.standard.removeObject(forKey: "antcolony.brightness")
+    UserDefaults.standard.set(4.0, forKey: "antcolony.look")
+    #expect(amber.x > 2 * amber.z && abs(dim.z - 0.6 * looks[0].z) < 0.04 * looks[0].z, "the amber gel is not amber (\(amber)), or Brightness at 0.6 is not six tenths as bright (\(dim))")
     // The tank is drawn once and kept until something in it changes: the frame after the look goes from earth to
     // gel is the gel (and a minute at Speed 8, above, digs more).
     let switched = mean(try picture(hour: 3, rate: 30, then: { UserDefaults.standard.set(0.0, forKey: "antcolony.look") }, for: 1.0 / 30))

@@ -21,7 +21,7 @@ import Testing
 
 /// Swatches under a menu (`Wallpaper.looks`) hang together, for every wallpaper that has them: each set names a
 /// menu among its wallpaper's knobs and a pick that menu has, no two sets share a pick or a key (nor a knob's), and
-/// every swatch has colours for both modes. Only Meander has them so far: every other wallpaper's page is as it was.
+/// every swatch has colours for both modes. Ant Colony, Meander and Space Tour have them: every other wallpaper's page is as it was.
 @MainActor @Test func everySwatchUnderAMenuHangsTogether() {
     for wallpaper in allScenes where !wallpaper.looks.isEmpty {
         for look in wallpaper.looks {
@@ -38,5 +38,5 @@ import Testing
         #expect(Set(keys).count == keys.count, "\(wallpaper.name) stores two settings under one key")
         #expect(Set(wallpaper.looks.map { "\($0.shownWhen ?? "") \($0.shownAt ?? -1)" }).count == wallpaper.looks.count, "\(wallpaper.name) has two sets of swatches for one pick")
     }
-    #expect(allScenes.filter { !$0.looks.isEmpty }.map(\.name) == ["Meander", "Space Tour"]) // a new one: look at its Settings page, then add it here
+    #expect(allScenes.filter { !$0.looks.isEmpty }.map(\.name) == ["Ant Colony", "Meander", "Space Tour"]) // a new one: look at its Settings page, then add it here
 }

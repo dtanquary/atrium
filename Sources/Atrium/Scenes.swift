@@ -122,7 +122,7 @@ struct Refresh {
     Wallpaper(name: "Etching", icon: "scribble.variable", tint: .gray, blurb: "Old etchings, engravings and woodcuts, drawn in one unbroken line.",
               make: etching, knobs: Etching.knobs, followsAppearance: true),
     Wallpaper(name: "Ant Colony", icon: "ant.fill", tint: .blue, blurb: "Ants digging a new nest every day, seen through the glass.",
-              make: antColony, knobs: AntColony.knobs, batteryRate: 20),
+              make: antColony, knobs: AntColony.knobs, looks: AntColony.palettes, batteryRate: 20),
     Wallpaper(name: "Beehive", icon: "hexagon.fill", tint: .orange,
               blurb: "An observation hive: comb drawn out, filled with honey and capped through the day, by the real clock.",
               make: beehive, knobs: Beehive.knobs, status: (key: "weather.status", below: "beehive.cold"), refresh: .weather,
