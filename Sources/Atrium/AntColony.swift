@@ -23,8 +23,12 @@ final class AntColony: SKScene {
     /// a bloom over each lamp; sand, dimmed and warm as a wallpaper wants it, or as white as the toy's; or earth.
     /// The last pick follows the system: White Sand in Light Mode and Gel in Dark, changed there and then like any
     /// other change of look (by choice there is no light gel or dark sand: White Sand is the bright one).
-    nonisolated static let look = Knob(key: "antcolony.look", label: "Look", range: 0...5, standard: 0, section: "Tank",
-                                       format: .choice(["Gel", "Bright Gel", "Sand", "White Sand", "Earth", "Match Appearance"]))
+    /// And Garden is no tank: earth in section under a sky that follows the hour, with grass on top and the spoil
+    /// as bare mounds in it, as a natural history book cuts the ground open. (Dave's rule for the others is that
+    /// the display is a tank's glass; he asked for this one with the rest of the review of 2026-11-23, which listed
+    /// it without recommending it for that reason.)
+    nonisolated static let look = Knob(key: "antcolony.look", label: "Look", range: 0...6, standard: 0, section: "Tank",
+                                       format: .choice(["Gel", "Bright Gel", "Sand", "White Sand", "Earth", "Match Appearance", "Garden"]), order: [0, 1, 2, 3, 4, 6, 5])
     /// The look Match Appearance stands for.
     @MainActor private static var matched: Int { systemIsDark ? 0 : 3 }
     /// How bright the tank and its ants are drawn, for a dimmer desktop than a look comes with, or a brighter one.
@@ -400,8 +404,8 @@ final class AntColony: SKScene {
     /// The share dug, in steps (`update`); how many times that share a cell's rank is from it, for the shader to
     /// open a cell over the digging of the twenty before it; and the whole picture's fade up when a farm lands.
     private let dug = SKUniform(name: "u_dug", float: 0), fade = SKUniform(name: "u_fade", float: 1), show = SKUniform(name: "u_show", float: 0)
-    /// Brightness, as the shader has it.
-    private let bright = SKUniform(name: "u_bright", float: 1)
+    /// Brightness, as the shader has it; and for the garden the hour of its sky, 0 to 24, in whole minutes.
+    private let bright = SKUniform(name: "u_bright", float: 1), hour = SKUniform(name: "u_hour", float: 12)
     /// The tank in cells and the row of its ground line, for the shader.
     private let cells = SKUniform(name: "u_cells", vectorFloat3: [1, 1, 0])
     /// The nest's map, the spoil's heights and the surroundings: a single texel each until a nest lands, by when
@@ -487,7 +491,7 @@ final class AntColony: SKScene {
         let made = SKShader(source: shaderCommon + Self.source(look, gel: colour), uniforms: [
             cells, SKUniform(name: "u_bl", float: Float(Self.antCells)), SKUniform(name: "u_px", float: Float(size.width / pixel)),
             SKUniform(name: "u_grain", texture: Self.grain), map, heap, near, dug, fade, show, bright]
-            + (look < 4 ? [SKUniform(name: "u_scatter", texture: Self.scatter)] : []))
+            + (look < 4 ? [SKUniform(name: "u_scatter", texture: Self.scatter)] : []) + (look == 5 ? [hour] : []))
         shaders[look * 16 + colour] = made
         return made
     }
@@ -630,7 +634,13 @@ final class AntColony: SKScene {
 
         // The look: its shader, and the ants to suit it (shapes against the gel, lit in sand and in earth, and
         // dimmed with the dim sand).
-        let pick = look == 5 ? Self.matched : min(max(look, 0), 4)
+        let pick = look == 5 ? Self.matched : look == 6 ? 5 : min(max(look, 0), 4) // (0 to 4 as the menu has them, and 5 the garden)
+        if pick == 5 {
+            // The garden's sky is the wall clock's, whatever Speed is, a minute at a time (the tank is drawn again
+            // for each); a scene asked for another day or hour, a test's or a still's, wears that farm's own hour.
+            let clock = ((own != nil ? now.hours : Self.day(at: wall).hours) + Self.dawn).truncatingRemainder(dividingBy: 24)
+            if hour.floatValue != Float((clock * 60).rounded() / 60) { hour.floatValue = Float((clock * 60).rounded() / 60) }
+        }
         // (a gel's colour: the one picked, or on Random another with each nest)
         let colour = pick < 2 ? colours[pick] ?? (key.day * 100 + key.turn) % Self.gels.count : 0
         if medium.shader !== shader(pick, colour) { medium.shader = shader(pick, colour) }
@@ -650,7 +660,7 @@ final class AntColony: SKScene {
         if swarm.alpha != ants { swarm.alpha = ants }
 
         // The ants and the grains they have dropped, made afresh when the look or the size changes.
-        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick == 4, gel: colour)
+        let wantedStyle = Style(lit: pick >= 2, length: Self.lengths[key.size], gain: (pick == 2 ? 0.86 : 1) * brightness, soil: pick >= 4, gel: colour)
         if style != wantedStyle {
             swarm.removeAllChildren()
             (figures, crumbs, grains, laid, style) = ([], [], [], (-1, -1), wantedStyle)
@@ -793,11 +803,12 @@ final class AntColony: SKScene {
         let place = [grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
                      grains(Self.crumb, at: "mix(cell, home * \(Self.crumb) * u_bl, step(cell.y, ground) * step(home.y * \(Self.crumb) * u_bl, ground))"),
                      grains("0.10", at: "home * 0.10 * u_bl"), grains("0.10", at: "home * 0.10 * u_bl"),
+                     "    vec2 at = cell + 0.035 * u_bl * n.rg * step(ground + 0.5, cell.y);",
                      "    vec2 at = cell + 0.035 * u_bl * n.rg * step(ground + 0.5, cell.y);"][look]
         let dug = look == 2 || look == 3 ? fourCells : sixteenCells
         let picture = [gelLook, brightGelLook,
                        sandLook(sand: "vec3(0.860, 0.790, 0.680)", pane: "vec3(0.557, 0.502, 0.431)", tone: "0.66"),
-                       sandLook(sand: "vec3(0.905, 0.868, 0.800)", pane: "vec3(0.560, 0.562, 0.560)", tone: "1.12"), earthLook][look]
+                       sandLook(sand: "vec3(0.905, 0.868, 0.800)", pane: "vec3(0.560, 0.562, 0.560)", tone: "1.12"), earthLook, gardenLook][look]
         // A gel of another colour is the blue gel with its finished colour turned (`gels`), written into its source.
         let to = Self.gels[gel].mix.columns
         let turned = look > 1 || gel == 0 ? "" : "    colour = max(colour.r * vec3(\(to.0.x), \(to.0.y), \(to.0.z)) + colour.g * vec3(\(to.1.x), \(to.1.y), \(to.1.z)) + colour.b * vec3(\(to.2.x), \(to.2.y), \(to.2.z)), 0.0);"
@@ -1089,7 +1100,15 @@ final class AntColony: SKScene {
     /// in clumps, lit from the upper left; a tunnel is dark, the soil behind it in the shadow of its upper lip,
     /// with crumbs left on the pane beside its walls and a little light on its floor; the room above is dark.
     /// The ants are not dimmed with it, or they would not be seen in its tunnels.
-    private static let earthLook = """
+    private static let earthLook = soilLook + """
+            hollow = mix(hollow, vec3(0.078, 0.075, 0.078) * (1.25 - 0.5 * down), step(cell.y, ground));
+
+            vec3 colour = mix(hollow, face, solid) * 0.60;
+            colour += 0.012 * exp(-sq((x - 0.25 - 0.35 * down) / 0.07)) * vec3(1.0, 0.957, 0.882); // a reflection in the pane
+    """
+
+    /// The soil of Earth and of the garden, and a tunnel in it.
+    private static let soilLook = """
             vec3 soil = vec3(0.725, 0.561, 0.373) * (1.0 - clamp(slow.b - 0.5, 0.0, 2.0) * vec3(0.03, 0.045, 0.06));
             vec3 face = soil * (1.0 + 0.085 * n.r + 0.05 * n.b + 0.03 * slow.r) * (1.0 + 0.07 * n.g + 0.04 * n.a) * (1.0 + 0.04 * spoil);
             float edge = clamp((1.0 - close) * 2.0, 0.0, 1.0); // the soil's last crumbs before a tunnel
@@ -1102,10 +1121,42 @@ final class AntColony: SKScene {
             vec3 hollow = mix(wall, back, pow(depth, 1.2));
             float left = 0.55 * pow(clamp(close * 1.6, 0.0, 1.0), 1.5); // how thick the crumbs lie: thickest at the wall
             hollow = mix(hollow, face * 0.78, smoothstep(0.0, 0.5, n.r + 0.6 * n.b - 2.3 + 5.0 * left) * clamp(left * 12.0, 0.0, 1.0));
-            hollow = mix(hollow, vec3(0.078, 0.075, 0.078) * (1.25 - 0.5 * down), step(cell.y, ground));
 
-            vec3 colour = mix(hollow, face, solid) * 0.60;
-            colour += 0.012 * exp(-sq((x - 0.25 - 0.35 * down) / 0.07)) * vec3(1.0, 0.957, 0.882); // a reflection in the pane
+    """
+
+    /// The garden: Earth's soil in section, darker for a few body lengths under the turf where the humus is, with
+    /// fine roots hanging in it; grass on the ground, none where the spoil lies, so that the mounds are bare earth
+    /// in a lawn; and over it a sky by the hour (`u_hour`): pale by day, warm and low at each end of it, dark with
+    /// stars by night, when the soil is dimmer too.
+    private static let gardenLook = soilLook + """
+            float sun = cos((u_hour - 13.0) * 0.2618); // 1 at one in the afternoon, -1 at one at night
+            float day = smoothstep(-0.12, 0.30, sun), low = exp(-sq(sun / 0.24)), dim = 0.62 + 0.38 * day;
+            float up = clamp((ground - cell.y) / ground, 0.0, 1.0);
+            vec3 sky = mix(mix(vec3(0.050, 0.065, 0.150), vec3(0.520, 0.660, 0.800), day) + vec3(0.800, 0.380, 0.140) * 0.50 * low * (1.0 - up),
+                           mix(vec3(0.012, 0.018, 0.055), vec3(0.180, 0.350, 0.600), day), pow(up, 0.75));
+            sky += (1.0 - day) * step(0.9982, h.x) * (0.3 + 0.7 * h.y) * smoothstep(0.05, 0.4, up); // stars
+            face *= 0.70 + 0.30 * smoothstep(0.0, 3.5 * u_bl, cell.y - ground + 0.2 * u_bl * slow.g);
+            hollow = mix(hollow, sky / (0.60 * dim), step(cell.y, ground));
+            vec3 colour = mix(hollow, face, solid) * 0.60 * dim;
+
+            // Grass and roots: a blade to each sixth of a body length, each its own height and lean, standing on
+            // the ground as it is at this column; and under one blade in five a root.
+            float turf = clamp(1.0 - (top.x - top.z - 0.7 * u_bl) / (0.7 * u_bl), 0.0, 1.0), gap = 0.15 * u_bl; // (it stands through a little spoil)
+            float rise = ground - cell.y - top.x, fall = cell.y - ground + top.z, blades = 0.0, tip = 0.0, roots = 0.0;
+            for (int k = -3; k <= 3; k++) {
+                float id = floor(cell.x / gap) + float(k);
+                vec4 r = hash42(vec2(id, 11.0));
+                float foot = (id + 0.5 + 0.4 * (r.y - 0.5)) * gap;
+                float tall = u_bl * (0.6 + 1.5 * r.x * r.x) * turf, t = rise / max(tall, 0.001);
+                float blade = clamp((0.05 * u_bl * (1.0 - 0.85 * t) - abs(cell.x - foot - (r.z - 0.5) * 0.5 * tall * t * t)) * ppc + 0.5, 0.0, 1.0) * step(0.0, rise) * step(t, 1.0);
+                tip = mix(tip, t * (0.7 + 0.3 * r.w), step(blades, blade) * step(0.001, blade));
+                blades = max(blades, blade);
+                float deep = u_bl * (0.8 + 2.4 * r.x), s = fall / deep;
+                float bend = 0.22 * u_bl * sin(fall / (0.5 * u_bl) + 6.2832 * r.y) * s;
+                roots = max(roots, clamp((0.03 * u_bl * (1.0 - s) - abs(cell.x - foot - bend)) * ppc + 0.5, 0.0, 1.0) * step(0.0, fall) * step(s, 1.0) * step(r.w, 0.2) * turf);
+            }
+            colour = mix(colour, colour * 1.35 + vec3(0.05, 0.04, 0.02) * dim, roots * solid * 0.55);
+            colour = mix(colour, mix(vec3(0.075, 0.170, 0.050), vec3(0.380, 0.560, 0.190), tip) * (0.26 + 0.74 * day), blades);
     """
 }
 

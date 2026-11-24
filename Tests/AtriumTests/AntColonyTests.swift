@@ -377,6 +377,10 @@ import Testing
     UserDefaults.standard.set(0.6, forKey: "antcolony.brightness")
     let dim = mean(try picture(hour: 3, rate: 30))
     UserDefaults.standard.removeObject(forKey: "antcolony.brightness")
+    // The garden, the menu's seventh: at noon by its own clock, brown earth under a sky that is blue.
+    UserDefaults.standard.set(6.0, forKey: "antcolony.look")
+    let garden = try picture(hour: 6, rate: 30), sky = garden[w * 30 + w / 2], ground = mean(garden)
+    #expect(Int(sky & 255) > Int(sky >> 16 & 255) + 30 && ground.x > 1.3 * ground.z, "the garden's sky at noon is not blue (\(sky >> 16 & 255), \(sky >> 8 & 255), \(sky & 255)), or its earth not brown (\(ground))")
     UserDefaults.standard.set(4.0, forKey: "antcolony.look")
     #expect(amber.x > 2 * amber.z && abs(dim.z - 0.6 * looks[0].z) < 0.04 * looks[0].z, "the amber gel is not amber (\(amber)), or Brightness at 0.6 is not six tenths as bright (\(dim))")
     // The tank is drawn once and kept until something in it changes: the frame after the look goes from earth to
