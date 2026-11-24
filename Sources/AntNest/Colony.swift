@@ -52,7 +52,10 @@ public struct Ant: Sendable {
     /// How far its middle is from the tunnel's centre line, in cells, to the left of the way the tunnel runs; and
     /// how far along the tunnel it has walked since that was last looked at.
     var lateral = 0.0, stepped = 0.0
-    var ceiling = 0.0, crossing = 0, turning = 0.0, rolling = 0.0
+    var ceiling = 0.0, turning = 0.0, rolling = 0.0
+    /// To pass another it takes to the glass, where it is seen from above, legs out to both sides: the seconds
+    /// it has still to be there, and how far onto the glass it is, 0 to 1.
+    var pane = 0.0, glass = 0.0
     /// Resting, it cleans an antenna with a foreleg now and then: the seconds until it next does, the seconds
     /// of this spell left, and the leg (the left front or the right).
     var preen = 0.0, cleaning = 0.0, cleaner = 0
@@ -152,9 +155,9 @@ public struct Ant: Sendable {
 /// by how far the body really moved. A foot never jumps (one out of reach steps to a new hold at a walking foot's
 /// speed); turning about, the body goes round on the spot, seen end on half-way; crossing to the other wall of a
 /// tunnel, it rolls over as it goes. Everything moves in sixtieths of a second, however many a frame holds, so it
-/// is the same at any frame rate. Every ant is seen from the side.
-// ponytail: in a real thin tank some ants walk on the glass and are seen from above; left out, because changing
-// from one view to the other at a tunnel's mouth is a pop. Add them when a turn onto the glass is drawn.
+/// is the same at any frame rate. An ant is seen from the side, but for one passing another, which takes to the
+/// glass for the few seconds that takes and is seen from above (`Ant.glass`), as in a real thin tank.
+// ponytail: only to pass. Real ants also wander on the glass for its own sake; add that if the glass wants more on it.
 public struct Colony: Sendable {
     public let nest: Nest
     public private(set) var ants: [Ant] = []
@@ -640,7 +643,7 @@ public struct Colony: Sendable {
         // (by where their bodies are, so that it holds through a junction, where the one ahead is already in the
         // next tunnel; nearer than a length, it all but stops until the other has drawn ahead)
         if ant.placed {
-            for other in ants where other.id != ant.id && other.state == .walk && other.placed && other.turning <= 0 {
+            for other in ants where other.id != ant.id && other.state == .walk && other.placed && other.turning <= 0 && (other.glass > 0.5) == (ant.glass > 0.5) {
                 let off = other.position - ant.position, gap = simd_length(off)
                 guard gap < 2 * bl, simd_dot(off, ant.forward) > 0.3 * gap || (gap < 0.2 * bl && other.id < ant.id),
                       simd_dot(other.forward, ant.forward) > 0.3, simd_dot(other.wall, ant.wall) > 0.3 else { continue }
@@ -665,8 +668,10 @@ public struct Colony: Sendable {
     }
 
     /// Two walking toward each other in one tunnel stop a body length apart and touch antennae; a third of the time
-    /// one then turns back, and otherwise one takes the other wall and they pass. And a walking ant goes round one
-    /// standing in its way by the other wall.
+    /// one then turns back, and otherwise one takes to the glass and they pass, one over the other. And a walking ant
+    /// goes over one standing in its way by the glass too. (They took the other wall, which in a tunnel an ant wide
+    /// is no room to pass, and on the surface there is no other wall: two shapes one through the other. An ant on the
+    /// glass over one on the sand is what a thin tank shows, photograph 4.)
     private mutating func meetings() {
         let walking = ants.indices.filter { ants[$0].state == .walk && ants[$0].cool <= 0 && ants[$0].placed && ants[$0].turning <= 0 }
         for (i, a) in walking.enumerated() { for b in walking[(i + 1)...] where ants[a].state == .walk && ants[b].state == .walk {
@@ -675,7 +680,7 @@ public struct Colony: Sendable {
             guard gap > 0, gap < 1.3 * bl else { continue }
             let long = dice.uniform(0.8, 2)
             for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
-            ants[b].crossing = 1
+            ants[b].pane = long + 2.4
             if dice.chance(0.34), ants[a].job == .wander || ants[a].job == .rest { (ants[a].route, ants[a].job) = ([], .none) }
         } }
         // Two that come together out of different tunnels, at a junction: face to face they stop and touch antennae
@@ -687,14 +692,14 @@ public struct Colony: Sendable {
             if simd_dot(ants[a].forward, ants[b].forward) < -0.3 {
                 let long = dice.uniform(0.8, 2)
                 for n in [a, b] { (ants[n].state, ants[n].timer, ants[n].cool) = (.feel, long, 7) }
-                ants[b].crossing = 1
+                ants[b].pane = long + 2.4
             } else { (ants[b].state, ants[b].timer, ants[b].cool) = (.pause, dice.uniform(0.5, 1.2), 3) }
         } }
-        for a in ants.indices where ants[a].state == .walk && ants[a].crossing == 0 && ants[a].cool <= 0 && ants[a].branch >= 0 {
-            for b in ants.indices where b != a && ants[b].state != .walk && ants[b].branch >= 0 {
+        for a in ants.indices where ants[a].state == .walk && ants[a].pane <= 0 && ants[a].placed {
+            for b in ants.indices where b != a && ants[b].state != .walk && ants[b].glass < 0.5 && (ants[a].branch < 0) == (ants[b].branch < 0) {
                 let off = ants[b].position - ants[a].position
                 guard simd_length(off) < 1.3 * bl, simd_dot(off, ants[a].forward) > 0.3 * bl, simd_dot(ants[a].wall, ants[b].wall) > 0.3 else { continue }
-                (ants[a].crossing, ants[a].cool) = (1, 4)
+                ants[a].pane = 2.2
                 break
             }
         }
@@ -772,13 +777,12 @@ public struct Colony: Sendable {
             // more so after a ceiling walked too long; and the wall it is on before one it must roll over to reach
             var cost = (room[side] >= cap ? 2.2 * bl : min(abs(room[side] - local), 2 * bl)) + 0.7 * bl * max(0, -way.y) * (ant.ceiling > 3 * bl ? 4 : 1)
             if ant.placed { cost += 0.6 * bl * (1 - simd_dot(way, ant.wall)) }
-            if ant.crossing == 1 { cost = -cost }
             if best == nil || cost < best!.cost { best = (cost, side) }
         }
         let side = best!.side, sign = side == 0 ? 1.0 : -1.0
         // (at the mouth of another tunnel, no further out than this one's own wall would be)
         let mouth = (ways[ant.branch] ?? []).contains { $0.opened <= share && abs($0.at - at) < 0.8 * bl }
-        let want = sign * max((least[side] >= cap ? local : mouth ? min(least[side], local + 0.3 * bl) : least[side]) - ride, 0)
+        let want = sign * max((least[side] >= cap ? local : mouth ? min(least[side], local + 0.3 * bl) : least[side]) - ride, 0) * (1 - ant.glass) // (on the glass, the middle of the tunnel)
         if ant.lateral.isNaN { ant.lateral = simd_dot(ant.position - on.point, across) } // just turned into this tunnel: as it is
         if let dt { let most = 0.8 * ant.stepped + 0.15 * bl * dt; ant.lateral += min(max(want - ant.lateral, -most), most) } else { ant.lateral = want }
         ant.lateral = min(max(ant.lateral, -max(room[1] - ride, 0)), max(room[0] - ride, 0))
@@ -806,7 +810,7 @@ public struct Colony: Sendable {
     private mutating func settle(_ n: Int) {
         var ant = ants[n]
         defer { ants[n] = ant }
-        (ant.trail, ant.crossing, ant.turning, ant.yaw, ant.stalled, ant.rolling, ant.flat, ant.placed) = ([], 0, 0, 0, 0, 0, 1, false)
+        (ant.trail, ant.pane, ant.glass, ant.turning, ant.yaw, ant.stalled, ant.rolling, ant.flat, ant.placed) = ([], 0, 0, 0, 0, 0, 0, 1, false)
         let to = berth(&ant, nil)
         (ant.position, ant.wall, ant.forward, ant.placed) = (to.at, to.wall, to.along * ant.heading, true)
         ant.up = SIMD2(ant.forward.y, -ant.forward.x)
@@ -823,8 +827,10 @@ public struct Colony: Sendable {
         var ant = ants[n]
         defer { ants[n] = ant }
         let walking = ant.state == .walk, from = ant.position, to = berth(&ant, dt)
-        if ant.crossing == 1 { ant.crossing = 2 }
-        if ant.crossing == 2, ant.cool < 3 { ant.crossing = 0 }
+        // Onto the glass and off it again, a third of a second each way; it stays on while another ant is under it.
+        ant.pane = max(0, ant.pane - dt)
+        if ant.pane < 0.4, ant.glass > 0, ants.contains(where: { $0.id != ant.id && $0.glass < 0.5 && simd_distance($0.position, ant.position) < 0.9 * bl }) { ant.pane = 0.4 }
+        ant.glass += min(max((ant.pane > 0 ? 1 : 0) - ant.glass, -dt / 0.3), dt / 0.3)
         // Its middle goes toward where it belongs no faster than a hurried walk. Where the straight way there is
         // not open (a corner between two tunnels) it goes toward the middle of the tunnel, or as much of the way
         // as is across or up and down alone; and if none of those is open it is there at once, never in the medium.
@@ -853,7 +859,8 @@ public struct Colony: Sendable {
         var up = SIMD2(forward.y, -forward.x)
         if simd_dot(up, ant.up) < 0 { up = -up }
         if simd_dot(up, to.under) > 0.35 { (up, ant.rolling) = (-up, ant.rolling > 0 ? 1 - ant.rolling : 1) }
-        ant.flat = ant.rolling > 0 ? -cos(.pi * (1 - ant.rolling)) : 1
+        // (and on the glass it is seen from above: all but flat, its legs out to both sides)
+        ant.flat = (ant.rolling > 0 ? -cos(.pi * (1 - ant.rolling)) : 1) * (1 - 0.96 * ant.glass * ant.glass * (3 - 2 * ant.glass))
         ant.rolling = max(0, ant.rolling - dt / 0.35)
         if ant.branch >= 0 { ant.ceiling = to.wall.y < -0.5 ? ant.ceiling + went : 0 }
         (ant.position, ant.forward, ant.up, ant.wall) = (now, forward, up, to.wall)
@@ -864,7 +871,7 @@ public struct Colony: Sendable {
             (ant.route, ant.job, ant.state, ant.timer, ant.stalled) = ([], ant.carrying ? (ant.cargo == .seed ? .stow : .dump) : .none, .pause, dice.uniform(0.3, 1), 0)
             gaveUp += 1
         }
-        if ant.rolling > 0 { // rolling over: every foot steps round to where it would rest
+        if ant.rolling > 0 || (ant.glass > 0 && ant.glass < 1) { // rolling over, or on its way to the glass or off it: every foot steps round to where it would rest
             for leg in ant.feet.indices {
                 ant.feet[leg].hold = nil
                 step(&ant.feet[leg], toward: SIMD3(Build.foot[leg % 3].x, -Build.clear, (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y), dt)
@@ -877,6 +884,8 @@ public struct Colony: Sendable {
     /// the wall a leg's reach ahead or behind; or, where there is none at all, where a floor would be, as on the glass.
     private func hold(_ ant: Ant, _ leg: Int, _ along: Double) -> SIMD2<Double> {
         let under = ant.position + ant.forward * along * bl
+        // (on the glass a foot holds the pane itself, out to its own side of the body)
+        if ant.glass >= 1 { return under + SIMD2(ant.forward.y, -ant.forward.x) * ((leg < 3 ? 1 : -1) * Build.foot[leg % 3].y * bl) }
         if ant.branch < 0 { return SIMD2(under.x, Double(nest.ground) - nest.surface(under.x, at: share)) }
         let far = (Build.clear + 0.45) * bl
         for tilt in [0, 0.5, -0.5, 1, -1] {
@@ -889,6 +898,7 @@ public struct Colony: Sendable {
     /// A point of the tank in the ant's own measure (forward, up, sideways), for a leg.
     private func own(_ ant: Ant, _ point: SIMD2<Double>, _ leg: Int) -> SIMD3<Double> {
         let off = (point - ant.position) / bl
+        if ant.glass >= 1 { return SIMD3(simd_dot(off, ant.forward), -Build.clear, simd_dot(off, SIMD2(ant.forward.y, -ant.forward.x))) }
         return SIMD3(simd_dot(off, ant.forward), simd_dot(off, ant.up), (leg < 3 ? 1 : -1) * Build.foot[leg % 3].y)
     }
 

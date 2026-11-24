@@ -786,7 +786,9 @@ final class AntColony: SKScene {
         if figure.body.xScale != xScale { figure.body.xScale = xScale }
         if figure.body.yScale != yScale { figure.body.yScale = yScale }
         if let shadow = figure.shadow {
-            shadow.position = CGPoint(x: figure.body.position.x + 0.10 * length, y: figure.body.position.y - 0.18 * length)
+            // (on the glass it is a pane's depth further from the pane its shadow falls on)
+            let off = 1 + (1 - abs(ant.flat))
+            shadow.position = CGPoint(x: figure.body.position.x + 0.10 * length * off, y: figure.body.position.y - 0.18 * length * off)
             shadow.zRotation = figure.body.zRotation
             if shadow.xScale != xScale { shadow.xScale = xScale }
             if shadow.yScale != yScale { shadow.yScale = yScale }

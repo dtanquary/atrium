@@ -211,7 +211,8 @@ import Testing
                 let ants = colony.ants
                 moments += ants.count
                 var now: Set<[Int]> = []
-                for a in ants.indices { for b in ants.indices where b > a && simd_distance(ants[a].position, ants[b].position) < 0.5 * nest.bodyLength { now.insert([a, b]) } }
+                // (one on the glass over one on the sand is not two as one: that is how they pass)
+                for a in ants.indices { for b in ants.indices where b > a && (ants[a].glass > 0.5) == (ants[b].glass > 0.5) && simd_distance(ants[a].position, ants[b].position) < 0.5 * nest.bodyLength { now.insert([a, b]) } }
                 near += 2 * now.count
                 for pair in now { together[pair, default: 0] += 1 }
                 for pair in together.keys where !now.contains(pair) {
