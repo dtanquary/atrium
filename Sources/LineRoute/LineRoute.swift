@@ -98,31 +98,51 @@ public struct LineRoute: Sendable {
 
     /// The route's positions with each stray mark ruled: the router lays a crossing of bare screen as runs of straight
     /// and diagonal steps, a staircase, and the stylus's hand would have gone straight. A cell is a stray mark's own
-    /// if every step that touches it is along one; each run of such cells, as first walked, goes straight from the
-    /// ink it leaves to the ink (or the mark) it reaches, and every later step over those cells follows. The clock
-    /// stays the walked line's, so nothing's timing moves.
+    /// if every step that touches it is along one. Such cells make chains: each joined by the route's steps to the one
+    /// before it and the one after, from one end to the other, where an end is ink, or a cell that a third thing goes
+    /// off from, or one the mark stops at. A chain's cells are laid evenly along the straight line between its two
+    /// ends, which stay where they were walked, and every step over them follows. (Ruled as walked, a mark with a
+    /// line going off from its middle left that line hanging 34 cells away.) The clock stays the walked line's, so
+    /// nothing's timing moves.
     private static func ruled(_ x: [Float], _ y: [Float], cells: [Int], of count: Int, stray: [UInt8]) -> (x: [Float], y: [Float]) {
         let steps = cells.count - 1
         guard steps > 0, stray.contains(1) else { return (x, y) }
-        var own = [Int32](repeating: 0, count: count) // 0: no stray step touches it; -1: ink; -2: a mark's own, not yet ruled; else 1 + its place in `at`
-        for i in 1...steps where stray[i] == 1 { for c in [cells[i - 1], cells[i]] where own[c] == 0 { own[c] = -2 } }
-        for i in 1...steps where stray[i] != 1 { own[cells[i - 1]] = -1; own[cells[i]] = -1 }
-        var at = [(Float, Float)](), i = 1
-        func place(_ step: Int) -> (Float, Float) { own[cells[step]] > 0 ? at[Int(own[cells[step]]) - 1] : (x[step], y[step]) }
-        while i <= steps {
-            guard stray[i] == 1, own[cells[i]] == -2 else { i += 1; continue }
-            var j = i // the mark's own cells from step i up to step j, which is on what it reaches
-            while j < steps, stray[j + 1] == 1, own[cells[j]] == -2 { j += 1 }
-            let (from, to) = (place(i - 1), place(j))
-            for k in i..<j where own[cells[k]] == -2 {
-                let share = Float(k - i + 1) / Float(j - i + 1)
-                at.append((from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share))
-                own[cells[k]] = Int32(at.count)
+        var ink = [Bool](repeating: false, count: count)
+        for i in 1...steps where stray[i] != 1 { ink[cells[i - 1]] = true; ink[cells[i]] = true }
+        // each of the marks' own cells with the cells a step joins it to, up to three, and for every cell on a mark a step that is on it
+        var joined = [Int: [Int]](), on = [Int: Int]()
+        for i in 1...steps where stray[i] == 1 {
+            for (cell, other, step) in [(cells[i - 1], cells[i], i - 1), (cells[i], cells[i - 1], i)] {
+                if on[cell] == nil { on[cell] = step }
+                if !ink[cell], joined[cell, default: []].count < 3, !joined[cell, default: []].contains(other) { joined[cell, default: []].append(other) }
             }
-            i = max(j, i + 1)
+        }
+        func free(_ cell: Int) -> Bool { joined[cell]?.count == 2 }
+        var at = [Int: (Float, Float)]()
+        for (cell, sides) in joined where sides.count == 2 && at[cell] == nil {
+            /// The chain from `cell` on through `next`, to and with its end; nothing if it comes round to `cell` again.
+            func out(through next: Int) -> [Int]? {
+                var (before, here, chain) = (cell, next, [Int]())
+                while free(here) {
+                    chain.append(here)
+                    let onward = joined[here]![0] == before ? joined[here]![1] : joined[here]![0]
+                    if onward == cell || chain.count > steps { return nil }
+                    (before, here) = (here, onward)
+                }
+                return chain + [here]
+            }
+            guard let ahead = out(through: sides[0]), let behind = out(through: sides[1]), let a = on[behind.last!], let b = on[ahead.last!], behind.last != ahead.last else {
+                at[cell] = (x[on[cell]!], y[on[cell]!]) // a ring, or a loop off one point: left as walked
+                continue
+            }
+            let chain = behind.dropLast().reversed() + [cell] + ahead.dropLast()
+            for (k, link) in chain.enumerated() {
+                let share = Float(k + 1) / Float(chain.count + 1)
+                at[link] = (x[a] + (x[b] - x[a]) * share, y[a] + (y[b] - y[a]) * share)
+            }
         }
         var (x, y) = (x, y)
-        for i in 0...steps where own[cells[i]] > 0 { (x[i], y[i]) = at[Int(own[cells[i]]) - 1] }
+        for i in 0...steps where !ink[cells[i]] { if let place = at[cells[i]] { (x[i], y[i]) = place } }
         return (x, y)
     }
 
