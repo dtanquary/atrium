@@ -309,7 +309,13 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // Light comes from a smooth exponential disc that the arms brighten two to three times over, as in Hubble
             // images, not from arms on a dark disc. That soft, bright disc with no edge is what reads as a photograph.
             float inArms = smoothstep(r0 * 0.8, r0 * 1.5, r) * mix(1.0, smoothstep(1.25, 0.9, r), steep); // no bright rim
-            float disc = exp(-rt / 0.4) * smoothstep(1.4, 0.85, rt); // photos drop off faster from about 3/4 of the way out
+            // The smooth disc of old stars ends sooner on one side than the other, and raggedly, never as a clean
+            // ellipse; and the arms run on past it (`reachA`, a longer scale length, out to where everything ends), so
+            // the last turn of an arm lies on dark sky, as in the photos. Ending together at one ellipse, disc and
+            // arms read as a plate.
+            float rim = 1.0 - 0.14 * (0.5 - 0.5 * dot(g, vec2(cos(u_seed.x), sin(u_seed.x))) / max(r, 0.001)) - 0.16 * N(g * 2.3 + u_seed.yx);
+            float disc = exp(-rt / 0.4) * smoothstep(1.3, 0.75, rt / rim); // photos drop off faster from about 3/4 of the way out
+            float reachA = exp(-rt / 0.5) * 0.86 * smoothstep(1.4, 0.95, rt);
             // The star clouds mottle the arms only a little (at ±47% they read as cotton wool), and the arms come up
             // to their full light over the first 0.3 of a radius past where they start: at full light from the bulge's
             // edge they left it as two white commas, where the photos' inner arms are drawn by their dust.
@@ -417,7 +423,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // gaps go nearly black), and the arms gain what it loses, so their crests keep their light.
             float level = mix(0.84, u_arms.w, smoothstep(0.05, 0.45, r));
             light = (tint * (disc * level * tex + haze * 0.12) + u_core * barLight * 0.9) * boost * screen
-                  + (tint * disc * (3.5 + (0.84 - u_arms.w) * 1.33) * arm * tex + u_young * young * inArms * clump * disc * 1.2) * boost * absorb;
+                  + (tint * reachA * (3.5 + (0.84 - u_arms.w) * 1.33) * arm * tex + u_young * young * inArms * clump * reachA * 1.2) * boost * absorb;
 
             // Resolved stars twinkling in the disc as it turns, drawn as pinpoints on screen: a fine grain of stars
             // that follows the light, and blue giants just past the crests.
@@ -431,7 +437,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             if (s1b.x > s1.x) { s1 = s1b; }
             float giants = clamp(young * inArms * clump * 2.0, 0.0, 0.3) * smoothstep(1.4, 1.0, r);
             vec2 s2 = giants > 0.002 ? discStar(g, 11.0 * pt / u_tilt, mat2(0.5, -0.87, 0.87, 0.5), 11.0, giants, m) : vec2(0.0); // only near the arms
-            light += (mix(old, u_young, smoothstep(0.05, 0.4, crest)) * s1.x * min(disc * (1.5 + 3.0 * arm), 0.3) + u_young * s2.x * 0.5) * absorb;
+            light += (mix(old, u_young, smoothstep(0.05, 0.4, crest)) * s1.x * min(disc * 1.5 + reachA * 3.0 * arm, 0.3) + u_young * s2.x * 0.5) * absorb;
 
             // H II regions: in complexes, strung along the arm's inner edge between the dust lane and the crest,
             // dimmer toward the outskirts. Each is a young cluster in its hydrogen glow, one per cell where the arm
