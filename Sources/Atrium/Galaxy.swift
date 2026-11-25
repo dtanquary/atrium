@@ -28,16 +28,16 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     /// portraits (M51 heic0506a, M101 heic0602a, M31, NGC 1300 heic0501a, M33 eso1424a) as the stretch shows them.
     nonisolated static let kinds: [(name: String, arms: Float, minor: Float, pitch: Float, bar: Float, bulge: Float,
                                     ragged: Float, dust: Float, disc: Float, tilt: ClosedRange<Float>, colours: [SIMD3<Float>])] = [
-        ("Whirlpool", 2, 1, 19, 0, 0.05, 0.2, 1.3, 0.84, 15...25,       // M51 (i ≈ 20°): the classic grand design, strung with H II
+        ("Whirlpool", 2, 1, 19, 0, 0.05, 0.2, 1.3, 0.5, 15...25,        // M51 (i ≈ 20°): the classic grand design, strung with H II
          [[1.0, 0.91, 0.80], [0.94, 0.90, 0.87], [0.72, 0.86, 1.0], [1.0, 0.42, 0.50]]),
         ("Pinwheel", 4, 1, 27, 0, 0.03, 0.55, 0.8, 0.2, 10...25,       // M101 (i ≈ 18°): face-on, many open, lopsided arms
          [[1.0, 0.93, 0.86], [0.95, 0.93, 0.93], [0.70, 0.82, 1.0], [1.0, 0.50, 0.60]]),
         ("Andromeda", 2, 1, 8, 0, 0.13, 0.5, 1.2, 0.84, 72...77,        // M31 (i ≈ 77°): cream bulge, dusty arms, mauve outskirts
          [[1.0, 0.90, 0.78], [0.86, 0.78, 0.86], [0.74, 0.76, 1.0], [1.0, 0.50, 0.70]]),
-        ("Milky Way", 4, 0.45, 13, 0.28, 0.09, 0.3, 1.2, 0.84, 0...35, // ours, from outside: a short bar, two major arms off
+        ("Milky Way", 4, 0.45, 13, 0.28, 0.09, 0.3, 1.2, 0.5, 0...35,  // ours, from outside: a short bar, two major arms off
                                                                   // its ends (Scutum-Centaurus, Perseus), two minor between
          [[1.0, 0.90, 0.76], [0.92, 0.88, 0.84], [0.72, 0.84, 1.0], [1.0, 0.45, 0.55]]),
-        ("Great Barred", 2, 1, 17, 0.45, 0.05, 0.1, 1.0, 0.84, 40...50, // NGC 1300 (i ≈ 50°): a long bar with open arms off its ends
+        ("Great Barred", 2, 1, 17, 0.45, 0.05, 0.1, 1.0, 0.25, 40...50, // NGC 1300 (i ≈ 50°): a long bar with open arms off its ends
          [[1.0, 0.90, 0.84], [0.93, 0.90, 0.97], [0.72, 0.84, 1.0], [1.0, 0.50, 0.60]]),
         ("Triangulum", 2, 1, 30, 0, 0.015, 0.9, 0.6, 0.84, 50...56,     // M33 (i ≈ 55°): a flocculent patchwork, rich in H II
          [[1.0, 0.96, 0.90], [0.88, 0.90, 1.0], [0.74, 0.86, 1.0], [1.0, 0.50, 0.56]]),
@@ -304,7 +304,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // images, not from arms on a dark disc. That soft, bright disc with no edge is what reads as a photograph.
             float inArms = smoothstep(r0 * 0.8, r0 * 1.5, r) * mix(1.0, smoothstep(1.25, 0.9, r), steep); // no bright rim
             float disc = exp(-rt / 0.4) * smoothstep(1.4, 0.85, rt); // photos drop off faster from about 3/4 of the way out
-            float arm = crest * inArms * (0.5 + 0.9 * clump);
+            // The star clouds mottle the arms only a little (at ±47% they read as cotton wool), and the arms come up
+            // to their full light over the first 0.3 of a radius past where they start: at full light from the bulge's
+            // edge they left it as two white commas, where the photos' inner arms are drawn by their dust.
+            float arm = crest * inArms * (0.75 + 0.45 * clump) * mix(0.45, 1.0, smoothstep(r0, r0 + 0.3, r));
 
             // Dust: narrow broken lanes on the arms' inner edges, feathers leaving them at a pitch 35° steeper, a web of
             // thin filaments everywhere down to the nucleus, and for barred kinds, lanes along the bar's leading edges.
