@@ -3,17 +3,18 @@ import SpriteKit
 
 @MainActor func fireflies(size: CGSize) -> SKScene { Fireflies(size: size) }
 
-/// A broad meadow at dusk, a real photo relit for the sky of the evening where you are (or one picked: blue hour, as
-/// it first was, an afterglow, a starry night, a moonlit one), with fog drifting low over the grass and softening the
-/// treeline. Fireflies glow as soft cream lights, each flying its own slow path and glowing every few seconds, so
+/// A broad meadow by night, a real photo relit under a sky full of stars (or one picked: an afterglow, blue hour, as
+/// it first was, a moonlit night, or the real evening where you are), with fog drifting low over the grass and
+/// softening the treeline. Fireflies glow as soft cream lights, each flying its own slow path and glowing every few seconds, so
 /// the field twinkles the way a real one does: small and bright by the treeline, where the lens is focused, and
 /// wider, fainter discs the nearer they fly.
 final class Fireflies: SKScene, BatteryPaced {
-    /// The sky it sits under. Unless one is picked it follows the evening: the sky for the real Sun's height where you
-    /// are (`evening`), which Dave made the standard the day it was built (it was always blue hour before). Stored as
-    /// the picks were first listed, with the standard last, so the menu puts it first (`order`).
-    nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 4,
-                                      format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]), order: [4, 0, 1, 2, 3])
+    /// The sky it sits under: Night unless another is picked, where the glows show best, so that it looks its best to
+    /// someone trying it at any hour (Dave; it was always blue hour until the skies were built, and for an hour that
+    /// day it followed the evening, which waits at Afterglow all day). Following the evening, it is the sky for the
+    /// real Sun's height where you are (`evening`).
+    nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 2,
+                                      format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]))
     /// When they glow: each on its own clock, or in waves, rings of glows spreading over the field (`ring`).
     nonisolated static let rhythm = Knob(key: "fireflies.rhythm", label: "Rhythm", range: 0...1, standard: 0,
                                          format: .choice(["Each its own", "In waves"]))
@@ -75,10 +76,12 @@ final class Fireflies: SKScene, BatteryPaced {
     private lazy var horizon = onScreen(MeadowPhoto.horizon)
     private lazy var focal = MeadowPhoto.focal * stretch
     private let pool = 800 // twice the standard count, for the density knob
-    /// The lens: the distance it's focused at, in metres, and how fast a light off that distance spreads into a
-    /// disc (its radius in screen heights for each 1/m between them): 14 pt at 6 m and 7 pt at 10 m on a 14-inch
-    /// MacBook Pro, and under a point from 30 m back, so the far field stays small sharp lights.
-    private static let focus: CGFloat = 35, lens: CGFloat = 0.075
+    /// The lens: the distance it's focused at, in metres, how fast a light off that distance spreads into a disc
+    /// (its radius in screen heights for each 1/m between them), and the most it spreads one, in points: 10 pt at 6 m
+    /// and 5 pt at 10 m on a 14-inch MacBook Pro, 18 pt from 4 m in, and under a point from 30 m back, so the far
+    /// field stays small sharp lights. (At 0.075 with no limit, as it first was, the near ones were up to 66 pt
+    /// across: "a bit too large", Dave.)
+    private static let focus: CGFloat = 35, lens: CGFloat = 0.05, widest: CGFloat = 18
     /// The field's colour: the orbs, their halos and their light on the grass.
     private lazy var tint = SKUniform(name: "u_tint", vectorFloat3: {
         let pick = UserDefaults.standard.string(forKey: Self.palette.key) ?? Self.palette.standard
@@ -467,7 +470,7 @@ final class Fireflies: SKScene, BatteryPaced {
     /// picture is fainter. Deep in the mist its halo reaches further, as the shader spreads it.
     private func dress(_ node: SKSpriteNode, light: CGFloat, at d: CGFloat) {
         let f = size.height * focal, clear = clearness(d)
-        let r = min(max(f * light / d, 1), 9), blur = f * Self.lens * abs(1 / d - 1 / Self.focus)
+        let r = min(max(f * light / d, 1), 9), blur = min(f * Self.lens * abs(1 / d - 1 / Self.focus), Self.widest)
         let across = (r * r + blur * blur).squareRoot(), bloom = smoothstep(0.08, 0.45, 1 - clear)
         let extent = across * (1 + (2.4 + 3.4 * bloom) * (1 - 0.7 * blur / across)) + 1
         node.size = CGSize(width: extent * 2, height: extent * 2)
@@ -596,7 +599,7 @@ private struct Look {
     /// As it first always was: deep blue overhead, paler toward the treeline, the last faint warmth along it.
     static let blueHour = Look(sky: .init([0.010, 0.017, 0.048, 0.3], [0.055, 0.07, 0.10, 0], [0.05, 0.028, 0.016, 7], [0, 0, 0, 0.3]),
                                haze: [0.05, 0.062, 0.085, 0.1], light: [0.03, 0.036, 0.042, 0], mist: [0.04, 0.05, 0.07, 1])
-    /// Moonless and full of stars, the field under it nearly black: the glows carry the picture.
+    /// The standard: moonless and full of stars, the field under it nearly black, so the glows carry the picture.
     static let night = Look(sky: .init([0.0025, 0.004, 0.012, 0.7], [0.012, 0.016, 0.030, 0.22], [0.010, 0.008, 0.008, 6], [0, 0, 0, 0]),
                             haze: [0.02, 0.026, 0.04, 0.02], light: [0.013, 0.017, 0.024, 0], mist: [0.018, 0.024, 0.036, 0.8])
     /// A full Moon low over the trees, the mist lit by it.

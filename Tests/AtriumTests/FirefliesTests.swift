@@ -2,11 +2,9 @@ import SpriteKit
 import Testing
 @testable import Atrium
 
-/// Runs `body` on a field that is the same every time: seed 2, and the Sun 6.5° down, which is blue hour with every
-/// firefly out whatever the real hour is (the sky follows the evening unless one is picked, and fewer fly before
-/// and after blue hour).
+/// Runs `body` on a field that is the same every time, seed 2, with `more` settings for as long.
 @MainActor private func pinned(_ more: [String: Double] = [:], _ body: () -> Void) {
-    let settings = ["fireflies.seed": 2, "fireflies.sun": -6.5].merging(more) { $1 }
+    let settings = ["fireflies.seed": 2].merging(more) { $1 }
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
     for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
     body()
@@ -108,24 +106,25 @@ import Testing
     }
 }
 
-/// Unless a sky is picked it follows the evening, and the fireflies with it: at blue hour every one the Fireflies
-/// setting counts is out, and in the afternoon, waiting at Afterglow, seven in ten, never none.
-@MainActor @Test func firefliesFollowTheEveningUnlessTold() {
-    #expect(Fireflies.sky.standard == 4 && Fireflies.sky.order?.first == 4)
-    var out: [Double: Int] = [:]
-    for sun in [-6.5, 30.0] {
-        pinned(["fireflies.sun": sun]) {
+/// The sky is Night unless another is picked, with every firefly the Fireflies setting counts out at any hour. Under
+/// a sky that follows the evening the fireflies follow too: all of them at blue hour, and in the afternoon, waiting
+/// at Afterglow, seven in ten, never none.
+@MainActor @Test func firefliesComeOutWithTheEvening() {
+    #expect(Fireflies.sky.standard == 2)
+    var out: [String: Int] = [:]
+    for (name, settings) in [("night", [:]), ("dusk", [Fireflies.sky.key: 4, "fireflies.sun": -6.5]), ("day", [Fireflies.sky.key: 4, "fireflies.sun": 30])] {
+        pinned(settings) {
             let scene = Fireflies(size: CGSize(width: 1512, height: 982))
             var lit = 0
             for frame in 0..<(15 * 60) {
                 scene.update(Double(frame) / 15)
                 lit += scene.lit
             }
-            out[sun] = lit / (15 * 60)
+            out[name] = lit / (15 * 60)
         }
     }
-    let (dusk, day) = (out[-6.5] ?? 0, out[30] ?? 0)
-    #expect(day > 60 && day * 10 > dusk * 6 && day * 10 < dusk * 8, "\(dusk) out at blue hour, \(day) in the afternoon")
+    let (night, dusk, day) = (out["night"] ?? 0, out["dusk"] ?? 0, out["day"] ?? 0)
+    #expect(night == dusk && day > 60 && day * 10 > dusk * 6 && day * 10 < dusk * 8, "\(night) out by night, \(dusk) at blue hour, \(day) in the afternoon")
 }
 
 /// The frames a second it asks for: its wallpaper's 20 on battery, and 30 on mains power, where a higher rate can't
