@@ -18,8 +18,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     ] + gradeKnobs("galaxy").filter { $0.key != "galaxy.brightness" } + [
         Knob(key: "galaxy.dust", label: "Dust", range: 0...2, standard: 1, section: "Look"),
         Knob(key: "galaxy.stars", label: "Stars", range: 0...2, standard: 1, section: "Look"), // the sky's, not the galaxy's own
-        framing, position, rotation, drift, cycleMinutes,
+        framing, position, rotation, drift, supernovae, cycleMinutes,
     ]
+    /// Now and then one star in the disc flares up over most of a minute and fades over ten.
+    nonisolated static let supernovae = Knob(key: "galaxy.supernovae", label: "Supernovae", range: 0...1, standard: 1, section: "Motion", format: .toggle)
     /// How far the view drifts in and out and wanders as the galaxy turns; 0 holds it still.
     nonisolated static let drift = Knob(key: "galaxy.drift", label: "Drift", range: 0...2, standard: 1, section: "Motion")
     /// The whole galaxy fitted to the screen, or a close-up of its middle, twice the size, as Hubble frames M51.
@@ -105,6 +107,17 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     /// stars they share don't jump; and how far it drifts (the Drift slider).
     private(set) var drifted = 0.0
     private var driftAmount = 1.0
+    /// A supernova: where in the turning disc and how bright, for the shader; how long the one alight has been
+    /// (nil for none), and how long until the next, in seconds; and what places and times them.
+    private let nova = SKUniform(name: "u_nova", vectorFloat4: [0, 0, 0, 0])
+    private var novaLit: Double?
+    private var novaIn = 0.0
+    private var chance = SplitMix(state: 1)
+    private var novae = true
+    /// How the arms run, to put a supernova on or near one: how many, the cotangent of their pitch, where they start.
+    private var arms: (count: Float, wind: Float, from: Float) = (2, 3, 0.1)
+    /// How bright the supernova is now, 0 to 1, for the tests.
+    var supernova: Float { nova.vectorFloat4Value.z }
     /// How this galaxy's roll has it lie, which `frame` turns into a centre and a size for the screen and Settings:
     /// the cosine of its tilt, the angle of its long axis, how much of the screen's height it may take (0.9 to 1.1),
     /// where it sits in the room left over (each way, -1 to 1), and how far out its light reaches, in its radii.
@@ -151,6 +164,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         lie = (tilt, angle, .random(in: 0.9...1.1, using: &rng), [.random(in: -1...1, using: &rng), .random(in: -1...1, using: &rng)], 1.25)
 
         seed.vectorFloat4Value = [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng), sky.x, sky.y]
+        arms = (kind.arms, 1 / tan(kind.pitch * .pi / 180), max(kind.bar, kind.bulge * 1.6))
+        chance = SplitMix(state: rng.next())
+        novaIn = .random(in: 180...600, using: &chance)
+        // ("galaxy.nova" is for the tests and for looking at one: it lights one at once, that many seconds old.)
+        let old = UserDefaults.standard.double(forKey: "galaxy.nova")
+        if old > 0 { lightNova(old: old) }
 
         let sprite = SKSpriteNode(color: .black, size: size)
         sprite.anchorPoint = .zero
@@ -167,7 +186,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             SKUniform(name: "u_more", vectorFloat4: [kind.gain, kind.ring.x, kind.ring.y, kind.ring.z]),
             SKUniform(name: "u_core", vectorFloat3: kind.colours[0]), SKUniform(name: "u_disc", vectorFloat3: kind.colours[1]),
             SKUniform(name: "u_young", vectorFloat3: kind.colours[2]), SKUniform(name: "u_knots", vectorFloat3: kind.colours[3]),
-            phase, WallpaperTime.now,
+            phase, nova, WallpaperTime.now,
         ] + companionUniforms(kind.name) + knobUniforms.values.filter { Self.source.contains($0.name) }) // only those it reads: a shader takes about 30 uniforms
         trim.content.addChild(sprite)
         addChild(trim)
@@ -227,6 +246,34 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         phase.floatValue = Float((Double(phase.floatValue) + elapsed * 2 * .pi / 720 * turnRate).truncatingRemainder(dividingBy: 2 * .pi))
         drifted += elapsed
         place()
+        if let lit = novaLit {
+            novaLit = lit + elapsed
+            nova.vectorFloat4Value.z = novae ? Self.novaLight(lit + elapsed) : 0
+            if lit + elapsed > 720 { (novaLit, novaIn) = (nil, .random(in: 240...840, using: &chance)) }
+        } else if novae {
+            novaIn -= elapsed
+            if novaIn <= 0 { lightNova() }
+        }
+    }
+
+    /// A supernova's light `t` seconds after it lit, 0 to 1: up over the first 45 seconds, then fading by a factor
+    /// of e every two and a half minutes, and gone at twelve. (A real one takes weeks up and months down; this is
+    /// one to catch at a glance, and miss if you blink for a quarter of an hour.)
+    nonisolated static func novaLight(_ t: Double) -> Float {
+        guard t > 0, t < 720 else { return 0 }
+        let up = min(t / 45, 1)
+        return Float(up * up * (3 - 2 * up) * exp(-max(t - 45, 0) / 150) * min((720 - t) / 60, 1))
+    }
+
+    /// Lights a supernova somewhere in the disc, 0.3 to 0.9 of a radius out, on or near an arm: where the arm's
+    /// spiral runs at that radius, give or take a quarter of a radian (the arm's own wander isn't known here, only
+    /// in the shader, and a supernova a little off an arm is no stranger than one on it).
+    private func lightNova(old: Double = 0) {
+        let r = Float.random(in: 0.3...0.9, using: &chance)
+        let angle = -log(r / arms.from) * arms.wind + 2 * .pi * Float(Int.random(in: 0..<Int(arms.count), using: &chance)) / arms.count
+            + .random(in: -0.25...0.25, using: &chance)
+        nova.vectorFloat4Value = [r * cos(angle), r * sin(angle), novae ? Self.novaLight(old) : 0, 0]
+        novaLit = old
     }
 
     /// The view's slow drift `t` seconds on: how far it's zoomed, in and out by 5% every ten minutes, and how far it
@@ -258,6 +305,8 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                                 position: Int(Self.position.value), closeUp: Self.framing.value > 0.5)
         rest = framed
         driftAmount = Self.drift.value
+        novae = Self.supernovae.value > 0.5
+        if !novae { nova.vectorFloat4Value.z = 0 }
         place()
         turnRate = Self.rotation.value
         batteryRate = Self.batteryRate(rotation: turnRate)
@@ -690,6 +739,16 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float fade = 0.25 + 0.75 * smoothstep(1.2, 0.3, r);
             light += (u_knots * (k.x * 1.5 + k2.x * 1.1) + mix(u_young, vec3(1.0), 0.5) * (k.y * 1.5 + k2.y * 1.2)) * sqrt(absorb) * fade;
             vivid = u_knots * (k.x * 0.7 + k2.x * 0.3) * sqrt(absorb) * fade;
+            // A supernova, now and then (u_nova: where in the turning disc, and how bright): one star that for a
+            // few minutes outshines everything round it: a bright point in a soft glow, with the short spikes a
+            // telescope gives a star that bright, so it can't be taken for one of the sky's. (As a plain point the
+            // size of a star it was one more star.)
+            vec2 nv = m * (g - u_nova.xy);
+            float nd = dot(nv, nv);
+            float flare = u_nova.z * exp(-nd * 0.3);
+            float spikes = u_nova.z * 0.5 * (exp(-abs(nv.x) - abs(nv.y) * 0.09) + exp(-abs(nv.y) - abs(nv.x) * 0.09));
+            light += vec3(0.86, 0.93, 1.0) * (flare * 10.0 + spikes * 3.0 + u_nova.z * 1.2 * exp(-sqrt(nd) * 0.22)) * sqrt(absorb);
+            vivid += vec3(0.9, 0.95, 1.0) * (flare * 0.9 + spikes * 0.5);
         }
         // The bulge: a rounder cloud of old stars and a bright nucleus, broad and bright enough for the stretch below
         // (fitted to M51's profile). The disc cuts through its middle, so half its light comes through the dust, more

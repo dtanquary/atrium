@@ -102,6 +102,20 @@ import Testing
     #expect(Galaxy(size: CGSize(width: 400, height: 300), after: last).drifted == last.drifted)
 }
 
+/// A supernova comes up in under a minute, fades over ten and is gone at twelve; one is alight when asked for, and
+/// none with Supernovae off.
+@MainActor @Test func galaxyLightsASupernova() {
+    #expect(Galaxy.novaLight(0) == 0 && Galaxy.novaLight(45) > 0.99 && Galaxy.novaLight(20) < Galaxy.novaLight(45))
+    #expect(Galaxy.novaLight(200) < 0.4 && Galaxy.novaLight(600) < 0.03 && Galaxy.novaLight(720) == 0)
+    defer { for key in ["galaxy.nova", Galaxy.supernovae.key] { UserDefaults.standard.removeObject(forKey: key) } }
+    #expect(Galaxy(size: CGSize(width: 400, height: 300)).supernova == 0)
+    UserDefaults.standard.set(45.0, forKey: "galaxy.nova")
+    let scene = Galaxy(size: CGSize(width: 400, height: 300))
+    #expect(scene.supernova > 0.99)
+    UserDefaults.standard.set(0.0, forKey: Galaxy.supernovae.key)
+    #expect(scene.supernova == 0)
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))
