@@ -197,9 +197,12 @@ final class Fireflies: SKScene {
         }
     }
 
-    /// How much of a firefly's light gets through the fog at distance `d`, as the ground shader fogs the meadow.
+    /// How much of a firefly's light gets through the fog at distance `d`, as the ground shader fogs the meadow there:
+    /// by distance, and by the mist banked on the far field (without its wisps).
     private func clearness(_ d: CGFloat) -> CGFloat {
-        exp(-CGFloat(fog.floatValue) * (0.1 + 2.2 * pow(max(MeadowPhoto.depth(d), 0), 2)))
+        let foot = size.height * onScreen(MeadowPhoto.foot), trees = size.height * (onScreen(MeadowPhoto.skyline) - onScreen(MeadowPhoto.foot))
+        let bank = 0.7 * smoothstep(foot - 0.3 * trees, foot + 0.05 * trees, size.height * (horizon - focal * eye / d))
+        return exp(-CGFloat(fog.floatValue) * (0.1 + 2.2 * pow(max(MeadowPhoto.depth(d), 0), 2) + bank))
     }
 
     /// How far the photo's own ground stands above the ground plane, in metres, `d` metres away at `x` across: where
@@ -256,6 +259,12 @@ final class Fireflies: SKScene {
     /// square of the log distance (the aux map's red). It hugs the ground, thinning up the trees
     /// (`u_ground` is where they stand and how tall they are, in points), in wisps that drift slowly.
     ///
+    /// Mist also lies on the far field, pooling toward the foot of the trees by height on screen (`bank`), from about
+    /// 25 m out, in broad banks that come and go with the wisps' own slow swell. By distance alone the fog jumped
+    /// where the field meets the trees, as the depth map does, so the wheat stayed crisp to its far edge and stopped
+    /// at a line with smooth fog behind it like a backdrop. Held to the open field by the aux map's green, it drew a
+    /// hard-edged patch where the field runs behind the bushes, so it goes by height alone.
+    ///
     /// A slight wind sways the field (the aux map's green; never the trees): broad gusts roll slowly across it and the
     /// grass leans with them, each patch rustling at its own rhythm, by up to a couple of points up close and fading
     /// to nothing in the distance. Where a gust passes, the leaning stalks catch a touch more light.
@@ -287,8 +296,11 @@ final class Fireflies: SKScene {
         float y = u_frame.x + v_tex_coord.y * u_frame.y;
         float low = 1.0 - 0.85 * smoothstep(u_ground.x, u_ground.x + 0.7 * u_ground.y, y);
         vec2 w = vec2(v_tex_coord.x * 7.0 + u_now * 0.004, v_tex_coord.y * 20.0);
-        float wisps = 0.6 + 0.8 * noise(w + vec2(2.0 * noise(w * 0.5 + u_now * 0.01), 0.0));
-        float mist = 1.0 - exp(-u_fog * (0.1 + 2.2 * far * far) * wisps * low);
+        float swell = noise(w * 0.5 + u_now * 0.01);
+        float wisps = 0.6 + 0.8 * noise(w + vec2(2.0 * swell, 0.0));
+        float bank = 0.7 * low * (0.55 + 0.9 * swell)
+                   * smoothstep(u_ground.x - 0.3 * u_ground.y, u_ground.x + 0.05 * u_ground.y, y + (wisps - 1.0) * 0.14 * u_ground.y);
+        float mist = 1.0 - exp(-u_fog * ((0.1 + 2.2 * far * far) * wisps * low + bank));
         col = mix(col, vec3(0.04, 0.05, 0.07), mist);
         col = pow(col, vec3(1.0 / 2.2)) + (hash21(v_tex_coord * 4096.0) - 0.5) / 128.0;
         gl_FragColor = vec4(col, 1.0) * photo.a;
