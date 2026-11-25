@@ -12,12 +12,15 @@ final class Fireflies: SKScene {
     /// one for the real Sun's height where you are (`evening`).
     nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 1,
                                       format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]))
+    /// When they glow: each on its own clock, or in waves, rings of glows spreading over the field (`ring`).
+    nonisolated static let rhythm = Knob(key: "fireflies.rhythm", label: "Rhythm", range: 0...1, standard: 0,
+                                         format: .choice(["Each its own", "In waves"]))
     nonisolated static let knobs = [
         Knob(key: "fireflies.density", label: "Fireflies", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.fog", label: "Fog", range: 0...1, standard: 0.5),
         Knob(key: "fireflies.speed", label: "Speed", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.wind", label: "Wind", range: 0...1, standard: 0.5),
-        sky,
+        sky, rhythm,
     ]
 
     /// The colours a field can glow in. Cream is the one it always had; lemon green is what the common eastern
@@ -44,6 +47,7 @@ final class Fireflies: SKScene {
         let period: CGFloat
         let glow: CGFloat // how long it glows, in seconds
         let peak: CGFloat // how bright it gets, of 1
+        let joins: Bool // whether it glows with the waves, when the field glows in them
     }
 
     // The view, fitted to the photo: the eye's height above the grass, the horizon as a fraction of the height, and
@@ -120,15 +124,16 @@ final class Fireflies: SKScene {
         }
         patches = CGPoint(x: CGFloat.random(in: 0...(2 * .pi), using: &rng), y: CGFloat.random(in: 0...(2 * .pi), using: &rng))
         answers = (0..<40).map { _ in (lamp(), -10) }
-        for _ in 0..<pool {
+        for i in 0..<pool {
             let node = lamp()
             // Each starts somewhere in its own cycle, some part-way through a glow, so the field is as full on the first
             // frame as it ever is: starting them all from now left the meadow empty for a second, and thin for three,
             // whenever it came up. No two glow alike: 2.2 to 3.8 s long, most at full brightness and some down to half.
             let period = CGFloat.random(in: 6...10, using: &rng), glow = CGFloat.random(in: 2.2...3.8, using: &rng)
             var fly = Fly(node: node, next: .random(in: -glow...(period - glow), using: &rng), period: period, glow: glow,
-                          peak: 1 - 0.5 * pow(.random(in: 0...1, using: &rng), 2))
+                          peak: 1 - 0.5 * pow(.random(in: 0...1, using: &rng), 2), joins: i % 3 != 0)
             spawn(&fly)
+            if fly.joins, Self.rhythm.value > 0.5 { fly.next = ring(after: -fly.glow, fly.x, fly.d) }
             flies.append(fly)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: UserDefaults.didChangeNotification, object: nil)
@@ -349,12 +354,26 @@ final class Fireflies: SKScene {
         fly.x += fly.vx * gap
         fly.d += fly.vd * gap
         fly.next += gap
+        if fly.joins, Self.rhythm.value > 0.5 { fly.next = ring(after: CGFloat(time) + 0.5, fly.x, fly.d) + .random(in: -0.4...0.4, using: &rng) }
         (fly.vx, fly.vd) = (fly.vx * cos(turn) - fly.vd * sin(turn), fly.vx * sin(turn) + fly.vd * cos(turn))
         if fly.d < nearest || fly.d > treeline || abs(project(fly.x, 0, fly.d).x - size.width / 2) > size.width * 0.55 {
             spawn(&fly)
         } else {
             dress(&fly)
         }
+    }
+
+    /// When the next ring of glows reaches a spot `d` metres away and `x` across, after `t`: the field glowing in
+    /// waves, after the fireflies that flash together and relay it across a hillside. Every nine seconds a ring sets
+    /// out from a spot of its own somewhere in the field and spreads at 2.5 m/s, so it is a quarter of a minute
+    /// crossing and two are always on their way. One firefly in three keeps its own clock besides, so the field is
+    /// never empty between them.
+    private func ring(after t: CGFloat, _ x: CGFloat, _ d: CGFloat) -> CGFloat {
+        let beat: CGFloat = 9, dice = { (n: CGFloat) -> CGFloat in let v = sin(n * 127.1 + 311.7) * 43758.5453; return v - v.rounded(.down) }
+        return (-1...3).map { back -> CGFloat in // the ring about to set out, and the four before it
+            let n = (t / beat).rounded(.down) - CGFloat(back)
+            return n * beat + hypot(x - (32 * dice(n) - 16), d - (10 + 32 * dice(n + 0.5))) / 2.5
+        }.filter { $0 > t }.min()!
     }
 
     /// How much of a firefly's light gets through the fog at distance `d`, as the ground shader fogs the meadow there:

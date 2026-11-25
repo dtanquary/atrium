@@ -82,3 +82,19 @@ import Testing
     #expect(Fireflies.evening(-14) == (0, 1) && Fireflies.evening(-40) == (0, 1))
     #expect(Fireflies.evening(-3.5) == (0.5, 0) && Fireflies.evening(-11) == (0, 0.5))
 }
+
+/// Glowing in waves, the field swells and thins as the rings cross it, and is never empty between them: a third of
+/// the fireflies keep their own clocks, and two rings are always on their way (a first try, every one on the ring
+/// and a ring at a time, left it all but dark for two seconds in nine).
+@MainActor @Test func firefliesInWavesNeverLeaveTheFieldEmpty() {
+    UserDefaults.standard.set(2, forKey: "fireflies.seed")
+    UserDefaults.standard.set(1, forKey: Fireflies.rhythm.key)
+    defer { for key in ["fireflies.seed", Fireflies.rhythm.key] { UserDefaults.standard.removeObject(forKey: key) } }
+    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+    var least = Int.max, most = 0
+    for frame in 0..<(15 * 120) {
+        scene.update(Double(frame) / 15)
+        (least, most) = (min(least, scene.lit), max(most, scene.lit))
+    }
+    #expect(least >= 50 && most > least * 2, "between \(least) and \(most) glowing")
+}
