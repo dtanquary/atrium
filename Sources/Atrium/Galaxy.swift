@@ -88,12 +88,14 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
              [[1.0, 0.88, 0.70], [0.92, 0.86, 0.80], [0.74, 0.84, 1.0], [1.0, 0.50, 0.58]], gain: 0.6),
     ]
 
-    /// Companion galaxies seen beside some kinds, as in their photos: position along and across the major axis in
-    /// galaxy radii, radius, brightness, and how round (1) or flattened it looks. M51 has NGC 5195 off the end of an
-    /// arm, partly behind it; M31 has compact M32 just off its disc and the larger, fainter M110 further out.
-    nonisolated static let companions: [String: [(at: SIMD2<Float>, radius: Float, brightness: Float, round: Float)]] = [
-        "Whirlpool": [([1.15, 0.4], 0.12, 1.1, 0.85)],
-        "Andromeda": [([0.12, -0.5], 0.025, 1.5, 0.8), ([-0.3, 0.85], 0.1, 0.25, 0.5)],
+    /// Companion galaxies seen beside some kinds, as in their photos: radius, brightness, how round (1) or flattened
+    /// it looks, and where it is, in galaxy radii. One that `rides` sits at the end of the strongest arm, `at.x`
+    /// radii out, and goes round with it: M51's NGC 5195, joined to M51 by that arm and partly behind it. The others
+    /// keep a place along and across the major axis while the disc turns beside them: M31's compact M32 just off its
+    /// disc, and the larger, fainter M110 further out.
+    nonisolated static let companions: [String: [(at: SIMD2<Float>, radius: Float, brightness: Float, round: Float, rides: Bool)]] = [
+        "Whirlpool": [([1.2, 0], 0.15, 1.3, 0.85, true)],
+        "Andromeda": [([0.12, -0.5], 0.025, 1.5, 0.8, false), ([-0.3, 0.85], 0.1, 0.25, 0.5, false)],
     ]
 
     private let knobUniforms: [String: SKUniform]
@@ -114,6 +116,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     private var novaIn = 0.0
     private var chance = SplitMix(state: 1)
     private var novae = true
+    /// The first companion, for the shader, and where in the turning disc it rides, if it does.
+    private let companion = SKUniform(name: "u_comp0", vectorFloat4: [0, 0, 1, 0])
+    private var rider: SIMD2<Float>?
+    private var spin: Float = 1
     /// How the arms run, to put a supernova on or near one: how many, the cotangent of their pitch, where they start.
     private var arms: (count: Float, wind: Float, from: Float) = (2, 3, 0.1)
     /// How bright the supernova is now, 0 to 1, for the tests.
@@ -162,9 +168,18 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let along: Float = size.width >= size.height ? 0 : .pi / 2
         let angle = along + Float.random(in: -1...1, using: &rng) * Self.spread(tilt: tilt) + (Bool.random(using: &rng) ? .pi : 0)
         lie = (tilt, angle, .random(in: 0.9...1.1, using: &rng), [.random(in: -1...1, using: &rng), .random(in: -1...1, using: &rng)], 1.25)
+        spin = Bool.random(using: &rng) ? 1 : -1
 
         seed.vectorFloat4Value = [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng), sky.x, sky.y]
         arms = (kind.arms, 1 / tan(kind.pitch * .pi / 180), max(kind.bar, kind.bulge * 1.6))
+        // A companion that rides an arm: where that arm's crest is at its distance, as the shader will draw it; and
+        // room in the frame for it wherever round the galaxy it has got to (its middle at the screen's edge at
+        // worst, on the largest roll: room for all of it always would draw M51 itself a fifth smaller).
+        if let first = Self.companions[kind.name]?.first, first.rides {
+            let from = SIMD2(seed.vectorFloat4Value.x, seed.vectorFloat4Value.y)
+            rider = Self.crest(at: first.at.x, arms: kind.arms, minor: kind.minor, wind: arms.wind, from: arms.from, ragged: kind.ragged, seed: from)
+            lie.extent = max(lie.extent, first.at.x * 1.1)
+        }
         chance = SplitMix(state: rng.next())
         novaIn = .random(in: 180...600, using: &chance)
         // ("galaxy.nova" is for the tests and for looking at one: it lights one at once, that many seconds old.)
@@ -175,19 +190,19 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         sprite.anchorPoint = .zero
         sprite.texture = GalaxyNoise.texture // the shader's noise, read as u_texture
         let source = probe ? Self.source.replacingOccurrences(of: "gl_FragColor = vec4(col, 1.0);", with: "gl_FragColor = vec4(vec3(probe), 1.0);") : Self.source
-        sprite.shader = SKShader(source: shaderCommon + source, uniforms: [
+        sprite.shader = SKShader(source: shaderCommon + Self.lookup + source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
             seed, centre, radius,
             SKUniform(name: "u_pa", vectorFloat2: [cos(angle), sin(angle)]),
             SKUniform(name: "u_tilt", float: tilt),
-            SKUniform(name: "u_spin", float: Bool.random(using: &rng) ? 1 : -1),
+            SKUniform(name: "u_spin", float: spin),
             SKUniform(name: "u_shape", vectorFloat4: [kind.arms, 1 / tan(kind.pitch * .pi / 180), kind.bar, kind.bulge]),
             SKUniform(name: "u_arms", vectorFloat4: [kind.ragged, kind.dust, kind.minor, kind.disc]),
             SKUniform(name: "u_more", vectorFloat4: [kind.gain, kind.ring.x, kind.ring.y, kind.ring.z]),
             SKUniform(name: "u_core", vectorFloat3: kind.colours[0]), SKUniform(name: "u_disc", vectorFloat3: kind.colours[1]),
             SKUniform(name: "u_young", vectorFloat3: kind.colours[2]), SKUniform(name: "u_knots", vectorFloat3: kind.colours[3]),
             phase, nova, WallpaperTime.now,
-        ] + companionUniforms(kind.name) + knobUniforms.values.filter { Self.source.contains($0.name) }) // only those it reads: a shader takes about 30 uniforms
+        ] + companions(of: kind.name) + knobUniforms.values.filter { Self.source.contains($0.name) }) // only those it reads: a shader takes about 30 uniforms
         trim.content.addChild(sprite)
         addChild(trim)
 
@@ -225,14 +240,47 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         return ([x + offset.x * min(0.06 * aspect, max(room - across * radius, 0)), 0.5 + offset.y * min(0.04, max(0.5 - up * radius, 0))], radius)
     }
 
-    /// Two companion slots for the shader, (x, y, radius, brightness) and roundness; an empty slot has no brightness.
-    private func companionUniforms(_ kind: String) -> [SKUniform] {
+    /// Two companion slots for the shader, each (x, y, radius, brightness), and how round they are; an empty slot
+    /// has no brightness.
+    private func companions(of kind: String) -> [SKUniform] {
         let found = Self.companions[kind] ?? []
-        return (0..<2).flatMap { (i: Int) -> [SKUniform] in
-            let c = i < found.count ? found[i] : (at: SIMD2<Float>(0, 0), radius: Float(1), brightness: Float(0), round: Float(1))
-            return [SKUniform(name: "u_comp\(i)", vectorFloat4: [c.at.x, c.at.y, c.radius, c.brightness]),
-                    SKUniform(name: "u_round\(i)", float: c.round)]
+        let slots = (0..<2).map { i in i < found.count ? found[i] : (at: SIMD2<Float>(0, 0), radius: Float(1), brightness: Float(0), round: Float(1), rides: false) }
+        companion.vectorFloat4Value = [slots[0].at.x, slots[0].at.y, slots[0].radius, slots[0].brightness]
+        return [companion, SKUniform(name: "u_comp1", vectorFloat4: [slots[1].at.x, slots[1].at.y, slots[1].radius, slots[1].brightness]),
+                SKUniform(name: "u_round", vectorFloat2: [slots[0].round, slots[1].round])]
+    }
+
+    /// Where the crest of a galaxy's strongest arm lies `radius` out, in the turning disc: worked out as the shader
+    /// draws it, the arm's wander included (the same noise, read from `GalaxyNoise`), since a companion put where
+    /// the spiral alone runs could be 0.4 of a radius off its arm.
+    nonisolated static func crest(at radius: Float, arms: Float, minor: Float, wind: Float, from: Float, ragged: Float, seed: SIMD2<Float>) -> SIMD2<Float> {
+        func hash(_ x: Float, _ y: Float) -> Float { // shaderCommon's hash21
+            var p = SIMD2(x * 123.34, y * 456.21)
+            p -= p.rounded(.down)
+            p += SIMD2(repeating: (p * (p + 45.32)).sum())
+            return p.x * p.y - (p.x * p.y).rounded(.down)
         }
+        // the arm the shader makes strongest
+        let strongest = (0..<Int(arms)).max { a, b in
+            func strength(_ n: Int) -> Float { (0.6 + 0.4 * hash(Float(n), seed.x)) * (n % 2 == 1 ? minor : 1) }
+            return strength(a) < strength(b)
+        } ?? 0
+        let swirl = log(max(radius, from * 0.35) / from) * wind
+        // how far off the crest a place at `angle` round the disc is, in the arm's phase
+        func off(_ angle: Float) -> Float {
+            let q = radius * SIMD2(cos(angle + swirl), sin(angle + swirl)), p = q * 2.2 + seed, p1 = p * 2.03 + SIMD2(1.7, 9.2)
+            let warp = 0.5 * GalaxyNoise.value(p) + 0.25 * GalaxyNoise.value(p1) + 0.125 * GalaxyNoise.value(p1 * 2.03 + SIMD2(1.7, 9.2)) + 0.047 - 0.5
+            return arms * (angle + swirl) + warp * (2 + 5 * ragged) - 2 * .pi * Float(strongest)
+        }
+        // the crossing nearest where the spiral alone would put it
+        let plain = 2 * .pi * Float(strongest) / arms - swirl
+        var best = plain
+        for step in 0..<480 {
+            let a = plain - 1.2 + Float(step) * 0.005, b = a + 0.005
+            let (fa, fb) = (off(a), off(b))
+            if fa * fb <= 0, abs(a - plain) < abs(best - plain) || best == plain { best = a + 0.005 * fa / (fa - fb) }
+        }
+        return radius * SIMD2(cos(best), sin(best))
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -285,7 +333,8 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
          [Float(0.02 * amount * sin(2 * .pi * t / 780 + 1)), Float(0.012 * amount * sin(2 * .pi * t / 540 + 2))])
     }
 
-    /// Puts the galaxy and the sky where the view's drift has them now: the galaxy larger or smaller about the
+    /// Puts the galaxy and the sky where the view's drift has them now, and a companion that rides an arm where the
+    /// turning has it: the galaxy larger or smaller about the
     /// middle of the screen and moved with it, and the sky's offset to match (the shader zooms the sky by the
     /// galaxy's radius now over its radius at rest).
     private func place() {
@@ -296,6 +345,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let points = SIMD2(Float(size.width), Float(size.height))
         let offset = points / 2 - pan * Float(size.height) / zoom + sky
         seed.vectorFloat4Value = [seed.vectorFloat4Value.x, seed.vectorFloat4Value.y, offset.x, offset.y]
+        if let rider {
+            // round with the disc, then onto the screen's frame as the shader's e: along and across the major axis
+            let (c, s) = (cos(phase.floatValue), sin(phase.floatValue))
+            companion.vectorFloat4Value.x = c * rider.x - s * rider.y
+            companion.vectorFloat4Value.y = (s * rider.x + c * rider.y) * lie.tilt * spin
+        }
     }
 
     /// Pushes the Settings sliders into the shader, and (re)schedules the next galaxy when its timing changes.
@@ -328,12 +383,15 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         view?.presentScene(Galaxy(size: size, after: self), transition: fade)
     }
 
+    /// The shader's noise lookup (the comment at the top of `source` says why it's a macro).
+    nonisolated static let lookup = "#define N(p) texture2D(u_texture, ((p) - 256.0 * floor((p) / 256.0) - fract(p) + fract(p) * fract(p) * (3.0 - 2.0 * fract(p)) + 0.5) / 257.0).r\n"
+
     private static let source = """
     // Value noise, 0 to 1, read from the sprite's own texture (`GalaxyNoise`): one smoothed read in place of hashing a
     // cell's four corners, which was most of what a frame cost. Only main() can read a texture, so it's a macro and
     // the fbms are written out where they're used. The texture is 256 cells square with its first row and column
     // again at the end, so a read wraps without a seam.
-    #define N(p) texture2D(u_texture, ((p) - 256.0 * floor((p) / 256.0) - fract(p) + fract(p) * fract(p) * (3.0 - 2.0 * fract(p)) + 0.5) / 257.0).r
+    // (the macro itself is `lookup`, above)
 
     // v turned anticlockwise by a.
     vec2 turn(vec2 v, float a) {
@@ -760,7 +818,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         light += u_core * bulge * (1.0 - behind + behind * absorb);
         // companions, behind the disc's dust where they overlap it (most kinds have none)
         if (u_comp0.w > 0.0) {
-            light += u_core * (companion(e, u_comp0, u_round0) + companion(e, u_comp1, u_round1)) * absorb;
+            light += u_core * (companion(e, u_comp0, u_round.x) + companion(e, u_comp1, u_round.y)) * absorb;
         }
 
         // Hubble-style stretch: asinh on brightness lifts the faint outer disc and holds the core without bleaching
@@ -793,6 +851,17 @@ enum GalaxyNoise {
         var rng = SplitMix(state: 7)
         return (0..<256 * 256).map { _ in UInt8.random(in: 0...255, using: &rng) }
     }()
+
+    /// The noise at `p`, as the shader's `N` reads it from the texture: the lattice's four values round `p`, smoothed.
+    static func value(_ p: SIMD2<Float>) -> Float {
+        let cell = p.rounded(.down), f = p - cell, u = f * f * (SIMD2(repeating: 3) - 2 * f)
+        func at(_ dx: Int, _ dy: Int) -> Float {
+            let x = (Int(cell.x) + dx) & 255, y = (Int(cell.y) + dy) & 255
+            return Float(lattice[y * 256 + x]) / 255
+        }
+        let low = at(0, 0) + (at(1, 0) - at(0, 0)) * u.x, high = at(0, 1) + (at(1, 1) - at(0, 1)) * u.x
+        return low + (high - low) * u.y
+    }
 
     /// The lattice as a texture, its first row and column again at the end so a read wraps without a seam. 264 KB,
     /// shared by every Galaxy on show.

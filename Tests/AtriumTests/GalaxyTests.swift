@@ -116,6 +116,37 @@ import Testing
     #expect(scene.supernova == 0)
 }
 
+/// The noise worked out in Swift (to put a companion on its arm) is the noise the shader reads from the texture:
+/// across a cell, at the lattice's wrap, and below zero.
+@MainActor @Test func galaxyNoiseMatchesItsTexture() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]
+    descriptor.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: descriptor))
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = texture
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].storeAction = .store
+    for at in [SIMD2<Float>(3.2, 7.7), [255.4, 0.3], [0.6, 255.8], [-12.6, 300.9], [100.5, 100.5], [41.25, 190.75]] {
+        let scene = SKScene(size: CGSize(width: 8, height: 8))
+        let sprite = SKSpriteNode(color: .black, size: scene.size) // painted all over with the noise at one place
+        sprite.anchorPoint = .zero
+        sprite.texture = GalaxyNoise.texture
+        sprite.shader = SKShader(source: Galaxy.lookup + "void main() { gl_FragColor = vec4(vec3(N(u_at)), 1.0); }", uniforms: [SKUniform(name: "u_at", vectorFloat2: at)])
+        scene.addChild(sprite)
+        let renderer = SKRenderer(device: device)
+        renderer.scene = scene
+        let buffer = try #require(queue.makeCommandBuffer())
+        renderer.render(withViewport: CGRect(x: 0, y: 0, width: 8, height: 8), commandBuffer: buffer, renderPassDescriptor: pass)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        var pixels = [UInt32](repeating: 0, count: 64)
+        texture.getBytes(&pixels, bytesPerRow: 32, from: MTLRegionMake2D(0, 0, 8, 8), mipmapLevel: 0)
+        #expect(abs(Float(pixels[27] & 255) / 255 - GalaxyNoise.value(at)) < 0.012, "at \(at): the shader read \(Float(pixels[27] & 255) / 255), Swift worked out \(GalaxyNoise.value(at))")
+    }
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))
