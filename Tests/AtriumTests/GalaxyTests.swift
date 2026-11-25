@@ -90,6 +90,18 @@ import Testing
     #expect(Galaxy(size: CGSize(width: 400, height: 300)).sky != last.sky)
 }
 
+/// The view's drift is gentle, is nothing at all with Drift at 0, and carries on through a hand-over, so the sky the
+/// two galaxies share doesn't jump.
+@MainActor @Test func galaxyDriftsGently() {
+    #expect(Galaxy.camera(1234, amount: 0).zoom == 1 && Galaxy.camera(1234, amount: 0).pan == .zero)
+    for t in stride(from: 0.0, to: 3600, by: 7) {
+        let (zoom, pan) = Galaxy.camera(t, amount: 2)
+        #expect(abs(zoom - 1) <= 0.1001 && abs(pan.x) <= 0.0401 && abs(pan.y) <= 0.0241)
+    }
+    let last = Galaxy(size: CGSize(width: 400, height: 300))
+    #expect(Galaxy(size: CGSize(width: 400, height: 300), after: last).drifted == last.drifted)
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))

@@ -83,6 +83,7 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 
 ## Time, live data and appearance
 - **Rotation:** `u_phase` is integrated in `update` at `2π/720 × speed` rad/s, one turn every 12 minutes at speed 1. At a typical radius that's 3–4 pt/s, about Nebula's drift. It's wrapped at 2π, and the step is capped at 0.5 s. `SNAPSHOT_SECONDS` moves it forward.
+- **Drift** (`galaxy.drift`, 2026-11-25; the old idea of "a slow drift or zoom within one galaxy"). The view breathes in and out by 5% every ten minutes and wanders 2% of the screen's height across and 1.2% up, at paces of their own (`Galaxy.camera`), each times the slider. At its fastest a point a radius out moves under half a device pixel a second on a 14-inch MacBook Pro, a sixteenth of what the turning moves it, so it's felt over minutes and adds nothing to the frame rate it needs. `place` applies it each frame to where `frame` put the galaxy at rest. The sky drifts with it: the shader zooms the star field by the radius now over the radius at rest (`u_radius`'s two halves) about the middle of the screen, and `u_seed.zw` carries the wander. What it took: the cells that stars, knots and complexes sit in were sized by the radius, so as it changed every star jumped to another place; they are sized by the radius at rest now (`pt0`), and only a star's own size on screen follows the radius of the moment (`pt`, through `m`). The galaxy that takes over carries the drift on from where it was (`drifted`), so the sky the two share doesn't jump.
 - **Rigid rotation:** the whole disc turns as one piece (`ponytail:` in `update`). Real discs shear, with inner parts turning faster, but a sheared texture winds up tighter forever. Doing it properly means blending two phases, flow-map style, at twice the cost.
 - **Cycling:** only while the kind is Random and `galaxy.cycleMinutes` > 0 (default 10). An SKAction waits, then `handOver()` presents a new `Galaxy` with `SKTransition.crossFade(withDuration: 90)`, both scenes still turning. The new one is made `after:` the old (2026-11-25): it takes the old one's sky (`sky`, the star field's offset, which rides in `u_seed.zw`), so the stars hold still through the dissolve and only the galaxy changes, where every star used to fade out as another faded in; and it rolls any kind but the old one's, where one hand-over in six used to roll the same kind again. `galaxyHandsOverItsSky` checks both. It's rescheduled in `applySettings` only when the interval actually changes, and the wait pauses while the wallpaper is covered.
 - **Re-picking:** choosing Galaxy in the menu, or a kind in Settings, crossfades to a fresh roll immediately.
@@ -100,6 +101,7 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 | galaxy.framing | Framing | Whole galaxy, Close-up | Whole galaxy | the radius and centre (above) |
 | galaxy.position | Position | Left, Center, Right | Center | the centre, and the room the radius is fitted to |
 | galaxy.rotation | Rotation speed | 0–4 | 1 | turn rate (CPU side); 0 holds it still |
+| galaxy.drift | Drift | 0–2 | 1 | how far the view breathes and wanders (CPU side); 0 holds it still |
 | galaxy.cycleMinutes | New galaxy every | 0–30 min | 10 | shown under Colors, only when Random; 0 is off |
 
 Sections: Look, View, Motion, and Colors (the kind picker).
@@ -206,7 +208,6 @@ Thinning the star grain made no measurable difference. Pixels beyond 1.4 galaxy 
 ## Ideas / next steps
 - Differential rotation via two blended phases, if rigid turning ever looks wrong up close.
 - Edge-on kinds (Sombrero, NGC 891) need a thick disc and a vertical dust lane, not this thin-disc projection.
-- A slow drift or zoom within one galaxy, like Nebula's band idea.
 - A Tilt knob, if Dave wants to force face-on views.
 
 ## Checking it

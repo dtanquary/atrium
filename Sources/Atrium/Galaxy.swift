@@ -18,8 +18,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     ] + gradeKnobs("galaxy").filter { $0.key != "galaxy.brightness" } + [
         Knob(key: "galaxy.dust", label: "Dust", range: 0...2, standard: 1, section: "Look"),
         Knob(key: "galaxy.stars", label: "Stars", range: 0...2, standard: 1, section: "Look"), // the sky's, not the galaxy's own
-        framing, position, rotation, cycleMinutes,
+        framing, position, rotation, drift, cycleMinutes,
     ]
+    /// How far the view drifts in and out and wanders as the galaxy turns; 0 holds it still.
+    nonisolated static let drift = Knob(key: "galaxy.drift", label: "Drift", range: 0...2, standard: 1, section: "Motion")
     /// The whole galaxy fitted to the screen, or a close-up of its middle, twice the size, as Hubble frames M51.
     nonisolated static let framing = Knob(key: "galaxy.framing", label: "Framing", range: 0...1, standard: 0, section: "View",
                                           format: .choice(["Whole galaxy", "Close-up"]))
@@ -95,7 +97,14 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     private let knobUniforms: [String: SKUniform]
     private let phase = SKUniform(name: "u_phase", float: 0)
     private let centre = SKUniform(name: "u_centre", vectorFloat2: [0.77, 0.5])
-    private let radius = SKUniform(name: "u_radius", float: 0.4)
+    private let radius = SKUniform(name: "u_radius", vectorFloat2: [0.4, 0.4])
+    private let seed = SKUniform(name: "u_seed", vectorFloat4: [0, 0, 0, 0])
+    /// Where `frame` puts it, at rest: the view's drift is applied to this each frame (`place`).
+    private var rest: (centre: SIMD2<Float>, radius: Float) = ([0.77, 0.5], 0.4)
+    /// How long the view has been drifting, in seconds, which the galaxy that takes over carries on from, so the
+    /// stars they share don't jump; and how far it drifts (the Drift slider).
+    private(set) var drifted = 0.0
+    private var driftAmount = 1.0
     /// How this galaxy's roll has it lie, which `frame` turns into a centre and a size for the screen and Settings:
     /// the cosine of its tilt, the angle of its long axis, how much of the screen's height it may take (0.9 to 1.1),
     /// where it sits in the room left over (each way, -1 to 1), and how far out its light reaches, in its radii.
@@ -126,12 +135,13 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         })
         super.init(size: size)
         // ("galaxy.seed" is for the tests, which want the same roll twice; nothing else sets it.)
-        let seed = UInt64(max(UserDefaults.standard.integer(forKey: "galaxy.seed"), 0))
-        var rng = SplitMix(state: seed > 0 ? seed : .random(in: 1...UInt64.max))
+        let pinned = UInt64(max(UserDefaults.standard.integer(forKey: "galaxy.seed"), 0))
+        var rng = SplitMix(state: pinned > 0 ? pinned : .random(in: 1...UInt64.max))
         let kind = Self.kinds.first { $0.name == UserDefaults.standard.string(forKey: "galaxy.kind") }
             ?? Self.kinds.filter { $0.name != last?.kind }.randomElement(using: &rng)!
         self.kind = kind.name
         sky = last?.sky ?? [.random(in: 0...9700, using: &rng), .random(in: 0...9700, using: &rng)]
+        drifted = last?.drifted ?? .random(in: 0...3600, using: &rng)
         let tilt = cos(Float.random(in: kind.tilt, using: &rng) * .pi / 180)
         // A tilted galaxy lies along the screen's longer side, give or take 20°, so it can fill it; one seen nearly
         // face-on can point any way. (Until 2026-11-25 one tilted 40° to 55° could stand up to 90° off level, and
@@ -140,14 +150,15 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let angle = along + Float.random(in: -1...1, using: &rng) * Self.spread(tilt: tilt) + (Bool.random(using: &rng) ? .pi : 0)
         lie = (tilt, angle, .random(in: 0.9...1.1, using: &rng), [.random(in: -1...1, using: &rng), .random(in: -1...1, using: &rng)], 1.25)
 
+        seed.vectorFloat4Value = [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng), sky.x, sky.y]
+
         let sprite = SKSpriteNode(color: .black, size: size)
         sprite.anchorPoint = .zero
         sprite.texture = GalaxyNoise.texture // the shader's noise, read as u_texture
         let source = probe ? Self.source.replacingOccurrences(of: "gl_FragColor = vec4(col, 1.0);", with: "gl_FragColor = vec4(vec3(probe), 1.0);") : Self.source
         sprite.shader = SKShader(source: shaderCommon + source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
-            SKUniform(name: "u_seed", vectorFloat4: [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng), sky.x, sky.y]),
-            centre, radius,
+            seed, centre, radius,
             SKUniform(name: "u_pa", vectorFloat2: [cos(angle), sin(angle)]),
             SKUniform(name: "u_tilt", float: tilt),
             SKUniform(name: "u_spin", float: Bool.random(using: &rng) ? 1 : -1),
@@ -212,8 +223,32 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         // ponytail: the disc turns as one piece; real discs shear (inner parts faster), which would wind the
         // pattern up forever unless blended between two phases, flow-map style
 
-        let step = min(max(currentTime - last, 0), 0.5) * 2 * .pi / 720 * turnRate
-        phase.floatValue = Float((Double(phase.floatValue) + step).truncatingRemainder(dividingBy: 2 * .pi))
+        let elapsed = min(max(currentTime - last, 0), 0.5)
+        phase.floatValue = Float((Double(phase.floatValue) + elapsed * 2 * .pi / 720 * turnRate).truncatingRemainder(dividingBy: 2 * .pi))
+        drifted += elapsed
+        place()
+    }
+
+    /// The view's slow drift `t` seconds on: how far it's zoomed, in and out by 5% every ten minutes, and how far it
+    /// has wandered, in screen heights (2% across and 1.2% up, at paces of their own), each times `amount`. At its
+    /// fastest a point a radius out moves under half a device pixel a second on a 14-inch MacBook Pro, a sixteenth
+    /// of what the turning moves it: felt over minutes, not seen.
+    nonisolated static func camera(_ t: Double, amount: Double) -> (zoom: Float, pan: SIMD2<Float>) {
+        (Float(1 + 0.05 * amount * sin(2 * .pi * t / 600)),
+         [Float(0.02 * amount * sin(2 * .pi * t / 780 + 1)), Float(0.012 * amount * sin(2 * .pi * t / 540 + 2))])
+    }
+
+    /// Puts the galaxy and the sky where the view's drift has them now: the galaxy larger or smaller about the
+    /// middle of the screen and moved with it, and the sky's offset to match (the shader zooms the sky by the
+    /// galaxy's radius now over its radius at rest).
+    private func place() {
+        let (zoom, pan) = Self.camera(drifted, amount: driftAmount)
+        let middle = SIMD2(Float(size.width / size.height) / 2, 0.5)
+        centre.vectorFloat2Value = middle + (rest.centre - middle) * zoom + pan
+        radius.vectorFloat2Value = [rest.radius * zoom, rest.radius]
+        let points = SIMD2(Float(size.width), Float(size.height))
+        let offset = points / 2 - pan * Float(size.height) / zoom + sky
+        seed.vectorFloat4Value = [seed.vectorFloat4Value.x, seed.vectorFloat4Value.y, offset.x, offset.y]
     }
 
     /// Pushes the Settings sliders into the shader, and (re)schedules the next galaxy when its timing changes.
@@ -221,8 +256,9 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         for knob in Self.knobs { knobUniforms[knob.key]?.floatValue = Float(knob.value) }
         let framed = Self.frame(tilt: lie.tilt, angle: lie.angle, fill: lie.fill, offset: lie.offset, extent: lie.extent, aspect: Float(size.width / size.height),
                                 position: Int(Self.position.value), closeUp: Self.framing.value > 0.5)
-        centre.vectorFloat2Value = framed.centre
-        radius.floatValue = framed.radius
+        rest = framed
+        driftAmount = Self.drift.value
+        place()
         turnRate = Self.rotation.value
         batteryRate = Self.batteryRate(rotation: turnRate)
         let pinned = !(UserDefaults.standard.string(forKey: "galaxy.kind") ?? "").isEmpty
@@ -313,7 +349,9 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     void main() {
         float aspect = u_size.x / u_size.y;
         vec2 p = v_tex_coord * vec2(aspect, 1.0);
-        vec2 pts = v_tex_coord * u_size + u_seed.zw; // the sky's own offset, which a hand-over passes on
+        // The sky, in points: its own offset (which a hand-over passes on), seen through the view's slow drift, so
+        // the stars zoom and wander with the galaxy (u_radius is the galaxy's radius now, and at rest).
+        vec2 pts = (v_tex_coord - 0.5) * u_size * (u_radius.y / u_radius.x) + u_seed.zw;
 
         // Behind it all, seen through the disc: stars in two layers of different sizes and angles, bunched into
         // loose clusters and thinner patches, and far-off galaxies. The bunching is a slow noise read at the middle
@@ -328,7 +366,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
 
         // Screen to galaxy: e runs along the major axis, and undoing the tilt gives d in the disc's plane (mirrored
         // for clockwise spin), in galaxy radii. g turns with the disc, so the pattern stands still in it.
-        vec2 c = (p - u_centre) / u_radius;
+        vec2 c = (p - u_centre) / u_radius.x;
         vec2 e = vec2(u_pa.x * c.x + u_pa.y * c.y, u_pa.x * c.y - u_pa.y * c.x);
         vec2 d = vec2(e.x, e.y * u_spin / u_tilt);
         float r = length(d);
@@ -414,7 +452,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // star clouds: lumpy in the disc itself, not swirled, so the arms read as clusters rather than brush strokes.
             // They and the fine texture below keep their size on screen as the galaxy is drawn larger (a close-up, or
             // a tilted one fitted to a wide screen): at twice the size they went as soft as a picture out of focus.
-            float grown = max(u_radius / 0.44, 1.0);
+            float grown = max(u_radius.y / 0.44, 1.0);
             float lumps = N(g * 16.0 * grown + u_seed.xy) * 0.5 + N(mat2(0.8, 0.6, -0.6, 0.8) * g * 47.0 * grown - u_seed.xy) * 0.5;
             float clump = smoothstep(0.2, 0.9, lumps);
 
@@ -546,16 +584,19 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
 
             // Resolved stars twinkling in the disc as it turns, drawn as pinpoints on screen: a fine grain of stars
             // that follows the light, and blue giants just past the crests.
-            float pt = 1.0 / (u_radius * u_size.y);
+            float pt = 1.0 / (u_radius.x * u_size.y);
+            // (The cells stars and knots sit in are sized by the radius at rest, `pt0`: sized by the radius now, every
+            // star would jump to another place as the view drifts in and out.)
+            float pt0 = 1.0 / (u_radius.y * u_size.y);
             mat2 m = mat2(1.0, 0.0, 0.0, u_tilt) * mat2(cos(u_phase), sin(u_phase), -sin(u_phase), cos(u_phase)) / pt;
             // The grain comes from two layers, on grids of different sizes turned 37° apart like the background sky's,
             // bunched into clusters along the arms by the lumpy star-cloud noise, as real stars form in associations.
             float crowd = clamp(crest * inArms * 4.0 * smoothstep(1.4, 0.9, r) + disc * 0.6, 0.0, 1.0) * (0.45 + 1.1 * clump);
-            vec2 s1 = discStar(g, 2.8 * pt / u_tilt, mat2(1.0, 0.0, 0.0, 1.0), 3.0, min(crowd * 0.75, 0.8), m);
-            vec2 s1b = discStar(g, 3.9 * pt / u_tilt, mat2(0.8, 0.6, -0.6, 0.8), 17.0, min(crowd * 0.9, 0.9), m);
+            vec2 s1 = discStar(g, 2.8 * pt0 / u_tilt, mat2(1.0, 0.0, 0.0, 1.0), 3.0, min(crowd * 0.75, 0.8), m);
+            vec2 s1b = discStar(g, 3.9 * pt0 / u_tilt, mat2(0.8, 0.6, -0.6, 0.8), 17.0, min(crowd * 0.9, 0.9), m);
             if (s1b.x > s1.x) { s1 = s1b; }
             float giants = clamp(young * inArms * clump * 2.0, 0.0, 0.3) * smoothstep(1.4, 1.0, r);
-            vec2 s2 = giants > 0.002 ? discStar(g, 11.0 * pt / u_tilt, mat2(0.5, -0.87, 0.87, 0.5), 11.0, giants, m) : vec2(0.0); // only near the arms
+            vec2 s2 = giants > 0.002 ? discStar(g, 11.0 * pt0 / u_tilt, mat2(0.5, -0.87, 0.87, 0.5), 11.0, giants, m) : vec2(0.0); // only near the arms
             light += (mix(old, u_young, smoothstep(0.05, 0.4, crest)) * s1.x * min(disc * 1.5 + reachA * 3.0 * arm, 0.3) + u_young * s2.x * 0.5) * absorb;
 
             // H II regions: in complexes, strung along the arm's inner edge between the dust lane and the crest,
@@ -564,7 +605,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             vec2 k = vec2(0.0);
             float near = inArms * smoothstep(1.2, 0.8, r);
             if (hii * near > 0.0002) { // they only sit in a band along each arm, so skip the lookups elsewhere
-                float cell = mix(16.0, 11.0, steep) * pt / u_tilt; // closer and smaller on a steep tilt, where the cells run long
+                float cell = mix(16.0, 11.0, steep) * pt0 / u_tilt; // closer and smaller on a steep tilt, where the cells run long
                 vec4 h = hash42(floor(g / cell) + 41.0);
                 float size = (0.8 + 2.4 * pow(h.w, 3.0)) * mix(1.0, 0.7, steep);
                 // Small knots can sit almost anywhere in their cell, big ones nearer its middle so they stay inside it
@@ -607,7 +648,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // Only pixels a glow reaches pay for deciding it.
             vec2 k2 = vec2(0.0);
             if (near > 0.0) {
-                float cell2 = mix(44.0, 28.0, steep) * pt / u_tilt;
+                float cell2 = mix(44.0, 28.0, steep) * pt0 / u_tilt;
                 mat2 across = mat2(0.6, 0.8, -0.8, 0.6);
                 vec2 gq = across * g / cell2;
                 vec4 h2 = hash42(floor(gq) + 77.0);
