@@ -25,10 +25,13 @@ final class Fireflies: SKScene {
     }
 
     // The view, fitted to the photo: the eye's height above the grass, the horizon as a fraction of the height, and
-    // the focal length in screen heights. On a screen wider than the photo, the photo is scaled up from its top edge,
-    // and the view with it. The meadow runs from just below the screen back to the treeline, in metres.
+    // the focal length in screen heights. On a screen wider than the photo, the photo is scaled up to fill the width,
+    // and the view with it, and its top edge is raised by half the height it gains (`top`): scaled from its top edge
+    // alone, all of that fell off the bottom, and a 21:9 screen kept only a strip of the far field under 55% of sky.
+    // The meadow runs from just below the screen back to the treeline, in metres.
     private let eye = MeadowPhoto.eye, nearest = MeadowPhoto.nearest, treeline = MeadowPhoto.treeline
     private lazy var stretch = max(1, size.width / (size.height * MeadowPhoto.top * MeadowPhoto.aspect))
+    private lazy var top = MeadowPhoto.top + min((stretch - 1) * MeadowPhoto.top / 2, 0.2)
     private lazy var horizon = onScreen(MeadowPhoto.horizon)
     private lazy var focal = MeadowPhoto.focal * stretch
     private let flash: CGFloat = 3, pool = 800 // twice the standard count, for the density knob
@@ -39,7 +42,7 @@ final class Fireflies: SKScene {
     // and keeps it to the end (`taken`), so no light pops in or out.
     let lamps = [SKUniform(name: "u_lamps0", matrixFloat4x4: .init()), SKUniform(name: "u_lamps1", matrixFloat4x4: .init())]
     private var light = [SIMD4<Float>](repeating: .zero, count: 8), taken = [Bool](repeating: false, count: 8)
-    private var photoFrame = CGRect.zero
+    private(set) var photoFrame = CGRect.zero
     /// The photo's log distance down 64 columns, bottom row first, to lift flies over ground that rises above the plane.
     /// Trees (and the sky) read as farther than any fly, so none is lifted over them.
     private var columns: [[CGFloat]] = []
@@ -72,7 +75,7 @@ final class Fireflies: SKScene {
     }
 
     /// A height in the photo, as a fraction of the screen height.
-    private func onScreen(_ v: CGFloat) -> CGFloat { MeadowPhoto.top - (MeadowPhoto.top - v) * stretch }
+    private func onScreen(_ v: CGFloat) -> CGFloat { top - (MeadowPhoto.top - v) * stretch }
 
     @objc private func settingsChanged() {
         fog.floatValue = Float(Self.knobs[1].value)
@@ -94,7 +97,7 @@ final class Fireflies: SKScene {
         addChild(sky)
 
         let width = size.height * MeadowPhoto.top * MeadowPhoto.aspect * stretch, height = width / MeadowPhoto.aspect
-        photoFrame = CGRect(x: (size.width - width) / 2, y: size.height * MeadowPhoto.top - height, width: width, height: height)
+        photoFrame = CGRect(x: (size.width - width) / 2, y: size.height * top - height, width: width, height: height)
         let aux = MeadowPhoto.aux.cgImage(), rows = aux.height
         var rgba = [UInt8](repeating: 0, count: 64 * rows * 4)
         CGContext(data: &rgba, width: 64, height: rows, bitsPerComponent: 8, bytesPerRow: 64 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -102,11 +105,11 @@ final class Fireflies: SKScene {
         columns = (0..<64).map { c in (0..<rows).reversed().map { let i = ($0 * 64 + c) * 4; return rgba[i + 1] > 127 ? CGFloat(rgba[i]) / 255 : 1 } }
         let ground = SKSpriteNode(texture: photo, size: CGSize(width: width, height: height))
         ground.anchorPoint = CGPoint(x: 0.5, y: 1)
-        ground.position = CGPoint(x: size.width / 2, y: size.height * MeadowPhoto.top)
+        ground.position = CGPoint(x: size.width / 2, y: size.height * top)
         ground.zPosition = -500
         ground.shader = SKShader(source: shaderCommon + Self.groundSource, uniforms: lamps + [
             SKUniform(name: "u_aux", texture: MeadowPhoto.aux), fog, wind, WallpaperTime.now,
-            SKUniform(name: "u_frame", vectorFloat2: [Float(size.height * MeadowPhoto.top - height), Float(height)]),
+            SKUniform(name: "u_frame", vectorFloat2: [Float(size.height * top - height), Float(height)]),
             SKUniform(name: "u_ground", vectorFloat2: [Float(size.height * onScreen(MeadowPhoto.foot)),
                                                        Float(size.height * (onScreen(MeadowPhoto.skyline) - onScreen(MeadowPhoto.foot)))]),
         ])
@@ -311,7 +314,8 @@ final class Fireflies: SKScene {
 /// The meadow photo: "Field at dusk" by Tristan Ferne (CC BY 2.0), a young wheat field running to a leafy treeline,
 /// cut and baked offline: sky cut out, daylight and colour cast taken out, stored as albedo at half scale. Its aux
 /// map holds log distance in red (Depth Anything V2; 0 nearest, 1 at 32 times as far) and open field in green.
-/// Heights are fractions of the height up from the bottom, with the photo's top edge at `top` on a 1512×982 screen.
+/// Heights are fractions of the height up from the bottom, with the photo's top edge at `top` on a 1512×982 screen
+/// (a wider one raises it: `Fireflies.top`).
 @MainActor private enum MeadowPhoto {
     static var photo: SKTexture { sharedTexture("fireflies-meadow.heic") }
     static var aux: SKTexture { sharedTexture("fireflies-meadow-aux.png") }

@@ -41,3 +41,13 @@ import Testing
     for frame in 1...(30 * 6) { scene.update(Double(frame) / 30) }
     #expect(first > 80 && first > scene.lit * 2 / 3, "\(first) glowing on the first frame, \(scene.lit) six seconds on")
 }
+
+/// A wider screen keeps its meadow: the photo fits a 1512 × 982 screen as it always did, and on a 21:9 one, where it
+/// is scaled up to fill the width, the height it gains is shared between sky and field (scaled from its top edge
+/// alone it lost its bottom 36%, the near field).
+@MainActor @Test func firefliesKeepTheMeadowOnAWideScreen() {
+    let fitted = Fireflies(size: CGSize(width: 1512, height: 982)).photoFrame
+    #expect(abs(fitted.maxY - 982 * 0.549) < 0.5 && abs(fitted.minY) < 1 && abs(fitted.width - 1512) < 1)
+    let wide = Fireflies(size: CGSize(width: 3440, height: 1440)).photoFrame
+    #expect(abs(wide.width - 3440) < 1 && -wide.minY / wide.height < 0.19 && wide.maxY / 1440 < 0.72)
+}
