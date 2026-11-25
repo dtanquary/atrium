@@ -66,7 +66,8 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     private var lastUpdate: TimeInterval?
     private var scheduledCycle: Double?
 
-    override init(size: CGSize) {
+    /// `probe`, for the tests, draws only the glow of the H II complexes, white on black.
+    init(size: CGSize, probe: Bool = false) {
         knobUniforms = Dictionary(uniqueKeysWithValues: Self.knobs.map {
             ($0.key, SKUniform(name: "u_" + $0.key.split(separator: ".").last!, float: Float($0.standard)))
         })
@@ -83,7 +84,8 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let sprite = SKSpriteNode(color: .black, size: size)
         sprite.anchorPoint = .zero
         sprite.texture = GalaxyNoise.texture // the shader's noise, read as u_texture
-        sprite.shader = SKShader(source: shaderCommon + Self.source, uniforms: [
+        let source = probe ? Self.source.replacingOccurrences(of: "gl_FragColor = vec4(col, 1.0);", with: "gl_FragColor = vec4(vec3(probe), 1.0);") : Self.source
+        sprite.shader = SKShader(source: shaderCommon + source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
             SKUniform(name: "u_seed", vectorFloat2: [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng)]),
             SKUniform(name: "u_centre", vectorFloat2: [aspect * .random(in: 0.44...0.56, using: &rng), .random(in: 0.46...0.54, using: &rng)]),
@@ -245,6 +247,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         vec3 light = vec3(0.0);
         vec3 absorb = vec3(1.0);
         vec3 vivid = vec3(0.0); // H II light added after the stretch
+        float probe = 0.0;      // for the tests: the H II complexes' glow alone
         // Everything in the disc fades out by rt = 1.4 (the disc, and the stars, knots and dust it gates); beyond it
         // there's only sky. A steeply tilted galaxy also has a rounder glow around it (below), out to rh = 1.6, so it
         // gets a rounder region to draw in. (Drawing to rt = 1.6 cost the largest rolls about 0.2 ms for no light.)
@@ -450,9 +453,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                     // slivers. Only the slow warp and fade with radius are taken from the pixel.
                     vec2 gc = g - local;
                     vec2 qc = turn(gc, log(max(length(gc), r0 * 0.35) / r0) * u_shape.y);
-                    float hiiC = pow(max(0.5 + 0.5 * cos(arms * atan(qc.y, qc.x) + warp * (2.0 + 5.0 * ragged) + 0.2), 0.0), 10.0 * soft) * armAmp;
+                    // (Where a ragged arm breaks, so do its knots: without that they were sprinkled across the gaps.)
+                    float n5c = N(qc * 5.0 + u_seed.yx);
+                    float hiiC = pow(max(0.5 + 0.5 * cos(arms * atan(qc.y, qc.x) + warp * (2.0 + 5.0 * ragged) + 0.2), 0.0), 10.0 * soft) * armAmp
+                               * mix(1.0, smoothstep(0.3, 0.7, n5c), ragged);
                     if (floc > 0.1) {
-                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, N(qc * 5.0 + u_seed.yx) * 0.6 + N(qc * 11.0 - u_seed) * 0.4) * armAmp, floc);
+                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, n5c * 0.6 + N(qc * 11.0 - u_seed) * 0.4) * armAmp, floc);
                     }
                     float groups = smoothstep(0.3, 0.7, N(gc * 9.0 + u_seed.yx));
                     float keep = clamp(hiiC * near * groups * 12.0, 0.0, 0.9);
@@ -465,10 +471,55 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                     k = vec2(exp(-lg * lg * 2.0), exp(-l * l * 8.0)) * (0.3 + 0.7 * h.w) * smoothstep(0.0, 0.15, keep - h.x);
                 }
             }
+            // H II complexes: the few big star-forming clouds a spiral has (NGC 604 in M33, NGC 5461 in M101), each a
+            // cluster in a cloud of three lobes, 5 to 13 points across. One candidate in most cells of a coarse grid
+            // of its own, turned from the knots', and kept by what the arm is at its centre and by nothing else: its
+            // place on the arm, the arm's warp and strength there, where a ragged arm breaks, the patchwork. So a
+            // complex is whole or absent. (The giants of 2026-11-15 were kept through the knots' band test and by the
+            // warp at the pixel, both of which change across something this size, and were cut along straight edges.)
+            // Only pixels a glow reaches pay for deciding it.
+            vec2 k2 = vec2(0.0);
+            if (near > 0.0) {
+                float cell2 = 44.0 * pt / u_tilt;
+                mat2 across = mat2(0.6, 0.8, -0.8, 0.6);
+                vec2 gq = across * g / cell2;
+                vec4 h2 = hash42(floor(gq) + 77.0);
+                if (h2.x < 0.8) {
+                    float size2 = 2.5 + 4.0 * h2.w * h2.w;
+                    vec2 local2 = ((fract(gq) - 0.5 - (h2.yz - 0.5) * 0.3) * cell2) * across; // back in the disc's frame
+                    vec2 u2 = m * local2 / size2;
+                    if (dot(u2, u2) < 6.8) {
+                        vec2 gc2 = g - local2;
+                        float rc = length(gc2);
+                        vec2 qc2 = turn(gc2, log(max(rc, r0 * 0.35) / r0) * u_shape.y);
+                        vec2 c0 = qc2 * 2.2 + u_seed;
+                        vec2 c1 = c0 * 2.03 + vec2(1.7, 9.2);
+                        float warpC = 0.5 * N(c0) + 0.25 * N(c1) + 0.125 * N(c1 * 2.03 + vec2(1.7, 9.2)) + 0.047 - 0.5;
+                        float phC = arms * atan(qc2.y, qc2.x) + warpC * (2.0 + 5.0 * ragged);
+                        float armC = mod(floor(phC / 6.2832 + 0.5), arms);
+                        float ampC = (0.6 + 0.4 * hash21(vec2(armC, u_seed.x))) * mix(1.0, u_arms.z, mod(armC, 2.0));
+                        float n5c2 = N(qc2 * 5.0 + u_seed.yx);
+                        float hiiC2 = pow(max(0.5 + 0.5 * cos(phC + 0.2), 0.0), 10.0 * soft) * ampC * mix(1.0, smoothstep(0.3, 0.7, n5c2), ragged);
+                        if (floc > 0.1) {
+                            hiiC2 = mix(hiiC2, smoothstep(0.45, 0.8, n5c2 * 0.6 + N(qc2 * 11.0 - u_seed) * 0.4) * ampC, floc);
+                        }
+                        float nearC = smoothstep(r0 * 0.8, r0 * 1.5, rc) * smoothstep(1.2, 0.8, rc);
+                        float kept = smoothstep(0.05, 0.15, hiiC2 * nearC * (0.4 + 0.6 * smoothstep(0.3, 0.7, N(gc2 * 9.0 + u_seed.yx))) - 0.25 * h2.x);
+                        // its lobes are laid out in the disc, so they turn with it
+                        float a1 = h2.y * 6.2832;
+                        vec2 o1 = m * (vec2(cos(a1), sin(a1)) * pt);
+                        vec2 o2 = m * (vec2(cos(a1 + 2.3), sin(a1 + 2.3)) * pt) * 0.9;
+                        float cloud = 0.8 * exp(-dot(u2, u2) * 2.0) + 0.8 * exp(-dot(u2 - o1, u2 - o1) * 2.6) + 0.7 * exp(-dot(u2 - o2, u2 - o2) * 3.2);
+                        float cluster = exp(-dot(u2, u2) * 10.0) + 0.5 * exp(-dot(u2 - o1 * 0.8, u2 - o1 * 0.8) * 16.0);
+                        k2 = vec2(cloud, cluster) * kept * (0.55 + 0.45 * h2.w);
+                        probe = k2.x;
+                    }
+                }
+            }
             // Hubble images keep H-alpha saturated, so part of the pink glow goes on after the stretch.
             float fade = 0.25 + 0.75 * smoothstep(1.2, 0.3, r);
-            light += (u_knots * k.x * 1.5 + mix(u_young, vec3(1.0), 0.5) * k.y * 1.5) * sqrt(absorb) * fade;
-            vivid = u_knots * k.x * 0.7 * sqrt(absorb) * fade;
+            light += (u_knots * (k.x * 1.5 + k2.x * 1.1) + mix(u_young, vec3(1.0), 0.5) * (k.y * 1.5 + k2.y * 1.2)) * sqrt(absorb) * fade;
+            vivid = u_knots * (k.x * 0.7 + k2.x * 0.3) * sqrt(absorb) * fade;
         }
         // The bulge: a rounder cloud of old stars and a bright nucleus, broad and bright enough for the stretch below
         // (fitted to M51's profile). The disc cuts through its middle, so half its light comes through the dust, more

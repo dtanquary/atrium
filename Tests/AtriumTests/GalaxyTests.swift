@@ -6,7 +6,7 @@ import Testing
 
 /// A pinned Galaxy (`galaxy.seed` 2: the largest centred roll) of `kind`, drawn at 2x after a second, as luma 0-255
 /// a pixel, row by row.
-@MainActor private func galaxyLuma(_ kind: String, size: CGSize = CGSize(width: 756, height: 491)) throws -> (luma: [Double], w: Int, h: Int) {
+@MainActor private func galaxyLuma(_ kind: String, size: CGSize = CGSize(width: 756, height: 491), probe: Bool = false) throws -> (luma: [Double], w: Int, h: Int) {
     UserDefaults.standard.set(2.0, forKey: "galaxy.seed")
     UserDefaults.standard.set(kind, forKey: "galaxy.kind")
     defer { for key in ["galaxy.seed", "galaxy.kind"] { UserDefaults.standard.removeObject(forKey: key) } }
@@ -21,7 +21,7 @@ import Testing
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].storeAction = .store
     let renderer = SKRenderer(device: device)
-    renderer.scene = Galaxy(size: size)
+    renderer.scene = Galaxy(size: size, probe: probe)
     let start = ProcessInfo.processInfo.systemUptime + 1
     WallpaperTime.restart()
     for frame in 0...30 {
@@ -63,4 +63,21 @@ func galaxyHasNoBlackSpecks(kind: String) throws {
         }
     }
     #expect(specks == 0, "\(kind) has \(specks) black specks")
+}
+
+/// Every H II complex is whole. A complex kept by something that changes across it is cut along a straight edge (the
+/// giants of 2026-11-15 were, about one in 15-20); its glow is smooth, so drawn alone no lit pixel of one can have a
+/// dark one beside it unless it has been cut.
+@MainActor @Test(arguments: Galaxy.kinds.map(\.name))
+func galaxyComplexesAreWhole(kind: String) throws {
+    let (glow, w, h) = try galaxyLuma(kind, probe: true)
+    var cut = 0, lit = 0
+    for y in 1..<h - 1 {
+        for x in 1..<w - 1 where glow[y * w + x] > 64 {
+            lit += 1
+            if [-w, -1, 1, w].contains(where: { glow[y * w + x + $0] < 5 }) { cut += 1 }
+        }
+    }
+    print("\(kind): \(lit) lit pixels of complexes, \(cut) at a cut")
+    #expect(cut == 0, "\(kind) has \(cut) pixels of H II complexes at a cut edge")
 }
