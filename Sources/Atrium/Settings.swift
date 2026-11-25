@@ -929,6 +929,7 @@ struct PalettePicker: View {
                     .overlay { if let symbol { Image(systemName: symbol).font(.title3.bold()).foregroundStyle(.white) } }
                     .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2.5).padding(-4) }
                 Text(name).font(.caption).foregroundStyle(isSelected ? .primary : .secondary).lineLimit(1)
+                    .minimumScaleFactor(0.8) // a long name (Galaxy's Southern Pinwheel) shrinks a little before it's cut short
             }
         }
         .buttonStyle(.plain)

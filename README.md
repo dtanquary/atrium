@@ -181,7 +181,7 @@ A unique deep-space cloud on every load, in real nebula colors, dissolving into 
 | The Planetary palette | The Oxygen palette, with Crisp dust lanes |
 
 #### Galaxy
-A spiral galaxy turning slowly, after a real one, with dust lanes, star clusters and pink star-forming knots.
+A spiral galaxy turning slowly, after one of twelve real ones (the Whirlpool, Andromeda, the Sombrero, an edge-on Needle and more) and fitted to your screen, with braided dust lanes, star clusters, pink star-forming clouds and, now and then, a supernova. Close-up fills the screen with its middle.
 
 | <img src="docs/images/galaxy.webp" alt="Galaxy, Whirlpool, turning" width="1600"> | ![Galaxy, Andromeda](docs/images/galaxy-andromeda.jpg) |
 |---|---|
