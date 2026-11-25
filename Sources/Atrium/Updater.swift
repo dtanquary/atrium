@@ -54,8 +54,9 @@ import SwiftUI
     /// The update built and checked, kept until it's in place: when nobody gives an administrator's password, the
     /// next try asks again without fetching it again.
     private var staged: (release: Release, app: URL)?
-    /// Whether putting an update in place takes an administrator: this copy's folder isn't the user's to change.
-    let locked = !FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path)
+    /// Whether putting an update in place takes an administrator: this copy's folder isn't the user's to change, or
+    /// this copy isn't (one that root or another account installed).
+    let locked = [Bundle.main.bundleURL, Bundle.main.bundleURL.deletingLastPathComponent()].contains { !FileManager.default.isWritableFile(atPath: $0.path) }
     /// What an update's temporary folder is named by, in the user's temporary folder.
     nonisolated private static let staging = "Atrium update "
     /// How much of the update has arrived, and of how much: the files this copy lacks, or the whole disk image.
@@ -376,10 +377,11 @@ import SwiftUI
     /// The shell script that, run as root, puts a copy of the app at `app` in place of the one at `old`. Root trusts
     /// nothing the user's account could have changed since `verify`: it copies the app into a folder only root can
     /// reach (in `work`), as plain files of its own with the old app's owner and no permissions but to read and run,
-    /// and puts the copy in place only if it is intact, meets `requirement` (this copy's own, as text) and is
-    /// `version`. Without that, anything running as the user could swap the update for another between the check
+    /// and puts the copy in place only if it holds nothing but files and folders (a link could point anywhere, and a
+    /// pipe held codesign for good), is intact, meets `requirement` (this copy's own, as text) and is `version`. Without that, anything running as the user could swap the update for another between the check
     /// and the password, and have an administrator install it. It first clears away what a run that was cut short
-    /// left, and if the old app can be put neither aside nor back, leaves it in root's folder and deletes nothing.
+    /// left. If the copy can't be moved in (on another volume the move is a copy, which can stop part way), what
+    /// arrived is removed and the old app put back; if that fails too, the old app stays in root's folder.
     nonisolated static func replacement(of old: URL, with app: URL, version: String, meeting requirement: String,
                                         work: String = "/private/var/root") -> String {
         func quoted(_ text: String) -> String { "'" + text.replacing("'", with: "'\\''") + "'" }
@@ -388,13 +390,13 @@ import SwiftUI
         rm -rf \(quoted(work + "/" + staging))??????
         work=$(mktemp -d \(quoted(work + "/" + staging + "XXXXXX"))); trap 'rm -rf "$work"' EXIT
         new="$work/Atrium.app"; old=\(quoted(old.path))
-        cp -RX \(quoted(app.path)) "$new"; [ ! -L "$new" ]
+        cp -RX \(quoted(app.path)) "$new"; [ -z "$(find "$new" ! -type f ! -type d)" ]
         chown -R "$(stat -f %u:%g "$old")" "$new"; chmod -RN "$new"; chmod -R ug-s,a-t,u=rwX,go=rX "$new"
         codesign --verify --strict --deep --all-architectures \(quoted("-R=" + requirement)) "$new"
         [ "$(plutil -extract CFBundleShortVersionString raw -o - "$new/Contents/Info.plist")" = \(quoted(version)) ]
         [ -x "$new/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$new/Contents/Info.plist")" ]
         mv "$old" "$work/old"
-        mv "$new" "$old" || { mv "$work/old" "$old" || trap - EXIT; exit 1; }
+        mv "$new" "$old" || { rm -rf "$old"; mv "$work/old" "$old" || trap - EXIT; exit 1; }
         """
     }
 
@@ -417,9 +419,9 @@ import SwiftUI
         let said = String(decoding: complaint.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         process.waitUntilExit()
         guard process.terminationStatus != 0 else { return }
-        // osascript ends on the error's number: the script's own exit status, or one below zero when it never ran
-        // (-128 for Cancel).
-        guard said.firstMatch(of: /\(-\d+\)$/) == nil else { throw Unauthorized() }
+        // osascript ends on the error's number: the script's own exit status, or AppleScript's below zero when it
+        // never ran. Cancel is -128, and a password refused -60005 or -60006; any other is a failure to show.
+        guard said.firstMatch(of: /\((-128|-60005|-60006)\)$/) == nil else { throw Unauthorized() }
         throw Failure("The update couldn't be put in place: \(said.split(separator: "execution error: ").last ?? "")")
     }
 

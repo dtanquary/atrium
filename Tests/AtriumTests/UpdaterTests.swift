@@ -165,7 +165,7 @@ final class ImageHost: URLProtocol, @unchecked Sendable {
 
 /// The last step where the user may not change the app's folder: the script an administrator runs puts a copy of the
 /// update in place, with the old app's owner, no permissions but to read and run, and nothing the user's account
-/// hung on it; and only if the copy is intact, signed as required and of the version that was checked. Run here as
+/// hung on it; and only if the copy is plain files, intact, signed as required and of the version that was checked. Run here as
 /// the user, without the password, in a folder whose name the shell or AppleScript would trip on unquoted.
 @Test func putsACheckedCopyInPlace() throws {
     let files = FileManager.default
@@ -206,6 +206,9 @@ final class ImageHost: URLProtocol, @unchecked Sendable {
     try Data().write(to: extra)
     #expect(throws: Updater.Failure.self) { try put() }
     try files.removeItem(at: extra)
+    try tool("/usr/bin/mkfifo", extra.path) // a pipe held codesign for good, as root, where nothing could reach it
+    #expect(throws: Updater.Failure.self) { try put() }
+    try files.removeItem(at: extra)
     #expect(version(old) == "1.0")
     #expect(try files.contentsOfDirectory(atPath: work.path).isEmpty) // the leftover and each try's own folder
 
@@ -229,6 +232,7 @@ final class ImageHost: URLProtocol, @unchecked Sendable {
     // Nobody letting the script run is told apart from the script failing, by the sign of osascript's error number.
     #expect(throws: Updater.Unauthorized.self) { try Updater.shell("echo x", rights: "\nerror number -128") } // what Cancel gives
     #expect(throws: Updater.Failure.self) { try Updater.shell("exit 3", rights: "") }
+    #expect(throws: Updater.Failure.self) { try Updater.shell("echo x", rights: "\nerror number -2741") } // any other AppleScript error is shown
 }
 
 /// A real update, when asked for: UPDATE_IMAGE is the address of a release's disk image, with its list beside it under
