@@ -144,7 +144,7 @@ struct Refresh {
               status: (key: "weather.status", below: TrainWeather.follow.key), // the train's weather
               retitled: PixelWindowSeat.journey),
     Wallpaper(name: "Fireflies", icon: "sparkle", tint: .yellow, blurb: "A meadow at blue hour, twinkling with fireflies.",
-              make: fireflies, knobs: Fireflies.knobs, batteryRate: 20),
+              make: fireflies, knobs: Fireflies.knobs, palettes: Fireflies.palette, batteryRate: 20),
     Wallpaper(name: "Murmuration", icon: "bird.fill", tint: .brown, blurb: "Starlings swirling over a sunset.",
               make: murmuration, knobs: murmurationKnobs),
     Wallpaper(name: "Turing Patterns", icon: "circle.hexagongrid.fill", tint: .mint, blurb: "Coral, spots and stripes growing out of simple chemistry.",
