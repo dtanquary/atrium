@@ -170,7 +170,7 @@ CPU 0.50 ms and GPU 0.37 ms per frame at blue hour (3024 × 1964, seed 2, an opt
   - **30 fps on mains power** (Performance), the review's one saving. Its energy isn't measured, and Dave hasn't yet looked at it at 30.
   - Weighed and left: skipping the noise fields pixel by pixel (Performance), and sliders for the glow's length, the orbs' size and the light on the grass.
 - **2026-11-24, having tried it that evening** (0.136.1):
-  - "the 'follow the night' setting is the best lets make that default for the sky", and Follow the evening was the standard for an hour. Then: "actually lets default it to 'night' so that if brand new users try it during the day it looks its best". By day the sky that follows the evening waits at Afterglow, the palest of the four. So **Night is the standard**, and the wallpaper's line in Settings says night, not blue hour. Dave's own Sky stays at Follow the evening, where he had set it.
+  - "the 'follow the night' setting is the best lets make that default for the sky", and Follow the evening was the standard for an hour. Then: "actually lets default it to 'night' so that if brand new users try it during the day it looks its best". By day the sky that follows the evening waits at Afterglow, the palest of the four. So **Night is the standard**, and the wallpaper's line in Settings says night, not blue hour.
   - "the fireflies 'closer' to the camera seem a bit too large by default": the lens's spread went from 0.075 to 0.05 and is held to 18 pt (`widest`). The nearest are now 40 pt across at most, where they were 66, and one 6 m off is 26 pt, where it was 34.
 
 ## Ideas / next steps
