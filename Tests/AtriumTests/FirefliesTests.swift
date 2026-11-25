@@ -31,3 +31,13 @@ import Testing
     #expect(scene.lift(across(0.3, 20), 20) == 0)
     #expect(scene.lift(0, 4) == 0)
 }
+
+/// The meadow comes up with its fireflies out: glows are under way on the first frame, as many as a few seconds on,
+/// not an empty field that fills.
+@MainActor @Test func firefliesAreOutFromTheFirstFrame() {
+    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+    scene.update(0)
+    let first = scene.lit
+    for frame in 1...(30 * 6) { scene.update(Double(frame) / 30) }
+    #expect(first > 80 && first > scene.lit * 2 / 3, "\(first) glowing on the first frame, \(scene.lit) six seconds on")
+}

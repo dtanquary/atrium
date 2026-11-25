@@ -50,6 +50,8 @@ final class Fireflies: SKScene {
                                ?? .random(in: 1...UInt64.max))
     private var time: TimeInterval = 0
     private var lastTime: TimeInterval?
+    /// How many fireflies are glowing.
+    var lit: Int { flies.count { !$0.node.isHidden } }
 
     override func sceneDidLoad() {
         meadow()
@@ -60,7 +62,9 @@ final class Fireflies: SKScene {
             node.shader = shader
             node.isHidden = true
             addChild(node)
-            var fly = Fly(node: node, next: .random(in: 0...10, using: &rng), period: .random(in: 6...10, using: &rng))
+            // The first glows start up to a glow's length ago, so the field is full from the first frame: starting
+            // them all from now left the meadow empty for a second, and thin for three, whenever it came up.
+            var fly = Fly(node: node, next: .random(in: -flash...(10 - flash), using: &rng), period: .random(in: 6...10, using: &rng))
             spawn(&fly)
             flies.append(fly)
         }
