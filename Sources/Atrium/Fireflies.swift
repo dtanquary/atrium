@@ -65,9 +65,11 @@ final class Fireflies: SKScene {
             node.shader = shader
             node.isHidden = true
             addChild(node)
-            // The first glows start up to a glow's length ago, so the field is full from the first frame: starting
-            // them all from now left the meadow empty for a second, and thin for three, whenever it came up.
-            var fly = Fly(node: node, next: .random(in: -flash...(10 - flash), using: &rng), period: .random(in: 6...10, using: &rng))
+            // Each starts somewhere in its own cycle, some part-way through a glow, so the field is as full on the first
+            // frame as it ever is: starting them all from now left the meadow empty for a second, and thin for three,
+            // whenever it came up.
+            let period = CGFloat.random(in: 6...10, using: &rng)
+            var fly = Fly(node: node, next: .random(in: -flash...(period - flash), using: &rng), period: period)
             spawn(&fly)
             flies.append(fly)
         }

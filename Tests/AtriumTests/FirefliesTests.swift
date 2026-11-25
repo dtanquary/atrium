@@ -32,14 +32,20 @@ import Testing
     #expect(scene.lift(0, 4) == 0)
 }
 
-/// The meadow comes up with its fireflies out: glows are under way on the first frame, as many as a few seconds on,
-/// not an empty field that fills.
+/// The meadow comes up with its fireflies out: as many glow on the first frame as ever do, not an empty field that
+/// fills (none glowed for the first second, and it took three to fill).
 @MainActor @Test func firefliesAreOutFromTheFirstFrame() {
+    UserDefaults.standard.set(2, forKey: "fireflies.seed")
+    defer { UserDefaults.standard.removeObject(forKey: "fireflies.seed") }
     let scene = Fireflies(size: CGSize(width: 1512, height: 982))
     scene.update(0)
     let first = scene.lit
-    for frame in 1...(30 * 6) { scene.update(Double(frame) / 30) }
-    #expect(first > 80 && first > scene.lit * 2 / 3, "\(first) glowing on the first frame, \(scene.lit) six seconds on")
+    var later = 0
+    for frame in 1...(30 * 20) {
+        scene.update(Double(frame) / 30)
+        later += scene.lit
+    }
+    #expect(first > 100 && first * 4 > later / (30 * 20) * 3, "\(first) glowing on the first frame, \(later / (30 * 20)) on average after")
 }
 
 /// A wider screen keeps its meadow: the photo fits a 1512 × 982 screen as it always did, and on a 21:9 one, where it
