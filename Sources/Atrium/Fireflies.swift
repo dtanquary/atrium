@@ -3,8 +3,9 @@ import SpriteKit
 @MainActor func fireflies(size: CGSize) -> SKScene { Fireflies(size: size) }
 
 /// A broad meadow at blue hour, a real photo relit for dusk, with fog drifting low over the grass and softening the
-/// treeline. Fireflies glow as soft cream orbs, each flying its own slow path and flashing every few seconds, so
-/// the field twinkles the way a real one does.
+/// treeline. Fireflies glow as soft cream lights, each flying its own slow path and glowing every few seconds, so
+/// the field twinkles the way a real one does: small and bright by the treeline, where the lens is focused, and
+/// wider, fainter discs the nearer they fly.
 final class Fireflies: SKScene {
     nonisolated static let knobs = [
         Knob(key: "fireflies.density", label: "Fireflies", range: 0.25...2, standard: 1, format: .times),
@@ -20,8 +21,10 @@ final class Fireflies: SKScene {
         var vx: CGFloat = 0, vd: CGFloat = 0 // its drift between flashes, m/s
         var lamp = -1 // which of the lights on the grass it has while it glows, or -1
         var lift: CGFloat = 0 // how far the photo's own ground stands above the ground plane under it
-        var next: CGFloat // when its next flash starts
+        var next: CGFloat // when its next glow starts
         let period: CGFloat
+        let glow: CGFloat // how long it glows, in seconds
+        let peak: CGFloat // how bright it gets, of 1
     }
 
     // The view, fitted to the photo: the eye's height above the grass, the horizon as a fraction of the height, and
@@ -34,7 +37,11 @@ final class Fireflies: SKScene {
     private lazy var top = MeadowPhoto.top + min((stretch - 1) * MeadowPhoto.top / 2, 0.2)
     private lazy var horizon = onScreen(MeadowPhoto.horizon)
     private lazy var focal = MeadowPhoto.focal * stretch
-    private let flash: CGFloat = 3, pool = 800 // twice the standard count, for the density knob
+    private let pool = 800 // twice the standard count, for the density knob
+    /// The lens: the distance it's focused at, in metres, and how fast a light off that distance spreads into a
+    /// disc (its radius in screen heights for each 1/m between them): 14 pt at 6 m and 7 pt at 10 m on a 14-inch
+    /// MacBook Pro, and under a point from 30 m back, so the far field stays small sharp lights.
+    private static let focus: CGFloat = 35, lens: CGFloat = 0.075
     private let fog = SKUniform(name: "u_fog", float: Float(Fireflies.knobs[1].value))
     private let wind = SKUniform(name: "u_wind", float: Float(Fireflies.knobs[3].value))
     // Eight lights on the grass from flies within 14 m, each a column: where it's centred (in the photo's texture
@@ -63,13 +70,15 @@ final class Fireflies: SKScene {
         for _ in 0..<pool {
             let node = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
             node.shader = shader
+            node.blendMode = .screen // light on the picture, not paint over it: two that overlap are brighter
             node.isHidden = true
             addChild(node)
             // Each starts somewhere in its own cycle, some part-way through a glow, so the field is as full on the first
             // frame as it ever is: starting them all from now left the meadow empty for a second, and thin for three,
-            // whenever it came up.
-            let period = CGFloat.random(in: 6...10, using: &rng)
-            var fly = Fly(node: node, next: .random(in: -flash...(period - flash), using: &rng), period: period)
+            // whenever it came up. No two glow alike: 2.2 to 3.8 s long, most at full brightness and some down to half.
+            let period = CGFloat.random(in: 6...10, using: &rng), glow = CGFloat.random(in: 2.2...3.8, using: &rng)
+            var fly = Fly(node: node, next: .random(in: -glow...(period - glow), using: &rng), period: period, glow: glow,
+                          peak: 1 - 0.5 * pow(.random(in: 0...1, using: &rng), 2))
             spawn(&fly)
             flies.append(fly)
         }
@@ -122,18 +131,19 @@ final class Fireflies: SKScene {
         time += frameTime(currentTime, &lastTime) * Self.knobs[2].value // Speed runs the scene's clock faster or slower
         let t = CGFloat(time), active = Int(CGFloat(pool) / 2 * Self.knobs[0].value), frame = CGRect(origin: .zero, size: size)
         for i in flies.indices where t >= flies[i].next {
-            let u = (t - flies[i].next) / flash
-            if u >= 1 || i >= active {
+            let u = (t - flies[i].next) / flies[i].glow
+            // Over, or one too many for the Fireflies setting: but one already glowing as the setting falls finishes its glow.
+            if u >= 1 || (i >= active && flies[i].node.isHidden) {
                 if flies[i].lamp >= 0 { (light[flies[i].lamp], taken[flies[i].lamp], flies[i].lamp) = (.zero, false, -1) }
                 rest(&flies[i])
                 continue
             }
             // A slow glow while it drifts, rising a little as Photinus does at the end of its swoop: easing in over a
             // third of it, and out over nearly half.
-            let fly = flies[i], s = u * flash, alpha = smoothstep(0, 0.35, u) * (1 - smoothstep(0.55, 1, u))
+            let fly = flies[i], s = u * fly.glow, alpha = smoothstep(0, 0.35, u) * (1 - smoothstep(0.55, 1, u))
             let x = fly.x + fly.vx * s, y = fly.y + 0.03 * (1.6 * u * u - 0.6 * u), d = fly.d + fly.vd * s
             fly.node.position = project(x, fly.lift + y, d)
-            fly.node.alpha = alpha
+            fly.node.alpha = alpha * fly.peak
             fly.node.isHidden = false
             // Light on the grass round it, or on the tops of the grass under it, half a metre round and a third as tall
             // on screen (blades stand up), fading the higher it flies: for the low ones within 14 m whose light shows.
@@ -143,7 +153,7 @@ final class Fireflies: SKScene {
             }
             if case let lamp = flies[i].lamp, lamp >= 0 {
                 light[lamp] = [Float((ground.x - photoFrame.minX) / photoFrame.width), Float((ground.y - photoFrame.minY) / photoFrame.height),
-                               Float(photoFrame.width * d / (size.height * focal * 0.5)), Float(alpha / (1 + 4 * y * y))]
+                               Float(photoFrame.width * d / (size.height * focal * 0.5)), Float(alpha * fly.peak / (1 + 4 * y * y))]
             }
         }
         lamps[0].matrixFloat4x4Value = simd_float4x4(light[0], light[1], light[2], light[3])
@@ -203,22 +213,25 @@ final class Fireflies: SKScene {
         return max(0, photoFrame.minY + (CGFloat(row) + 0.5) / CGFloat(column.count) * photoFrame.height - foot.y) * d / (size.height * focal)
     }
 
-    /// Dresses a firefly as a soft orb, its glow about 4.5 cm across in the world, so it shrinks with distance to a
-    /// point by the treeline, and lifts it over the photo's own ground. Near ones sometimes sit in a pale halo, and now
-    /// and then there's a halo alone, a firefly out of focus.
+    /// Dresses a firefly for where it is now: lifted over the photo's own ground, and its light sized for its distance.
     private func dress(_ fly: inout Fly) {
         fly.lift = lift(fly.x, fly.d)
         let spread = (CGFloat.random(in: -1...1, using: &rng) + .random(in: -1...1, using: &rng) + .random(in: -1...1, using: &rng)) * 0.3
-        let f = size.height * focal, near = fly.d < 12, roll = CGFloat.random(in: 0...1, using: &rng)
-        var r = min(max(f * 0.045 / fly.d * exp(spread), 1), 9)
-        let kind: CGFloat = near && roll < 0.25 ? 5 : near && roll < 0.45 ? 1 : 0
-        if kind == 5 { r = f * .random(in: 0.05...0.12, using: &rng) / fly.d }
-        let bloom = smoothstep(0.08, 0.45, 1 - clearness(fly.d)) // the glow's reach in the mist, as the shader spreads it
-        let extent = r * (kind == 5 ? 1.3 : max(kind == 1 ? 4.4 : 2.7, 2.7 + 3.4 * bloom)) + 1
-        fly.node.size = CGSize(width: extent * 2, height: extent * 2)
-        fly.node.zPosition = 100 - fly.d
-        fly.node.setValue(SKAttributeValue(vectorFloat4: [Float(r), Float(extent), Float(kind + .random(in: 0..<0.99, using: &rng)), Float(clearness(fly.d))]),
-                          forAttribute: "a_fly")
+        dress(fly.node, light: 0.045 * exp(spread), at: fly.d)
+    }
+
+    /// Dresses a sprite as a light `d` metres off, its glow `light` metres in radius, through a lens focused far down
+    /// the field (`focus`). In focus it is a small bright orb in a soft halo, shrinking with distance to a point by
+    /// the treeline. Nearer than that it spreads into a wider disc (`lens`), and the same light over more of the
+    /// picture is fainter. Deep in the mist its halo reaches further, as the shader spreads it.
+    private func dress(_ node: SKSpriteNode, light: CGFloat, at d: CGFloat) {
+        let f = size.height * focal, clear = clearness(d)
+        let r = min(max(f * light / d, 1), 9), blur = f * Self.lens * abs(1 / d - 1 / Self.focus)
+        let across = (r * r + blur * blur).squareRoot(), bloom = smoothstep(0.08, 0.45, 1 - clear)
+        let extent = across * (1 + (2.4 + 3.4 * bloom) * (1 - 0.7 * blur / across)) + 1
+        node.size = CGSize(width: extent * 2, height: extent * 2)
+        node.zPosition = 100 - d
+        node.setValue(SKAttributeValue(vectorFloat4: [Float(r), Float(extent), Float(blur), Float(clear)]), forAttribute: "a_fly")
     }
 
     /// A blue-hour sky: deep blue overhead, paler toward the treeline with a faint warm afterglow, the first fifteen or
@@ -282,34 +295,29 @@ final class Fireflies: SKScene {
     }
     """
 
-    /// A firefly as a soft orb, faded by the node's alpha and by the fog in front of it (`a_fly.w`). `a_fly` is its
-    /// radius and the sprite's half-width in points, then its kind plus a seed in the fraction: 0 a cream orb with a
-    /// soft, slightly wobbly edge and a faint glow around it, 1 the same in a halo, and 5 a firefly out of focus.
-    /// A halo is a flat, pale grey-teal wash about 2.6 times the orb's size, a little off centre, with a ragged edge
-    /// and a grainy texture. Out of focus, it's a faint round disc of the orb's cream, a touch brighter toward its
-    /// rim, as a lens draws a point of light.
+    /// A firefly as a light through a lens, screened onto the picture and faded by the node's alpha and by the fog in
+    /// front of it (`a_fly.w`). `a_fly` is its radius in focus, the sprite's half-width, and how far the lens spreads
+    /// it, all in points: together they make a disc `R` across, `k` of the way from sharp (0) to all spread (1).
+    /// Sharp, it is a round orb, paler toward its middle, in a soft halo of its own colour out to 3.4 radii. Spread,
+    /// it flattens into an even disc with a crisper edge, a touch brighter at its rim, as a lens draws a point of
+    /// light it isn't focused on; its halo draws in, and it dims with its area, though not all the way (a disc four
+    /// times the area keeps 55% of its brightness, not 25%), so the near ones stay lights and not ghosts.
     private static let flySource = """
     void main() {
-        float r0 = a_fly.x, kind = floor(a_fly.z), seed = fract(a_fly.z) * 64.0;
-        float ghost = step(4.5, kind), stained = mod(kind, 2.0) * (1.0 - ghost);
+        float r0 = a_fly.x, spread = a_fly.z;
+        float R = sqrt(r0 * r0 + spread * spread), k = spread / R;
         vec2 q = (v_tex_coord - 0.5) * 2.0 * a_fly.y;
         float r = length(q);
-        vec2 dir = q / max(r, 0.001);
-        float edge = r0 * (0.92 + 0.16 * noise(dir * 1.5 + seed));
-        float dab = smoothstep(edge + 0.5 + 0.2 * r0, edge - 0.3 * r0, r) * (1.0 - ghost);
-        float bloom = smoothstep(0.08, 0.45, 1.0 - a_fly.w); // deep in the mist the glow spreads, out to 6 radii at twice the weight
-        float glow = 0.16 * (1.0 + bloom) * smoothstep(r0 * (2.6 + 3.4 * bloom), r0 * 0.8, r) * (1.0 - ghost);
-        vec2 s = q - (vec2(hash11(seed), hash11(seed + 3.0)) - 0.5) * 0.5 * r0;
-        float rs = length(s);
-        vec2 ds = s / max(rs, 0.001);
-        float reach = r0 * 2.6 * (0.85 + 0.3 * noise(ds * 2.0 + seed) + 0.12 * noise(ds * 7.0 + seed));
-        float stain = smoothstep(reach, reach * 0.8, rs) * (1.0 + 0.15 * smoothstep(reach * 0.5, 0.0, rs))
-                    * (0.8 + 0.4 * hash42(floor(q * 0.7) + seed).x) * stained;
-        vec4 under = vec4(0.353, 0.416, 0.416, 1.0) * 0.3 * stain;
-        under = vec4(1.0, 0.94, 0.7, 1.0) * glow + under * (1.0 - glow);
-        under += vec4(0.996, 0.941, 0.612, 1.0) * 0.1 * smoothstep(r0, r0 * 0.88, r) * (1.0 + 0.4 * smoothstep(r0 * 0.5, r0 * 0.92, r)) * ghost;
-        vec4 paint = vec4(0.996, 0.941, 0.612, 1.0) * dab;
-        gl_FragColor = (under * (1.0 - paint.a) + paint) * v_color_mix.a * a_fly.w;
+        float soft = mix(0.42 * r0, 0.10 * R, k) + 0.5;
+        float disc = smoothstep(R + soft, R - soft, r) * mix(1.0, r0 * r0 / (R * R), 0.6);
+        float rim = 1.0 + 0.22 * k * smoothstep(0.45 * R, 0.95 * R, r);
+        float core = (1.0 - k) * smoothstep(R * 0.95, R * 0.1, r);
+        float bloom = smoothstep(0.08, 0.45, 1.0 - a_fly.w); // deep in the mist the halo spreads, to 6.8 radii at nearly twice the weight
+        float reach = R * (1.0 + (2.4 + 3.4 * bloom) * (1.0 - 0.7 * k));
+        float halo = (0.20 + 0.16 * bloom) * (1.0 - 0.4 * k) * pow(smoothstep(reach, R * 0.7, r), 2.0);
+        vec3 tint = vec3(0.996, 0.941, 0.612);
+        vec3 light = mix(tint, vec3(1.0, 1.0, 0.96), 0.8 * core) * disc * rim + mix(tint, vec3(1.0), 0.25) * halo * (1.0 - disc);
+        gl_FragColor = vec4(light, 1.0) * v_color_mix.a * a_fly.w;
     }
     """
 }
