@@ -100,9 +100,11 @@ import Testing
 }
 
 /// The frames a second it asks for: its wallpaper's 20 on battery, and 30 on mains power, where a higher rate can't
-/// be seen in anything it does, until Speed is over 1.25× and the nearest fireflies step 2 px a frame at 30.
+/// be seen in anything it does, until Speed is over 1.25× and the nearest fireflies step 2 px a frame at 30, and but
+/// for the seconds a bat is crossing the sky.
 @MainActor @Test func firefliesAskForTheFramesTheyCanShow() {
-    #expect(Fireflies.ceiling(speed: 0.25) == 30 && Fireflies.ceiling(speed: 1.25) == 30 && Fireflies.ceiling(speed: 1.3) == nil)
+    #expect(Fireflies.ceiling(speed: 0.25, bat: false) == 30 && Fireflies.ceiling(speed: 1.25, bat: false) == 30)
+    #expect(Fireflies.ceiling(speed: 1.3, bat: false) == nil && Fireflies.ceiling(speed: 1, bat: true) == nil)
     defer { UserDefaults.standard.removeObject(forKey: "fireflies.speed") }
     let scene = Fireflies(size: CGSize(width: 1512, height: 982))
     #expect(scene.batteryRate == nil && scene.mainsRate == 30)
@@ -110,4 +112,21 @@ import Testing
     #expect(scene.mainsRate == nil)
     UserDefaults.standard.set(1.0, forKey: "fireflies.speed")
     #expect(scene.mainsRate == 30)
+}
+
+/// A bat crosses the sky and is gone: out over the trees from one side to the other, never under the treeline's
+/// top, with every frame asked for while it flies and 30 again once it's home, and the next one minutes off.
+@MainActor @Test func aBatCrossesTheSky() {
+    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+    scene.update(0)
+    #expect(scene.bat.node.isHidden && scene.bat.out >= 40)
+    (scene.bat.out, scene.bat.seconds) = (1, 6)
+    var seen = 0
+    for frame in 1...(30 * 8) {
+        scene.update(Double(frame) / 30)
+        guard !scene.bat.node.isHidden else { continue }
+        seen += 1
+        #expect(scene.mainsRate == nil && scene.bat.node.position.y > 982 * 0.5, "at frame \(frame)")
+    }
+    #expect(seen > 30 * 5 && scene.bat.node.isHidden && scene.mainsRate == 30 && scene.bat.out > 180)
 }

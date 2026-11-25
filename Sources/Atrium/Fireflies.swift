@@ -15,12 +15,14 @@ final class Fireflies: SKScene, BatteryPaced {
     /// When they glow: each on its own clock, or in waves, rings of glows spreading over the field (`ring`).
     nonisolated static let rhythm = Knob(key: "fireflies.rhythm", label: "Rhythm", range: 0...1, standard: 0,
                                          format: .choice(["Each its own", "In waves"]))
+    /// Whether a bat crosses the sky now and then (`flyBat`).
+    nonisolated static let bats = Knob(key: "fireflies.bats", label: "A bat now and then", range: 0...1, standard: 1, format: .toggle)
     nonisolated static let knobs = [
         Knob(key: "fireflies.density", label: "Fireflies", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.fog", label: "Fog", range: 0...1, standard: 0.5),
         Knob(key: "fireflies.speed", label: "Speed", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.wind", label: "Wind", range: 0...1, standard: 0.5),
-        sky, rhythm,
+        sky, rhythm, bats,
     ]
 
     /// The colours a field can glow in. Cream is the one it always had; lemon green is what the common eastern
@@ -40,11 +42,11 @@ final class Fireflies: SKScene, BatteryPaced {
     let batteryRate: Int? = nil
     /// On mains power it holds to 30: nothing in it moves 2 device pixels a frame at that, where a higher rate would
     /// show (the fastest thing on screen is the nearest firefly, 3 m off, drifting 47 a second on a 14-inch MacBook
-    /// Pro), until Speed is over 1.25×.
+    /// Pro), until Speed is over 1.25×, and but for the few seconds a bat is crossing, which is quick.
     private(set) var mainsRate: Int? = 30 {
         didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } }
     }
-    nonisolated static func ceiling(speed: Double) -> Int? { speed > 1.25 ? nil : 30 }
+    nonisolated static func ceiling(speed: Double, bat: Bool) -> Int? { speed > 1.25 || bat ? nil : 30 }
 
     /// One firefly, in metres: across from the middle of the view, up from the grass, and away from the eye.
     private struct Fly {
@@ -106,6 +108,8 @@ final class Fireflies: SKScene, BatteryPaced {
     private var columns: [[CGFloat]] = []
 
     private var flies: [Fly] = []
+    /// The bat: when it next sets out, by the scene's clock, how long it takes to cross, and from where to where.
+    var bat = (node: SKSpriteNode(), out: CGFloat(0), seconds: CGFloat(6), from: CGPoint.zero, to: CGPoint.zero)
     /// Where the field's busy patches fall, a phase across and one away: placed afresh for each scene.
     private var patches = CGPoint.zero
     /// The females' lights, each with when it next comes on: a small pool, since few answer at once.
@@ -146,7 +150,19 @@ final class Fireflies: SKScene, BatteryPaced {
             if fly.joins, Self.rhythm.value > 0.5 { fly.next = ring(after: -fly.glow, fly.x, fly.d) }
             flies.append(fly)
         }
-        mainsRate = Self.ceiling(speed: Self.knobs[2].value)
+        // A bat 14 pt across, wings spread: flown flipped top to bottom and back, it beats them.
+        bat.node = SKSpriteNode(texture: paint(CGSize(width: 16, height: 8)) { ctx in
+            ctx.setFillColor(rgb(0.012, 0.014, 0.022, 0.92))
+            let outline: [(CGFloat, CGFloat)] = [(0.3, 7.4), (2.6, 4.6), (4.2, 5.6), (5.8, 3.6), (7.1, 4.6), (8, 1.8), (8.9, 4.6), (10.2, 3.6), (11.8, 5.6),
+                                                 (13.4, 4.6), (15.7, 7.4), (11.5, 7), (8.9, 5.8), (8.7, 7), (8, 6.2), (7.3, 7), (7.1, 5.8), (4.5, 7)]
+            ctx.addLines(between: outline.map { CGPoint(x: $0.0, y: $0.1) })
+            ctx.fillPath()
+        }, size: CGSize(width: 14 * stretch, height: 7 * stretch))
+        bat.node.zPosition = -890 // in front of the sky and the Moon, behind the trees
+        bat.node.isHidden = true
+        addChild(bat.node)
+        sendBat(in: 40...100, from: 0)
+        mainsRate = Self.ceiling(speed: Self.knobs[2].value, bat: !bat.node.isHidden)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: UserDefaults.didChangeNotification, object: nil)
     }
 
@@ -156,7 +172,7 @@ final class Fireflies: SKScene, BatteryPaced {
     @objc private func settingsChanged() {
         fog.floatValue = Float(Self.knobs[1].value)
         wind.floatValue = Float(Self.knobs[3].value)
-        mainsRate = Self.ceiling(speed: Self.knobs[2].value)
+        mainsRate = Self.ceiling(speed: Self.knobs[2].value, bat: !bat.node.isHidden)
         dressSky()
     }
 
@@ -310,11 +326,40 @@ final class Fireflies: SKScene, BatteryPaced {
         }
         lamps[0].matrixFloat4x4Value = simd_float4x4(light[0], light[1], light[2], light[3])
         lamps[1].matrixFloat4x4Value = simd_float4x4(light[4], light[5], light[6], light[7])
+        flyBat(t)
         for answer in answers {
             let u = (t - answer.at) / Self.answer, off = u <= 0 || u >= 1
             if answer.node.isHidden != off { answer.node.isHidden = off }
             if !off { answer.node.alpha = 0.6 * smoothstep(0, 0.3, u) * (1 - smoothstep(0.5, 1, u)) }
         }
+    }
+
+    /// Plans the bat's next crossing, `wait` seconds after `t`: from either side of the sky to the other, at a height
+    /// of its own each end, in five to eight seconds.
+    private func sendBat(in wait: ClosedRange<CGFloat>, from t: CGFloat) {
+        let left = Bool.random(using: &rng), skyline = onScreen(MeadowPhoto.skyline)
+        let high = { self.size.height * (skyline + (1 - skyline) * .random(in: 0.25...0.8, using: &self.rng)) }
+        bat.out = t + .random(in: wait, using: &rng)
+        bat.seconds = .random(in: 5...8, using: &rng)
+        bat.from = CGPoint(x: left ? -20 : size.width + 20, y: high())
+        bat.to = CGPoint(x: left ? size.width + 20 : -20, y: high())
+    }
+
+    /// Flies the bat while one is out: small and dark against the dusk, across the sky in a few seconds, jinking
+    /// after insects as it goes, its wings beating five times a second. One sets out every three to six minutes,
+    /// as over any meadow at dusk, unless Settings says none. While it crosses, the scene asks for every frame the
+    /// display has (`mainsRate`): it is the one quick thing in the picture.
+    private func flyBat(_ t: CGFloat) {
+        let across = (t - bat.out) / bat.seconds, flying = across >= 0 && across < 1 && Self.bats.value > 0.5
+        if bat.node.isHidden == flying {
+            bat.node.isHidden = !flying
+            mainsRate = Self.ceiling(speed: Self.knobs[2].value, bat: flying)
+        }
+        if across >= 1 { sendBat(in: 180...360, from: t) }
+        guard flying else { return }
+        let jink = size.height * (0.03 * sin(across * 17 + bat.out) + 0.012 * sin(across * 41 + 2 * bat.out))
+        bat.node.position = CGPoint(x: bat.from.x + (bat.to.x - bat.from.x) * across, y: bat.from.y + (bat.to.y - bat.from.y) * across + jink)
+        bat.node.yScale = 0.15 + 0.85 * sin(t * 10 * .pi)
     }
 
     /// Now and then a female answers from the grass. In Photinus she sits on a stem and flashes once, about two
