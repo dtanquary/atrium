@@ -3,15 +3,17 @@ import SpriteKit
 
 @MainActor func fireflies(size: CGSize) -> SKScene { Fireflies(size: size) }
 
-/// A broad meadow at blue hour, a real photo relit for dusk, with fog drifting low over the grass and softening the
+/// A broad meadow at dusk, a real photo relit for the sky of the evening where you are (or one picked: blue hour, as
+/// it first was, an afterglow, a starry night, a moonlit one), with fog drifting low over the grass and softening the
 /// treeline. Fireflies glow as soft cream lights, each flying its own slow path and glowing every few seconds, so
 /// the field twinkles the way a real one does: small and bright by the treeline, where the lens is focused, and
 /// wider, fainter discs the nearer they fly.
 final class Fireflies: SKScene, BatteryPaced {
-    /// The sky it sits under: Blue hour, as it always was, unless another is picked. Following the evening, it is the
-    /// one for the real Sun's height where you are (`evening`).
-    nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 1,
-                                      format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]))
+    /// The sky it sits under. Unless one is picked it follows the evening: the sky for the real Sun's height where you
+    /// are (`evening`), which Dave made the standard the day it was built (it was always blue hour before). Stored as
+    /// the picks were first listed, with the standard last, so the menu puts it first (`order`).
+    nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 4,
+                                      format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]), order: [4, 0, 1, 2, 3])
     /// When they glow: each on its own clock, or in waves, rings of glows spreading over the field (`ring`).
     nonisolated static let rhythm = Knob(key: "fireflies.rhythm", label: "Rhythm", range: 0...1, standard: 0,
                                          format: .choice(["Each its own", "In waves"]))
@@ -591,7 +593,7 @@ private struct Look {
     /// Twenty minutes after sunset: a warm band behind the trees under a paler, greener one, and only the first stars.
     static let afterglow = Look(sky: .init([0.014, 0.030, 0.080, 0.12], [0.075, 0.085, 0.105, 0], [0.34, 0.13, 0.035, 6], [0.02, 0.05, 0.05, 0.45]),
                                 haze: [0.09, 0.085, 0.09, 0.35], light: [0.046, 0.050, 0.052, 0], mist: [0.075, 0.075, 0.085, 0.7])
-    /// As it always was: deep blue overhead, paler toward the treeline, the last faint warmth along it.
+    /// As it first always was: deep blue overhead, paler toward the treeline, the last faint warmth along it.
     static let blueHour = Look(sky: .init([0.010, 0.017, 0.048, 0.3], [0.055, 0.07, 0.10, 0], [0.05, 0.028, 0.016, 7], [0, 0, 0, 0.3]),
                                haze: [0.05, 0.062, 0.085, 0.1], light: [0.03, 0.036, 0.042, 0], mist: [0.04, 0.05, 0.07, 1])
     /// Moonless and full of stars, the field under it nearly black: the glows carry the picture.

@@ -2,22 +2,32 @@ import SpriteKit
 import Testing
 @testable import Atrium
 
+/// Runs `body` on a field that is the same every time: seed 2, and the Sun 6.5° down, which is blue hour with every
+/// firefly out whatever the real hour is (the sky follows the evening unless one is picked, and fewer fly before
+/// and after blue hour).
+@MainActor private func pinned(_ more: [String: Double] = [:], _ body: () -> Void) {
+    let settings = ["fireflies.seed": 2, "fireflies.sun": -6.5].merging(more) { $1 }
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    body()
+}
+
 /// The light near fireflies cast on the grass comes and goes with their glow: at 15 fps no light jumps by more than
 /// the glow itself moves in a frame (a light handed to a fly mid-glow would pop in), and the eight are used.
 @MainActor @Test func grassLightNeverPops() {
-    UserDefaults.standard.set(2, forKey: "fireflies.seed")
-    defer { UserDefaults.standard.removeObject(forKey: "fireflies.seed") }
-    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
-    let strengths = { scene.lamps.flatMap { lamp in (0..<4).map { lamp.matrixFloat4x4Value[$0].w } } }
-    var last = strengths(), brightest: Float = 0
-    for frame in 0..<(15 * 40) {
-        scene.update(Double(frame) / 15)
-        let now = strengths()
-        #expect(zip(now, last).allSatisfy { abs($0 - $1) < 0.15 }, "a light popped at frame \(frame)")
-        brightest = max(brightest, now.max() ?? 0)
-        last = now
+    pinned {
+        let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+        let strengths = { scene.lamps.flatMap { lamp in (0..<4).map { lamp.matrixFloat4x4Value[$0].w } } }
+        var last = strengths(), brightest: Float = 0
+        for frame in 0..<(15 * 40) {
+            scene.update(Double(frame) / 15)
+            let now = strengths()
+            #expect(zip(now, last).allSatisfy { abs($0 - $1) < 0.15 }, "a light popped at frame \(frame)")
+            brightest = max(brightest, now.max() ?? 0)
+            last = now
+        }
+        #expect(brightest > 0.5)
     }
-    #expect(brightest > 0.5)
 }
 
 /// Fireflies fly over the photo's own ground: where the field rises above the ground plane (far off, to the right)
@@ -35,17 +45,17 @@ import Testing
 /// The meadow comes up with its fireflies out: as many glow on the first frame as ever do, not an empty field that
 /// fills (none glowed for the first second, and it took three to fill).
 @MainActor @Test func firefliesAreOutFromTheFirstFrame() {
-    UserDefaults.standard.set(2, forKey: "fireflies.seed")
-    defer { UserDefaults.standard.removeObject(forKey: "fireflies.seed") }
-    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
-    scene.update(0)
-    let first = scene.lit
-    var later = 0
-    for frame in 1...(30 * 20) {
-        scene.update(Double(frame) / 30)
-        later += scene.lit
+    pinned {
+        let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+        scene.update(0)
+        let first = scene.lit
+        var later = 0
+        for frame in 1...(30 * 20) {
+            scene.update(Double(frame) / 30)
+            later += scene.lit
+        }
+        #expect(first > 100 && first * 4 > later / (30 * 20) * 3, "\(first) glowing on the first frame, \(later / (30 * 20)) on average after")
     }
-    #expect(first > 100 && first * 4 > later / (30 * 20) * 3, "\(first) glowing on the first frame, \(later / (30 * 20)) on average after")
 }
 
 /// A wider screen keeps its meadow: the photo fits a 1512 × 982 screen as it always did, and on a 21:9 one, where it
@@ -61,17 +71,17 @@ import Testing
 /// Females answer from the grass: over a minute some of their lights come on, each on the field below the horizon
 /// (never in the air against the trees), and never more than the pool of them.
 @MainActor @Test func aFemaleAnswersFromTheGrass() {
-    UserDefaults.standard.set(2, forKey: "fireflies.seed")
-    defer { UserDefaults.standard.removeObject(forKey: "fireflies.seed") }
-    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
-    var most = 0, shown = 0
-    for frame in 0..<(15 * 60) {
-        scene.update(Double(frame) / 15)
-        let answers = scene.answering
-        (most, shown) = (max(most, answers.count), shown + answers.count)
-        #expect(answers.allSatisfy { $0.y > 0 && $0.y < 982 * 0.3585 }, "an answer off the field at frame \(frame)")
+    pinned {
+        let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+        var most = 0, shown = 0
+        for frame in 0..<(15 * 60) {
+            scene.update(Double(frame) / 15)
+            let answers = scene.answering
+            (most, shown) = (max(most, answers.count), shown + answers.count)
+            #expect(answers.allSatisfy { $0.y > 0 && $0.y < 982 * 0.3585 }, "an answer off the field at frame \(frame)")
+        }
+        #expect(shown > 100 && most < 40, "\(shown) answer-frames, \(most) at once")
     }
-    #expect(shown > 100 && most < 40, "\(shown) answer-frames, \(most) at once")
 }
 
 /// A sky that follows the evening is Afterglow while the Sun is up and just down, Blue hour from 5° to 8° under the
@@ -87,16 +97,35 @@ import Testing
 /// the fireflies keep their own clocks, and two rings are always on their way (a first try, every one on the ring
 /// and a ring at a time, left it all but dark for two seconds in nine).
 @MainActor @Test func firefliesInWavesNeverLeaveTheFieldEmpty() {
-    UserDefaults.standard.set(2, forKey: "fireflies.seed")
-    UserDefaults.standard.set(1, forKey: Fireflies.rhythm.key)
-    defer { for key in ["fireflies.seed", Fireflies.rhythm.key] { UserDefaults.standard.removeObject(forKey: key) } }
-    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
-    var least = Int.max, most = 0
-    for frame in 0..<(15 * 120) {
-        scene.update(Double(frame) / 15)
-        (least, most) = (min(least, scene.lit), max(most, scene.lit))
+    pinned([Fireflies.rhythm.key: 1]) {
+        let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+        var least = Int.max, most = 0
+        for frame in 0..<(15 * 120) {
+            scene.update(Double(frame) / 15)
+            (least, most) = (min(least, scene.lit), max(most, scene.lit))
+        }
+        #expect(least >= 50 && most > least * 2, "between \(least) and \(most) glowing")
     }
-    #expect(least >= 50 && most > least * 2, "between \(least) and \(most) glowing")
+}
+
+/// Unless a sky is picked it follows the evening, and the fireflies with it: at blue hour every one the Fireflies
+/// setting counts is out, and in the afternoon, waiting at Afterglow, seven in ten, never none.
+@MainActor @Test func firefliesFollowTheEveningUnlessTold() {
+    #expect(Fireflies.sky.standard == 4 && Fireflies.sky.order?.first == 4)
+    var out: [Double: Int] = [:]
+    for sun in [-6.5, 30.0] {
+        pinned(["fireflies.sun": sun]) {
+            let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+            var lit = 0
+            for frame in 0..<(15 * 60) {
+                scene.update(Double(frame) / 15)
+                lit += scene.lit
+            }
+            out[sun] = lit / (15 * 60)
+        }
+    }
+    let (dusk, day) = (out[-6.5] ?? 0, out[30] ?? 0)
+    #expect(day > 60 && day * 10 > dusk * 6 && day * 10 < dusk * 8, "\(dusk) out at blue hour, \(day) in the afternoon")
 }
 
 /// The frames a second it asks for: its wallpaper's 20 on battery, and 30 on mains power, where a higher rate can't
