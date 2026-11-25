@@ -37,6 +37,19 @@ import Testing
     return (pixels.map { 0.114 * Double($0 & 255) + 0.587 * Double($0 >> 8 & 255) + 0.299 * Double($0 >> 16 & 255) }, w, h)
 }
 
+/// It holds itself to 60 fps on mains power, whatever the display can do, and on battery to 12, or 20 once Rotation
+/// is fast enough for 12 to show.
+@MainActor @Test func galaxyHoldsItsFrameRates() {
+    defer { UserDefaults.standard.removeObject(forKey: Galaxy.rotation.key) }
+    #expect(Galaxy.batteryRate(rotation: 0) == 12 && Galaxy.batteryRate(rotation: 2) == 12 && Galaxy.batteryRate(rotation: 2.1) == 20)
+    let scene = Galaxy(size: CGSize(width: 400, height: 300))
+    #expect(scene.batteryRate == 12 && scene.mainsRate == 60)
+    #expect(Power.fps(pick: 4, plugged: 4, fast: true, cap: scene.batteryRate, ceiling: scene.mainsRate, heat: .nominal) == 60)
+    #expect(Power.fps(pick: 2, plugged: 4, fast: true, cap: scene.batteryRate, ceiling: scene.mainsRate, heat: .nominal) == 12)
+    UserDefaults.standard.set(4.0, forKey: Galaxy.rotation.key)
+    #expect(scene.batteryRate == 20)
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))

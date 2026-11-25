@@ -7,7 +7,7 @@ import SpriteKit
 /// clouds, with dust lanes along their inner edges and pink star-forming knots just past them, around a glowing
 /// bulge and, for barred kinds, a bar. The disc's own stars sparkle as it turns. Left running, it dissolves into
 /// a new galaxy every few minutes.
-final class Galaxy: SKScene, Trimmable {
+final class Galaxy: SKScene, Trimmable, BatteryPaced {
     nonisolated static let rotation = Knob(key: "galaxy.rotation", label: "Rotation speed", range: 0...4, standard: 1,
                                            section: "Motion")
     nonisolated static let cycleMinutes = Knob(key: "galaxy.cycleMinutes", label: "New galaxy every", range: 0...30,
@@ -55,6 +55,14 @@ final class Galaxy: SKScene, Trimmable {
     private let phase = SKUniform(name: "u_phase", float: 0)
     let trim = TrimNode()
     private var turnRate = 1.0
+    /// On battery it holds to 12 fps (`BatteryPaced`), or 20 with Rotation over 2×: a point a radius out moves 7.5
+    /// device pixels a second at 1× on a 14-inch MacBook Pro (3024 × 1964), so 1.25 a frame at 2× and 12 fps, and
+    /// 1.5 at 4× and 20, where 12 would move it 2.5.
+    private(set) var batteryRate: Int? = 12 { didSet { batteryRateChanged(from: oldValue) } }
+    /// On mains power it holds to 60 fps, so a 120 Hz display draws half the frames: at 60 the outermost arm moves
+    /// half a pixel a frame at most (Rotation 4× on a 6K display), and the stars twinkle at 0.41 Hz.
+    let mainsRate: Int? = 60
+    nonisolated static func batteryRate(rotation: Double) -> Int { rotation > 2 ? 20 : 12 }
     private var lastUpdate: TimeInterval?
     private var scheduledCycle: Double?
 
@@ -124,6 +132,7 @@ final class Galaxy: SKScene, Trimmable {
     @objc private func applySettings() {
         for knob in Self.knobs { knobUniforms[knob.key]?.floatValue = Float(knob.value) }
         turnRate = Self.rotation.value
+        batteryRate = Self.batteryRate(rotation: turnRate)
         let pinned = !(UserDefaults.standard.string(forKey: "galaxy.kind") ?? "").isEmpty
         let minutes = pinned ? 0 : Self.cycleMinutes.value.rounded()
         guard minutes != scheduledCycle else { return }
