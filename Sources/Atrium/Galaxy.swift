@@ -224,9 +224,9 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     /// from the bottom left, and its radius in screen heights. Its light reaches `extent` radii out along its long
     /// axis and less across, by its tilt and the disc's thickness; the radius is the largest that lets that ellipse
     /// take `fill` of the screen's height (a face-on disc's limit: 0.36 to 0.44, as it always was) and no more than
-    /// 0.9 of the width it has, which is what a tilted one meets first. So Andromeda, a quarter as tall as it's
-    /// long, spans the screen where it used to span 60% of it. Never over 0.6, for the GPU's sake on a very wide
-    /// screen. `position` is 0 for the middle of the screen, 1 for a third of the way in from the left and 2 from
+    /// 0.86 of the width it has, which is what a tilted one meets first. So Andromeda, a quarter as tall as it's
+    /// long, spans the screen where it used to span 60% of it. Never over 0.56, for the GPU's sake: the frame's cost
+    /// goes by how much of the screen is galaxy, and at 0.9 and 0.6 the tilted kinds ran just over 2 ms. `position` is 0 for the middle of the screen, 1 for a third of the way in from the left and 2 from
     /// the right, where the room is the narrower side's. A close-up is 2.1 times the size, its middle anywhere in
     /// the screen's own middle.
     nonisolated static func frame(tilt: Float, angle: Float, fill: Float, offset: SIMD2<Float>, extent: Float = 1.25, aspect: Float,
@@ -235,7 +235,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let (c, s) = (cos(angle), sin(angle))
         let across = (long * long * c * c + short * short * s * s).squareRoot(), up = (long * long * s * s + short * short * c * c).squareRoot()
         let x = aspect * [0.5, 1.0 / 3, 2.0 / 3][min(max(position, 0), 2)], room = min(x, aspect - x)
-        let radius = min(fill * 0.5 / up, 0.9 * room / across, 0.6)
+        let radius = min(fill * 0.5 / up, 0.86 * room / across, 0.56)
         if closeUp { return ([x + offset.x * 0.1 * aspect, 0.5 + offset.y * 0.08], min(radius * 2.1, 1)) }
         return ([x + offset.x * min(0.06 * aspect, max(room - across * radius, 0)), 0.5 + offset.y * min(0.04, max(0.5 - up * radius, 0))], radius)
     }

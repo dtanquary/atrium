@@ -64,7 +64,7 @@ import Testing
                     let up = radius * (1.5625 * sin(lying) * sin(lying) + short * short * cos(lying) * cos(lying)).squareRoot()
                     #expect(centre.x - across >= -0.001 && centre.x + across <= aspect + 0.001, "off the side at aspect \(aspect), tilt \(tilt)")
                     #expect(up <= 0.55 + 0.001 && centre.y - up >= -0.051 && centre.y + up <= 1.051, "off the top at aspect \(aspect), tilt \(tilt)")
-                    #expect(radius <= 0.6)
+                    #expect(radius <= 0.56)
                 }
             }
         }
@@ -72,7 +72,7 @@ import Testing
     // a face-on disc on a laptop's screen is the size it always was, and Andromeda spans the screen
     #expect(abs(Galaxy.frame(tilt: 1, angle: 1, fill: 0.9, offset: .zero, aspect: 1.54).radius - 0.36) < 0.001)
     #expect(abs(Galaxy.frame(tilt: 1, angle: 1, fill: 1.1, offset: .zero, aspect: 1.54).radius - 0.44) < 0.001)
-    #expect(Galaxy.frame(tilt: cos(75 * Float.pi / 180), angle: 0.2, fill: 1, offset: .zero, aspect: 1.54).radius > 0.55)
+    #expect(Galaxy.frame(tilt: cos(75 * Float.pi / 180), angle: 0.2, fill: 1, offset: .zero, aspect: 1.54).radius > 0.5)
     #expect(Galaxy.frame(tilt: 1, angle: 0, fill: 1, offset: .zero, aspect: 1.54, closeUp: true).radius > 0.8)
     // one tilted enough to have a long axis lies within 20 degrees of the screen's; a face-on one any way
     #expect(Galaxy.spread(tilt: cos(45 * Float.pi / 180)) < 0.36 && Galaxy.spread(tilt: cos(20 * Float.pi / 180)) > 3.1)
