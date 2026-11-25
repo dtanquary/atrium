@@ -73,3 +73,12 @@ import Testing
     }
     #expect(shown > 100 && most < 40, "\(shown) answer-frames, \(most) at once")
 }
+
+/// A sky that follows the evening is Afterglow while the Sun is up and just down, Blue hour from 5° to 8° under the
+/// horizon, and Night from 14° under, easing between.
+@Test func firefliesFollowTheEvening() {
+    #expect(Fireflies.evening(30) == (1, 0) && Fireflies.evening(-2) == (1, 0))
+    #expect(Fireflies.evening(-5) == (0, 0) && Fireflies.evening(-8) == (0, 0))
+    #expect(Fireflies.evening(-14) == (0, 1) && Fireflies.evening(-40) == (0, 1))
+    #expect(Fireflies.evening(-3.5) == (0.5, 0) && Fireflies.evening(-11) == (0, 0.5))
+}

@@ -1,3 +1,4 @@
+import ImageIO
 import SpriteKit
 
 @MainActor func fireflies(size: CGSize) -> SKScene { Fireflies(size: size) }
@@ -7,11 +8,16 @@ import SpriteKit
 /// the field twinkles the way a real one does: small and bright by the treeline, where the lens is focused, and
 /// wider, fainter discs the nearer they fly.
 final class Fireflies: SKScene {
+    /// The sky it sits under: Blue hour, as it always was, unless another is picked. Following the evening, it is the
+    /// one for the real Sun's height where you are (`evening`).
+    nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 1,
+                                      format: .choice(["Afterglow", "Blue hour", "Night", "Moonlit", "Follow the evening"]))
     nonisolated static let knobs = [
         Knob(key: "fireflies.density", label: "Fireflies", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.fog", label: "Fog", range: 0...1, standard: 0.5),
         Knob(key: "fireflies.speed", label: "Speed", range: 0.25...2, standard: 1, format: .times),
         Knob(key: "fireflies.wind", label: "Wind", range: 0...1, standard: 0.5),
+        sky,
     ]
 
     /// The colours a field can glow in. Cream is the one it always had; lemon green is what the common eastern
@@ -60,6 +66,19 @@ final class Fireflies: SKScene {
         let pick = UserDefaults.standard.string(forKey: Self.palette.key) ?? Self.palette.standard
         return (Self.colours.first { $0.name == pick } ?? Self.colours.randomElement(using: &rng)!).colour
     }())
+    // The sky in force, as the shaders take it (`Look`), and where the Moon stands, in points, with its weight.
+    private let skyLook = SKUniform(name: "u_sky", matrixFloat4x4: Look.blueHour.sky), haze = SKUniform(name: "u_haze", vectorFloat4: Look.blueHour.haze)
+    private let skylight = SKUniform(name: "u_light", vectorFloat4: Look.blueHour.light), mistColour = SKUniform(name: "u_mist", vectorFloat4: Look.blueHour.mist)
+    private let moonlight = SKUniform(name: "u_moon", vectorFloat3: .zero)
+    private let sky = SKSpriteNode(color: .black, size: .zero)
+    private var skyUniforms: [SKUniform] = []
+    private var moon: SKSpriteNode?
+    /// Whether the sky's shader draws the faint dense stars: nil until it has one.
+    private var dusty: Bool?
+    /// How many fireflies are out, of the Fireflies setting's count: 1 but under a sky that follows the evening.
+    private var busy: CGFloat = 1
+    /// When the sky was last set, by SpriteKit's clock.
+    private var looked: TimeInterval = 0
     private let fog = SKUniform(name: "u_fog", float: Float(Fireflies.knobs[1].value))
     private let wind = SKUniform(name: "u_wind", float: Float(Fireflies.knobs[3].value))
     // Eight lights on the grass from flies within 14 m, each a column: where it's centred (in the photo's texture
@@ -121,21 +140,99 @@ final class Fireflies: SKScene {
     @objc private func settingsChanged() {
         fog.floatValue = Float(Self.knobs[1].value)
         wind.floatValue = Float(Self.knobs[3].value)
+        dressSky()
+    }
+
+    /// Puts the sky Settings asks for into the shaders: at once when it's picked, and every ten seconds under a sky
+    /// that follows the evening.
+    private func dressSky() {
+        let look: Look = switch Int(Self.sky.value) {
+        case 0: .afterglow
+        case 1: .blueHour
+        case 2: .night
+        case 3: .moonlit
+        default: .evening(Self.sunAltitude(at: Date()))
+        }
+        (skyLook.matrixFloat4x4Value, haze.vectorFloat4Value, skylight.vectorFloat4Value, mistColour.vectorFloat4Value) = (look.sky, look.haze, look.light, look.mist)
+        busy = Self.sky.value == 4 ? CGFloat(look.mist.w) : 1
+        // The faint dense stars cost a hash at every pixel of the sky, so only a sky dark enough to show them draws them.
+        if case let dust = look.sky.columns.1.w > 0, dust != dusty {
+            dusty = dust
+            sky.shader = SKShader(source: shaderCommon + Self.skySource(dusty: dust), uniforms: skyUniforms)
+        }
+        let spot = CGPoint(x: size.width * 0.7, y: size.height * (onScreen(MeadowPhoto.skyline) + 0.12)), up = look.light.w > 0
+        if up, moon == nil { // the full Moon, about twice as wide as the lens would draw it, as a low Moon looks
+            let disc = SKSpriteNode(texture: Self.moonDisc(), size: CGSize(width: 26 * stretch, height: 26 * stretch))
+            disc.position = spot
+            disc.zPosition = -900
+            addChild(disc)
+            moon = disc
+        }
+        moon?.isHidden = !up
+        moonlight.vectorFloat3Value = [Float(spot.x), Float(spot.y), look.light.w]
+    }
+
+    /// The Sun's height where you are, in degrees: under the horizon it's below 0. By the place Atrium already knows
+    /// or guesses from the time zone, so following the evening never asks for your location. `fireflies.sun` stands
+    /// in for it, for the tests and for pictures; nothing else sets it.
+    private static func sunAltitude(at date: Date) -> Double {
+        if let asked = UserDefaults.standard.object(forKey: "fireflies.sun") as? Double { return asked }
+        let here = Location.shared.coordinate, jd = Sky.julianDate(date)
+        return asin(normalize(Sky.horizonMatrix(jd: jd, latitude: here.latitude, longitude: here.longitude) * Sky.sun(jd)).z) * 180 / .pi
+    }
+
+    /// How far the sky has come through the evening with the Sun `altitude` degrees up: `dusk` is 1 for Afterglow,
+    /// while the Sun is up and until it is 2° down, easing to 0, Blue hour, by 5° down; `dark` eases from 0 at 8° down
+    /// to 1, Night, at 14°. So it is Blue hour from 5° to 8° down, and all day it waits at Afterglow.
+    nonisolated static func evening(_ altitude: Double) -> (dusk: Double, dark: Double) {
+        func ease(_ a: Double, _ b: Double) -> Double { let t = min(max((altitude - a) / (b - a), 0), 1); return t * t * (3 - 2 * t) }
+        return (ease(-5, -2), 1 - ease(-14, -8))
+    }
+
+    /// The full Moon as it faces us, 128 pixels across, drawn once from The Moon's own map (NASA's CGI Moon Kit, the
+    /// near side from 100° west to 100° east: `TheMoon`), each pixel looked up where a globe seen from far off has
+    /// it. Warmed and dimmed toward its edge, as a low Moon is through the haze.
+    private static func moonDisc() -> SKTexture {
+        sharedTexture("fireflies-moon") {
+            let n = 128, options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 512] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(resource("moon-colour.heic") as CFURL, nil),
+                  let map = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return SKTexture() }
+            let (w, h) = (map.width, map.height), space = CGColorSpace(name: CGColorSpace.sRGB)!, alpha = CGImageAlphaInfo.premultipliedLast.rawValue
+            var from = [UInt8](repeating: 0, count: w * h * 4), disc = [UInt8](repeating: 0, count: n * n * 4)
+            CGContext(data: &from, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: alpha)?
+                .draw(map, in: CGRect(x: 0, y: 0, width: w, height: h))
+            for j in 0..<n {
+                for i in 0..<n {
+                    let x = (Double(i) + 0.5) / Double(n) * 2 - 1, y = 1 - (Double(j) + 0.5) / Double(n) * 2, r = (x * x + y * y).squareRoot()
+                    guard r < 1 else { continue }
+                    let z = (1 - r * r).squareRoot(), edge = min((1 - r) * Double(n) / 2, 1) // a pixel of soft edge
+                    let column = min(Int((atan2(x, z) / (200 * .pi / 180) + 0.5) * Double(w)), w - 1), row = min(Int((0.5 - asin(y) / .pi) * Double(h)), h - 1)
+                    for (c, warmth) in [1.0, 0.94, 0.80].enumerated() {
+                        let level = Double(from[(row * w + column) * 4 + c]) / 255 * 1.45 + 0.04
+                        disc[(j * n + i) * 4 + c] = UInt8(min(level * warmth * (0.8 + 0.2 * z), 1) * edge * 255)
+                    }
+                    disc[(j * n + i) * 4 + 3] = UInt8(edge * 255)
+                }
+            }
+            let image = CGContext(data: &disc, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space, bitmapInfo: alpha)?.makeImage()
+            return image.map { SKTexture(cgImage: $0) } ?? SKTexture()
+        }
     }
 
     /// The sky, from the lowest point it shows between the trees, then the meadow photo behind every firefly. Flies
     /// fly over the photo's own ground (`lift`), so no grass need be drawn in front of them.
     private func meadow() {
         let photo = MeadowPhoto.photo, base = onScreen(MeadowPhoto.sky)
-        let sky = SKSpriteNode(color: .black, size: CGSize(width: size.width, height: size.height * (1 - base)))
+        sky.size = CGSize(width: size.width, height: size.height * (1 - base))
         sky.anchorPoint = .zero
         sky.position = CGPoint(x: 0, y: size.height * base)
         sky.zPosition = -1000
-        sky.shader = SKShader(source: shaderCommon + Self.skySource, uniforms: [
+        skyUniforms = [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]), SKUniform(name: "u_base", float: Float(base)),
-            SKUniform(name: "u_horizon", float: Float(onScreen(MeadowPhoto.skyline))), fog, WallpaperTime.now,
-        ])
+            SKUniform(name: "u_horizon", float: Float(onScreen(MeadowPhoto.skyline))), skyLook, haze, moonlight, fog, WallpaperTime.now,
+        ]
         addChild(sky)
+        dressSky()
 
         let width = size.height * MeadowPhoto.top * MeadowPhoto.aspect * stretch, height = width / MeadowPhoto.aspect
         photoFrame = CGRect(x: (size.width - width) / 2, y: size.height * top - height, width: width, height: height)
@@ -149,7 +246,7 @@ final class Fireflies: SKScene {
         ground.position = CGPoint(x: size.width / 2, y: size.height * top)
         ground.zPosition = -500
         ground.shader = SKShader(source: shaderCommon + Self.groundSource, uniforms: lamps + [
-            SKUniform(name: "u_aux", texture: MeadowPhoto.aux), fog, wind, tint, WallpaperTime.now,
+            SKUniform(name: "u_aux", texture: MeadowPhoto.aux), fog, wind, tint, skylight, mistColour, WallpaperTime.now,
             SKUniform(name: "u_frame", vectorFloat2: [Float(size.height * top - height), Float(height)]),
             SKUniform(name: "u_ground", vectorFloat2: [Float(size.height * onScreen(MeadowPhoto.foot)),
                                                        Float(size.height * (onScreen(MeadowPhoto.skyline) - onScreen(MeadowPhoto.foot)))]),
@@ -159,7 +256,11 @@ final class Fireflies: SKScene {
 
     override func update(_ currentTime: TimeInterval) {
         time += frameTime(currentTime, &lastTime) * Self.knobs[2].value // Speed runs the scene's clock faster or slower
-        let t = CGFloat(time), active = Int(CGFloat(pool) / 2 * Self.knobs[0].value), frame = CGRect(origin: .zero, size: size)
+        if Self.sky.value == 4, abs(currentTime - looked) > 10 {
+            looked = currentTime
+            dressSky()
+        }
+        let t = CGFloat(time), active = Int(CGFloat(pool) / 2 * Self.knobs[0].value * busy), frame = CGRect(origin: .zero, size: size)
         for i in flies.indices where t >= flies[i].next {
             let u = (t - flies[i].next) / flies[i].glow
             // Over, or one too many for the Fireflies setting: but one already glowing as the setting falls finishes its glow.
@@ -296,25 +397,34 @@ final class Fireflies: SKScene {
         node.setValue(SKAttributeValue(vectorFloat4: [Float(r), Float(extent), Float(blur), Float(clear)]), forAttribute: "a_fly")
     }
 
-    /// A blue-hour sky: deep blue overhead, paler toward the treeline with a faint warm afterglow, the first fifteen or
-    /// twenty stars (at 0.02 of this weight, as they were, none stood out from the sky by more than 6 of 255), and fog
-    /// lightening it low down.
-    private static let skySource = """
-    void main() {
-        vec2 uv = vec2(v_tex_coord.x, u_base + v_tex_coord.y * (1.0 - u_base)); // on the screen: the sprite starts at u_base
-        vec2 pts = uv * u_size;
-        float h = clamp((uv.y - u_horizon) / (1.0 - u_horizon), 0.0, 1.0);
-        vec3 c = mix(vec3(0.055, 0.07, 0.10), vec3(0.010, 0.017, 0.048), pow(h, 0.55));
-        c += exp(-h * 7.0) * vec3(0.05, 0.028, 0.016) * (0.7 + 0.3 * uv.x);
-        c += starField(pts, 20.0, 0.035, u_now) * smoothstep(0.1, 0.6, h) * 0.3 * (1.0 - 0.5 * u_fog);
-        c = mix(c, vec3(0.05, 0.062, 0.085), u_fog * 0.6 * exp(-h * 6.0));
-        c = pow(c, vec3(1.0 / 2.2)) + (hash21(pts * 2.0) - 0.5) / 128.0;
-        gl_FragColor = vec4(c, 1.0);
+    /// The sky, in the colours of the look in force (`u_sky`, `u_haze`: see `Look`): one colour overhead easing to
+    /// another at the treeline, a glow along the horizon, stronger to the right, under a paler band, the stars, and
+    /// fog lightening it low down. The stars are fifteen or twenty at blue hour (at a fifteenth of this weight, as
+    /// they first were, none stood out from the sky by more than 6 of 255); a `dusty` sky, one dark enough to show
+    /// them, adds the faint dense ones. Round the Moon, when it's up (`u_moon`), the air glows.
+    private static func skySource(dusty: Bool) -> String {
+        """
+        void main() {
+            vec2 uv = vec2(v_tex_coord.x, u_base + v_tex_coord.y * (1.0 - u_base)); // on the screen: the sprite starts at u_base
+            vec2 pts = uv * u_size;
+            float h = clamp((uv.y - u_horizon) / (1.0 - u_horizon), 0.0, 1.0);
+            vec3 c = mix(u_sky[1].xyz, u_sky[0].xyz, pow(h, 0.55));
+            c += exp(-h * u_sky[2].w) * u_sky[2].xyz * (1.0 - u_sky[3].w * (1.0 - uv.x)) + exp(-h * 2.2) * u_sky[3].xyz;
+            float up = smoothstep(u_haze.w, u_haze.w + 0.5, h) * (1.0 - 0.5 * u_fog);
+            c += starField(pts, 20.0, 0.035, u_now) * up * u_sky[0].w;
+            \(dusty ? "c += starField(pts + 300.0, 9.0, 0.10, u_now) * up * u_sky[1].w;" : "")
+            c = mix(c, u_haze.xyz, u_fog * 0.6 * exp(-h * 6.0));
+            float away = length(pts - u_moon.xy);
+            c += u_moon.z * (vec3(0.07, 0.08, 0.10) * exp(-away / 55.0) + vec3(0.022, 0.028, 0.04) * exp(-away / 260.0));
+            c = pow(c, vec3(1.0 / 2.2)) + (hash21(pts * 2.0) - 0.5) / 128.0;
+            gl_FragColor = vec4(c, 1.0);
+        }
+        """
     }
-    """
 
-    /// The meadow photo, albedo at half scale with its daylight taken out offline; here it's lit by a dim blue
-    /// skylight, a little bluer and greyer as the eye sees in the dark. Fog is clear close by and thickens with the
+    /// The meadow photo, albedo at half scale with its daylight taken out offline; here it's lit by the skylight of
+    /// the look in force (`u_light`: a dim blue at blue hour), a little bluer and greyer as the eye sees in the dark,
+    /// and fogged in that look's colour (`u_mist`). Fog is clear close by and thickens with the
     /// square of the log distance (the aux map's red). It hugs the ground, thinning up the trees
     /// (`u_ground` is where they stand and how tall they are, in points), in wisps that drift slowly.
     ///
@@ -339,7 +449,7 @@ final class Fireflies: SKScene {
         float sway = u_wind * aux.g * (1.0 - far) * (1.0 - far);
         vec4 photo = texture2D(u_texture, v_tex_coord + vec2(sway * (0.3 + gust) * (0.6 * gust + 0.4 * rustle) * 0.0025, 0.0));
         vec3 albedo = 2.0 * pow(photo.rgb / max(photo.a, 0.004), vec3(2.2));
-        vec3 col = albedo * vec3(0.03, 0.036, 0.042);
+        vec3 col = albedo * u_light.xyz;
         col = mix(col, dot(col, vec3(0.2126, 0.7152, 0.0722)) * vec3(0.78, 0.92, 1.2), 0.15);
         col *= 1.0 + 0.12 * sway * (gust - 0.4);
         if (far < 0.43) { // nearer than 28 m: glowing flies within 14 m light the grass round them
@@ -360,7 +470,7 @@ final class Fireflies: SKScene {
         float bank = 0.7 * low * (0.55 + 0.9 * swell)
                    * smoothstep(u_ground.x - 0.3 * u_ground.y, u_ground.x + 0.05 * u_ground.y, y + (wisps - 1.0) * 0.14 * u_ground.y);
         float mist = 1.0 - exp(-u_fog * ((0.1 + 2.2 * far * far) * wisps * low + bank));
-        col = mix(col, vec3(0.04, 0.05, 0.07), mist);
+        col = mix(col, u_mist.xyz, mist);
         col = pow(col, vec3(1.0 / 2.2)) + (hash21(v_tex_coord * 4096.0) - 0.5) / 128.0;
         gl_FragColor = vec4(col, 1.0) * photo.a;
     }
@@ -390,6 +500,42 @@ final class Fireflies: SKScene {
         gl_FragColor = vec4(light, 1.0) * v_color_mix.a * a_fly.w;
     }
     """
+}
+
+/// One of the skies the meadow can sit under, as the numbers its shaders take. `sky`'s columns are the colour overhead
+/// with the stars' weight; the colour at the treeline with the weight of the faint, dense stars that only a dark sky
+/// shows; the glow along the horizon with how fast it fades upward; and the paler band above the glow with how much
+/// weaker the glow is at the left edge. `haze` is the fog's colour against the sky, with the height the stars start
+/// at (0 the treeline, 1 the top). `light` is the skylight on the field, with the Moon's weight. `mist` is the fog's
+/// colour on the ground, with how many fireflies are out, of the Fireflies setting's count, when the sky follows
+/// the evening: they come out at sunset, are thickest at blue hour, and thin a little into the night.
+private struct Look {
+    var sky: simd_float4x4, haze: SIMD4<Float>, light: SIMD4<Float>, mist: SIMD4<Float>
+
+    /// Twenty minutes after sunset: a warm band behind the trees under a paler, greener one, and only the first stars.
+    static let afterglow = Look(sky: .init([0.014, 0.030, 0.080, 0.12], [0.075, 0.085, 0.105, 0], [0.34, 0.13, 0.035, 6], [0.02, 0.05, 0.05, 0.45]),
+                                haze: [0.09, 0.085, 0.09, 0.35], light: [0.046, 0.050, 0.052, 0], mist: [0.075, 0.075, 0.085, 0.7])
+    /// As it always was: deep blue overhead, paler toward the treeline, the last faint warmth along it.
+    static let blueHour = Look(sky: .init([0.010, 0.017, 0.048, 0.3], [0.055, 0.07, 0.10, 0], [0.05, 0.028, 0.016, 7], [0, 0, 0, 0.3]),
+                               haze: [0.05, 0.062, 0.085, 0.1], light: [0.03, 0.036, 0.042, 0], mist: [0.04, 0.05, 0.07, 1])
+    /// Moonless and full of stars, the field under it nearly black: the glows carry the picture.
+    static let night = Look(sky: .init([0.0025, 0.004, 0.012, 0.7], [0.012, 0.016, 0.030, 0.22], [0.010, 0.008, 0.008, 6], [0, 0, 0, 0]),
+                            haze: [0.02, 0.026, 0.04, 0.02], light: [0.013, 0.017, 0.024, 0], mist: [0.018, 0.024, 0.036, 0.8])
+    /// A full Moon low over the trees, the mist lit by it.
+    static let moonlit = Look(sky: .init([0.006, 0.011, 0.030, 0.14], [0.030, 0.042, 0.070, 0], [0, 0, 0, 6], [0, 0, 0, 0]),
+                              haze: [0.05, 0.065, 0.095, 0.1], light: [0.036, 0.046, 0.062, 1], mist: [0.055, 0.07, 0.10, 1])
+
+    /// Part of the way from one sky to another.
+    static func blend(_ a: Look, _ b: Look, _ t: Float) -> Look {
+        Look(sky: a.sky + t * (b.sky - a.sky), haze: a.haze + t * (b.haze - a.haze), light: a.light + t * (b.light - a.light),
+             mist: a.mist + t * (b.mist - a.mist))
+    }
+
+    /// The sky for the Sun `altitude` degrees up, as `Fireflies.evening` counts the evening.
+    static func evening(_ altitude: Double) -> Look {
+        let (dusk, dark) = Fireflies.evening(altitude)
+        return blend(blend(blueHour, afterglow, Float(dusk)), night, Float(dark))
+    }
 }
 
 /// The meadow photo: "Field at dusk" by Tristan Ferne (CC BY 2.0), a young wheat field running to a leafy treeline,
