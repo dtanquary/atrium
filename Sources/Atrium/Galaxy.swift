@@ -26,27 +26,61 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     nonisolated static let position = Knob(key: "galaxy.position", label: "Position", range: 0...2, standard: 0, section: "View",
                                            format: .choice(["Center", "Left", "Right"]), order: [1, 0, 2])
 
-    /// Kinds of spiral, each after a real galaxy: how many arms and how strong every other one is (below 1 for minor
-    /// arms between the major ones), their pitch angle in degrees, the bar's length and
-    /// the bulge's size (in disc radii, 0 for no bar), how ragged the arms are (0 grand design, 1 flocculent), dust,
-    /// how bright the smooth disc is between the arms outside the inner disc (0.84 was fitted to M51), the tilt range in degrees from face-on (around the real one), and colours: bulge, old disc stars, young arm
-    /// stars, and the hydrogen-alpha pink of H II regions. The colours were sampled from ESA/Hubble, ESO and NASA
-    /// portraits (M51 heic0506a, M101 heic0602a, M31, NGC 1300 heic0501a, M33 eso1424a) as the stretch shows them.
-    nonisolated static let kinds: [(name: String, arms: Float, minor: Float, pitch: Float, bar: Float, bulge: Float,
-                                    ragged: Float, dust: Float, disc: Float, tilt: ClosedRange<Float>, colours: [SIMD3<Float>])] = [
-        ("Whirlpool", 2, 1, 19, 0, 0.05, 0.2, 1.3, 0.5, 15...25,        // M51 (i ≈ 20°): the classic grand design, strung with H II
-         [[1.0, 0.91, 0.80], [0.94, 0.90, 0.87], [0.72, 0.86, 1.0], [1.0, 0.42, 0.50]]),
-        ("Pinwheel", 4, 1, 27, 0, 0.03, 0.55, 0.8, 0.2, 10...25,       // M101 (i ≈ 18°): face-on, many open, lopsided arms
-         [[1.0, 0.93, 0.86], [0.95, 0.93, 0.93], [0.70, 0.82, 1.0], [1.0, 0.50, 0.60]]),
-        ("Andromeda", 2, 1, 8, 0, 0.13, 0.5, 1.2, 0.84, 72...77,        // M31 (i ≈ 77°): cream bulge, dusty arms, mauve outskirts
-         [[1.0, 0.90, 0.78], [0.86, 0.78, 0.86], [0.74, 0.76, 1.0], [1.0, 0.50, 0.70]]),
-        ("Milky Way", 4, 0.45, 13, 0.28, 0.09, 0.3, 1.2, 0.5, 0...35,  // ours, from outside: a short bar, two major arms off
-                                                                  // its ends (Scutum-Centaurus, Perseus), two minor between
-         [[1.0, 0.90, 0.76], [0.92, 0.88, 0.84], [0.72, 0.84, 1.0], [1.0, 0.45, 0.55]]),
-        ("Great Barred", 2, 1, 17, 0.45, 0.05, 0.1, 1.0, 0.25, 40...50, // NGC 1300 (i ≈ 50°): a long bar with open arms off its ends
-         [[1.0, 0.90, 0.84], [0.93, 0.90, 0.97], [0.72, 0.84, 1.0], [1.0, 0.50, 0.60]]),
-        ("Triangulum", 2, 1, 30, 0, 0.015, 0.9, 0.6, 0.84, 50...56,     // M33 (i ≈ 55°): a flocculent patchwork, rich in H II
-         [[1.0, 0.96, 0.90], [0.88, 0.90, 1.0], [0.74, 0.86, 1.0], [1.0, 0.50, 0.56]]),
+    /// A kind of galaxy, after a real one.
+    struct Kind {
+        let name: String
+        /// How many arms and how strong every other one is (below 1 for minor arms between the major ones), their
+        /// pitch angle in degrees, the bar's length and the bulge's size in disc radii (0 for no bar), how ragged the
+        /// arms are (0 grand design, 1 flocculent), how much dust, and how bright the smooth disc is between the arms
+        /// outside the inner disc (0.84 was fitted to M51).
+        let arms: Float, minor: Float, pitch: Float, bar: Float, bulge: Float, ragged: Float, dust: Float, disc: Float
+        /// The tilt it's rolled within, in degrees from face-on, round the real one's.
+        let tilt: ClosedRange<Float>
+        /// Its bulge, old disc stars, young arm stars, and the hydrogen-alpha pink of its H II regions.
+        let colours: [SIMD3<Float>]
+        /// How strong its arms are beside the usual: Sombrero's barely show.
+        var gain: Float = 1
+        /// A ring in its disc: the ring's radius in disc radii, how strong its dust is, and how strong its star
+        /// formation (all 0 for none). Andromeda's is the ring of young stars 10 kpc out; Sombrero's, the dust lane.
+        var ring: SIMD3<Float> = .zero
+
+        init(_ name: String, _ arms: Float, _ minor: Float, _ pitch: Float, _ bar: Float, _ bulge: Float, _ ragged: Float, _ dust: Float,
+             _ disc: Float, _ tilt: ClosedRange<Float>, _ colours: [SIMD3<Float>], gain: Float = 1, ring: SIMD3<Float> = .zero) {
+            (self.name, self.arms, self.minor, self.pitch, self.bar, self.bulge) = (name, arms, minor, pitch, bar, bulge)
+            (self.ragged, self.dust, self.disc, self.tilt, self.colours, self.gain, self.ring) = (ragged, dust, disc, tilt, colours, gain, ring)
+        }
+    }
+
+    /// The kinds, each after a real galaxy. The first six's colours were sampled from ESA/Hubble, ESO and NOIRLab
+    /// portraits (M51 heic0506a, M101 heic0602a, M31 noao-m31, NGC 1300 opo0501a, M33 eso1424a) as the stretch shows
+    /// them; the rest were set by eye from theirs (M81 heic0710a, M83 heic1403a, M74 heic0719a, M63 potw1536a, M104
+    /// opo0328a), since sampling those by machine came out washed.
+    nonisolated static let kinds = [
+        Kind("Whirlpool", 2, 1, 19, 0, 0.05, 0.2, 1.3, 0.5, 15...25,         // M51 (i ≈ 20°): the classic grand design, strung with H II
+             [[1.0, 0.91, 0.80], [0.94, 0.90, 0.87], [0.72, 0.86, 1.0], [1.0, 0.42, 0.50]]),
+        Kind("Pinwheel", 4, 1, 27, 0, 0.03, 0.55, 0.8, 0.2, 10...25,        // M101 (i ≈ 18°): face-on, many open, lopsided arms
+             [[1.0, 0.93, 0.86], [0.95, 0.93, 0.93], [0.70, 0.82, 1.0], [1.0, 0.50, 0.60]]),
+        Kind("Andromeda", 2, 1, 10, 0, 0.17, 0.5, 1.2, 0.84, 72...77,       // M31 (i ≈ 77°): a broad cream bulge, dust in long arcs,
+             [[1.0, 0.90, 0.78], [0.86, 0.78, 0.86], [0.74, 0.76, 1.0], [1.0, 0.50, 0.70]], ring: [0.62, 0.5, 0.8]), // a lumpy ring of young stars
+        Kind("Milky Way", 4, 0.45, 13, 0.28, 0.09, 0.3, 1.2, 0.5, 0...35,   // ours, from outside: a short bar, two major arms off
+                                                                       // its ends (Scutum-Centaurus, Perseus), two minor between
+             [[1.0, 0.90, 0.76], [0.92, 0.88, 0.84], [0.72, 0.84, 1.0], [1.0, 0.45, 0.55]]),
+        Kind("Great Barred", 2, 1, 17, 0.45, 0.05, 0.1, 1.0, 0.25, 40...50, // NGC 1300 (i ≈ 50°): a long bar with open arms off its ends
+             [[1.0, 0.90, 0.84], [0.93, 0.90, 0.97], [0.72, 0.84, 1.0], [1.0, 0.50, 0.60]]),
+        Kind("Triangulum", 2, 1, 30, 0, 0.015, 0.9, 0.6, 0.84, 50...56,     // M33 (i ≈ 55°): a flocculent patchwork, rich in H II
+             [[1.0, 0.96, 0.90], [0.88, 0.90, 1.0], [0.74, 0.86, 1.0], [1.0, 0.50, 0.56]], gain: 0.6),
+        Kind("Bode's", 2, 1, 14, 0, 0.12, 0.15, 0.9, 0.4, 55...62,          // M81 (i ≈ 59°): a big golden bulge, two thin blue arms
+             [[1.0, 0.90, 0.74], [0.94, 0.88, 0.80], [0.72, 0.84, 1.0], [1.0, 0.45, 0.55]]),
+        Kind("Southern Pinwheel", 4, 0.5, 15, 0.2, 0.05, 0.35, 1.4, 0.5, 15...28, // M83 (i ≈ 24°): a short bar, the most vivid pink and blue
+             [[1.0, 0.90, 0.78], [0.94, 0.89, 0.88], [0.68, 0.80, 1.0], [1.0, 0.38, 0.52]]),
+        Kind("Phantom", 2, 1, 16, 0, 0.04, 0.35, 1.0, 0.5, 3...12,          // M74 (i ≈ 6°): the textbook face-on grand design
+             [[1.0, 0.93, 0.82], [0.92, 0.90, 0.95], [0.70, 0.84, 1.0], [1.0, 0.42, 0.55]]),
+        Kind("Sunflower", 4, 1, 16, 0, 0.06, 0.85, 1.3, 0.84, 50...58,      // M63 (i ≈ 55°): flocculent, short arcs wound tight, dusty
+             [[1.0, 0.90, 0.72], [0.93, 0.88, 0.90], [0.68, 0.80, 1.0], [1.0, 0.48, 0.52]], gain: 0.75),
+        Kind("Sombrero", 2, 1, 8, 0, 0.3, 0.3, 0.9, 0.84, 82...85,          // M104 (i ≈ 84°): a huge bulge over a smooth disc with
+             [[1.0, 0.95, 0.88], [0.96, 0.92, 0.86], [0.78, 0.86, 1.0], [1.0, 0.60, 0.60]], gain: 0.25, ring: [0.84, 2.0, 0.15]), // a dust lane round its rim
+        Kind("Needle", 2, 1, 12, 0, 0.07, 0.4, 2.2, 0.84, 87.8...89,        // NGC 4565 (i ≈ 87°): edge-on, a dust lane down a thin disc
+             [[1.0, 0.88, 0.70], [0.92, 0.86, 0.80], [0.74, 0.84, 1.0], [1.0, 0.50, 0.58]], gain: 0.6),
     ]
 
     /// Companion galaxies seen beside some kinds, as in their photos: position along and across the major axis in
@@ -109,6 +143,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             SKUniform(name: "u_spin", float: Bool.random(using: &rng) ? 1 : -1),
             SKUniform(name: "u_shape", vectorFloat4: [kind.arms, 1 / tan(kind.pitch * .pi / 180), kind.bar, kind.bulge]),
             SKUniform(name: "u_arms", vectorFloat4: [kind.ragged, kind.dust, kind.minor, kind.disc]),
+            SKUniform(name: "u_more", vectorFloat4: [kind.gain, kind.ring.x, kind.ring.y, kind.ring.z]),
             SKUniform(name: "u_core", vectorFloat3: kind.colours[0]), SKUniform(name: "u_disc", vectorFloat3: kind.colours[1]),
             SKUniform(name: "u_young", vectorFloat3: kind.colours[2]), SKUniform(name: "u_knots", vectorFloat3: kind.colours[3]),
             phase, WallpaperTime.now,
@@ -134,7 +169,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     /// from the bottom left, and its radius in screen heights. Its light reaches `extent` radii out along its long
     /// axis and less across, by its tilt and the disc's thickness; the radius is the largest that lets that ellipse
     /// take `fill` of the screen's height (a face-on disc's limit: 0.36 to 0.44, as it always was) and no more than
-    /// 0.94 of the width it has, which is what a tilted one meets first. So Andromeda, a quarter as tall as it's
+    /// 0.9 of the width it has, which is what a tilted one meets first. So Andromeda, a quarter as tall as it's
     /// long, spans the screen where it used to span 60% of it. Never over 0.6, for the GPU's sake on a very wide
     /// screen. `position` is 0 for the middle of the screen, 1 for a third of the way in from the left and 2 from
     /// the right, where the room is the narrower side's. A close-up is 2.1 times the size, its middle anywhere in
@@ -145,7 +180,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         let (c, s) = (cos(angle), sin(angle))
         let across = (long * long * c * c + short * short * s * s).squareRoot(), up = (long * long * s * s + short * short * c * c).squareRoot()
         let x = aspect * [0.5, 1.0 / 3, 2.0 / 3][min(max(position, 0), 2)], room = min(x, aspect - x)
-        let radius = min(fill * 0.5 / up, 0.94 * room / across, 0.6)
+        let radius = min(fill * 0.5 / up, 0.9 * room / across, 0.6)
         if closeUp { return ([x + offset.x * 0.1 * aspect, 0.5 + offset.y * 0.08], min(radius * 2.1, 1)) }
         return ([x + offset.x * min(0.06 * aspect, max(room - across * radius, 0)), 0.5 + offset.y * min(0.04, max(0.5 - up * radius, 0))], radius)
     }
@@ -305,6 +340,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float ragged = u_arms.x;
             float r0 = max(bar, bulgeR * 1.6); // the arms start at the bar's ends, or the bulge's edge
             float los = min(1.0 / u_tilt, 4.5); // light's path through the disc grows with tilt
+            // Seen within about 3° of edge-on (Needle), a line of sight runs the length of the disc: through every
+            // lane on the way, so its dust is one dark band down the middle and not lanes, and across texture that,
+            // squashed forty to one, would read as brushed metal.
+            float edgeOn = smoothstep(0.08, 0.04, u_tilt);
             // Tilted past about 60°, the disc's squashed so hard that arm edges and dust lanes turn razor-thin on
             // screen, where the real one (M31) is a soft glow: its disc is thick and its arms smear together.
             // `steep` softens arms, lanes and filaments and adds a thick-disc glow, for such kinds only.
@@ -340,13 +379,28 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // regions follow the patches instead of whole arms.
             float n5 = N(q * 5.0 + u_seed.yx);
             float floc = ragged * ragged;
-            crest *= mix(1.0, smoothstep(0.3, 0.7, n5), ragged);
+            // The most flocculent kinds (M33, M63) take their patchwork mostly from the disc itself, as blobs: taken
+            // from swirled space alone it's sheared into long feathers, which is right only for arms that hold together.
+            float loose = smoothstep(0.4, 0.8, floc);
+            crest *= mix(1.0, smoothstep(0.3, 0.7, n5), ragged) * u_more.x;
+            young *= u_more.x;
+            // Tilted steeply, a tight spiral shows as a stack of even bands, like a record. So there its arms come and
+            // go by a slow noise across the whole disc, and band after band is no longer the same.
+            crest *= mix(1.0, 0.35 + 1.3 * N(g * 2.6 + u_seed), steep);
             if (floc > 0.1) { // only ragged kinds pay for the patchwork
-                float patches = smoothstep(0.45, 0.8, n5 * 0.6 + N(q * 11.0 - u_seed) * 0.4) * armAmp;
+                float patches = smoothstep(0.45, 0.8, n5 * mix(0.6, 0.45, loose) + N(mix(q * 11.0, g * 9.0, loose) - u_seed) * mix(0.4, 0.55, loose)) * armAmp;
                 crest = mix(crest, max(crest * 0.35, patches), floc);
                 young = mix(young, patches, floc);
                 hii = mix(hii, patches, floc);
             }
+            // A ring in the disc, for the kinds with one (u_more: its radius, dust and star formation): lumpy round
+            // its length, with young stars and H II regions wherever it's lit.
+            float ringAt = (r - u_more.y) / 0.07;
+            float ring = exp(-ringAt * ringAt);
+            float ringLit = ring * u_more.w * (0.4 + 1.2 * n5);
+            crest = max(crest, ringLit * 0.7);
+            young = max(young, ringLit);
+            hii = max(hii, ringLit);
             // star clouds: lumpy in the disc itself, not swirled, so the arms read as clusters rather than brush strokes.
             // They and the fine texture below keep their size on screen as the galaxy is drawn larger (a close-up, or
             // a tilted one fitted to a wide screen): at twice the size they went as soft as a picture out of focus.
@@ -362,7 +416,8 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // the last turn of an arm lies on dark sky, as in the photos. Ending together at one ellipse, disc and
             // arms read as a plate.
             float rim = 1.0 - 0.14 * (0.5 - 0.5 * dot(g, vec2(cos(u_seed.x), sin(u_seed.x))) / max(r, 0.001)) - 0.16 * N(g * 2.3 + u_seed.yx);
-            float disc = exp(-rt / 0.4) * smoothstep(1.3, 0.75, rt / rim); // photos drop off faster from about 3/4 of the way out
+            float disc = exp(-rt / 0.4) * smoothstep(mix(1.3, 1.45, loose), mix(0.75, 0.9, loose), rt / rim); // photos drop off faster from about 3/4
+            // of the way out (a flocculent kind's disc runs as far as its patches do: they'd float on black)
             float reachA = exp(-rt / 0.5) * 0.86 * smoothstep(1.4, 0.95, rt);
             // The star clouds mottle the arms only a little (at ±47% they read as cotton wool), and the arms come up
             // to their full light over the first 0.3 of a radius past where they start: at full light from the bulge's
@@ -437,14 +492,20 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float web = smoothstep(0.25, 0.7, fr.y) * mix(1.0, 0.4, steep); // the 45° swirl thins it, so a lower threshold
             // and its crisp threads (not from the strands: laid out by the log of the radius they shrink toward
             // the middle, and engraved fine rings round the nucleus)
-            float fine = smoothstep(0.5, 0.64, fr.y);
+            float fine = smoothstep(0.5, 0.64, fr.y) * mix(1.0, 0.35, steep); // (squashed flat, they pooled round the nucleus)
+            // The bar's own lanes, as in NGC 1300: thin, one down each half's leading edge, starting beside the nucleus,
+            // bowing out along the bar and into the arm at its end, and wandering a little. (They were two straight
+            // strokes 20 to 40 px wide.)
             float ax = abs(g.x) / max(bar, 0.001);
-            float barY = (g.y - sign(g.x) * bar * (0.1 + 0.15 * ax * ax)) / (0.02 + 0.02 * dt);
-            float barLane = step(0.001, bar) * exp(-barY * barY) * smoothstep(0.1, 0.35, ax) * smoothstep(1.1, 0.8, ax) * smoothstep(0.3, 0.6, dt + 0.2);
+            float barY = (g.y - sign(g.x) * bar * (0.03 + 0.2 * ax * ax * ax + 0.07 * (dt - 0.5) * smoothstep(0.1, 0.4, ax))) / (0.005 + 0.008 * lumps);
+            float barLane = step(0.001, bar) * exp(-barY * barY) * smoothstep(0.04, 0.2, ax) * smoothstep(1.15, 0.95, ax) * (0.45 + 0.9 * smoothstep(0.25, 0.6, fr.y + 0.15));
             float barZone = mix(1.0, smoothstep(bar * 0.7, bar * 1.1, r), step(0.001, bar)); // only its own lanes
-            float dust = ((lane * 0.2 + braid * (0.25 + 1.3 * strands) + core * 0.4) * (1.0 - 0.7 * floc)
+            float dust = ((lane * 0.2 + braid * (0.25 + 1.3 * strands) + core * 0.4) * (1.0 - 0.7 * floc) * u_more.x // (faint arms have faint lanes)
                           + feather * 0.7 * (1.0 - ragged) * (0.4 + 1.2 * strands)) * smoothstep(r0 * 0.5, r0 * 0.95, r)
-                       + barLane * 0.9 + (web * 0.1 + fine * 0.35) * (0.25 + 0.9 * crest + 0.8 * smoothstep(0.45, 0.1, r)) * smoothstep(0.015, 0.06, r) * barZone;
+                       + barLane * 1.1 + (web * 0.1 + fine * 0.35) * (0.25 + 0.9 * crest + 0.8 * smoothstep(0.45, 0.1, r)) * smoothstep(0.015, 0.06, r) * barZone
+                       + sqrt(ring) * u_more.z * (0.35 + 0.5 * patchy + 1.1 * strands * seam); // (a lane wider than its stars, in strands
+                       // that run round it: cut from the web's ridges it pooled into stains)
+            dust = mix(dust, 0.4 * dust + 0.45 * smoothstep(1.25, 0.2, r), edgeOn);
             dust *= smoothstep(1.3, 0.5, r) * u_arms.y * u_dust * los;
             // Dust sits in a thin layer in the midplane: it reddens what's behind it, while a third of the old disc's
             // stars lie in front, so lanes redden rather than go black.
@@ -466,7 +527,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float haze = exp(-rh / 0.45) * smoothstep(1.6, 1.0, rh) * steep;
             // Photos have fine texture everywhere, about ±25% at 1–10 px, where a smooth disc reads as airbrushed.
             // (A third octave at 3 px was dropped for cost: the grain below covers that scale.)
-            float tex = 0.7 + 0.6 * (0.55 * lumps + 0.45 * N(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 * grown + u_seed.yx));
+            float tex = mix(0.7 + 0.6 * (0.55 * lumps + 0.45 * N(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 * grown + u_seed.yx)), 1.0, edgeOn * 0.85);
             // The smooth disc between the arms is as bright as the kind's own photo has it outside the inner disc (M101's
             // gaps go nearly black), and the arms gain what it loses, so their crests keep their light.
             float level = mix(0.84, u_arms.w, smoothstep(0.05, 0.45, r));
@@ -493,12 +554,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             vec2 k = vec2(0.0);
             float near = inArms * smoothstep(1.2, 0.8, r);
             if (hii * near > 0.0002) { // they only sit in a band along each arm, so skip the lookups elsewhere
-                float cell = 16.0 * pt / u_tilt;
+                float cell = mix(16.0, 11.0, steep) * pt / u_tilt; // closer and smaller on a steep tilt, where the cells run long
                 vec4 h = hash42(floor(g / cell) + 41.0);
-                float size = 0.8 + 2.4 * pow(h.w, 3.0);
+                float size = (0.8 + 2.4 * pow(h.w, 3.0)) * mix(1.0, 0.7, steep);
                 // Small knots can sit almost anywhere in their cell, big ones nearer its middle so they stay inside it
                 // (16 is the cell's narrowest width on screen); a fixed ±15% made the chains along the arms evenly spaced.
-                vec2 local = (fract(g / cell) - 0.5 - (h.yz - 0.5) * clamp(0.95 - 3.0 * size / 16.0, 0.3, 0.9)) * cell;
+                vec2 local = (fract(g / cell) - 0.5 - (h.yz - 0.5) * clamp(0.95 - 3.0 * size / mix(16.0, 11.0, steep), 0.3, 0.9)) * cell;
                 float l = length(m * local) / size;
                 if (l < 2.0) { // only pixels its glow reaches pay for deciding it
                     // A knot is kept or not by what's at its centre, so it's the same all across: kept by each pixel's
@@ -512,10 +573,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                     float hiiC = pow(max(0.5 + 0.5 * cos(arms * atan(qc.y, qc.x) + warp * (2.0 + 5.0 * ragged) + 0.2), 0.0), 10.0 * soft) * armAmp
                                * mix(1.0, smoothstep(0.3, 0.7, n5c), ragged);
                     if (floc > 0.1) {
-                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, n5c * 0.6 + N(qc * 11.0 - u_seed) * 0.4) * armAmp, floc);
+                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, n5c * mix(0.6, 0.45, loose) + N(mix(qc * 11.0, gc * 9.0, loose) - u_seed) * mix(0.4, 0.55, loose)) * armAmp, floc);
                     }
+                    float ringC = (length(gc) - u_more.y) / 0.07;
+                    hiiC = max(hiiC, exp(-ringC * ringC) * u_more.w * (0.4 + 1.2 * n5c));
                     float groups = smoothstep(0.3, 0.7, N(gc * 9.0 + u_seed.yx));
-                    float keep = clamp(hiiC * near * groups * 12.0, 0.0, 0.9);
+                    float keep = clamp(hiiC * near * groups * 12.0 * (1.0 + 1.5 * floc), 0.0, 0.9); // flocculent kinds are rich in them
                     // (glow, cluster): the hydrogen glow is a lumpy cloud round its cluster, not a disc, its edge pushed
                     // out and in by two slow waves round it (value noise there made crosses, on its grid), laid out in
                     // the disc so they turn with it; as bright as the knot is big, and faded by its margin, for what
@@ -534,12 +597,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // Only pixels a glow reaches pay for deciding it.
             vec2 k2 = vec2(0.0);
             if (near > 0.0) {
-                float cell2 = 44.0 * pt / u_tilt;
+                float cell2 = mix(44.0, 28.0, steep) * pt / u_tilt;
                 mat2 across = mat2(0.6, 0.8, -0.8, 0.6);
                 vec2 gq = across * g / cell2;
                 vec4 h2 = hash42(floor(gq) + 77.0);
                 if (h2.x < 0.8) {
-                    float size2 = 2.5 + 4.0 * h2.w * h2.w;
+                    float size2 = (2.5 + 4.0 * h2.w * h2.w) * mix(1.0, 0.65, steep);
                     vec2 local2 = ((fract(gq) - 0.5 - (h2.yz - 0.5) * 0.3) * cell2) * across; // back in the disc's frame
                     vec2 u2 = m * local2 / size2;
                     if (dot(u2, u2) < 6.8) {
@@ -555,10 +618,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                         float n5c2 = N(qc2 * 5.0 + u_seed.yx);
                         float hiiC2 = pow(max(0.5 + 0.5 * cos(phC + 0.2), 0.0), 10.0 * soft) * ampC * mix(1.0, smoothstep(0.3, 0.7, n5c2), ragged);
                         if (floc > 0.1) {
-                            hiiC2 = mix(hiiC2, smoothstep(0.45, 0.8, n5c2 * 0.6 + N(qc2 * 11.0 - u_seed) * 0.4) * ampC, floc);
+                            hiiC2 = mix(hiiC2, smoothstep(0.45, 0.8, n5c2 * mix(0.6, 0.45, loose) + N(mix(qc2 * 11.0, gc2 * 9.0, loose) - u_seed) * mix(0.4, 0.55, loose)) * ampC, floc);
                         }
+                        float ringC2 = (rc - u_more.y) / 0.07;
+                        hiiC2 = max(hiiC2, exp(-ringC2 * ringC2) * u_more.w * (0.4 + 1.2 * n5c2));
                         float nearC = smoothstep(r0 * 0.8, r0 * 1.5, rc) * smoothstep(1.2, 0.8, rc);
-                        float kept = smoothstep(0.05, 0.15, hiiC2 * nearC * (0.4 + 0.6 * smoothstep(0.3, 0.7, N(gc2 * 9.0 + u_seed.yx))) - 0.25 * h2.x);
+                        float kept = smoothstep(0.05, 0.15, hiiC2 * nearC * (1.0 + floc) * (0.4 + 0.6 * smoothstep(0.3, 0.7, N(gc2 * 9.0 + u_seed.yx))) - 0.25 * h2.x);
                         // its lobes are laid out in the disc, so they turn with it
                         float a1 = h2.y * 6.2832;
                         vec2 o1 = m * (vec2(cos(a1), sin(a1)) * pt);
@@ -581,7 +646,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         float bulgeW = u_shape.w * 1.7; // its light spreads wider than the size the arms start from
         float rb = length(vec2(e.x, e.y / mix(u_tilt, 1.0, 0.6))) / bulgeW;
         float bulge = 20.0 * exp(-3.67 * sqrt(rb)) + 1.5 * exp(-rb * rb * 60.0);
-        float behind = clamp(0.5 - 0.5 * e.y / bulgeW * sqrt(1.0 - u_tilt * u_tilt), 0.0, 1.0);
+        float behind = clamp(0.5 - 0.5 * e.y / bulgeW * sqrt(1.0 - u_tilt * u_tilt) / u_tilt, 0.0, 1.0);
         light += u_core * bulge * (1.0 - behind + behind * absorb);
         // companions, behind the disc's dust where they overlap it (most kinds have none)
         if (u_comp0.w > 0.0) {
