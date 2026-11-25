@@ -71,9 +71,14 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 - kind, unless one is pinned
 - `u_seed`, a new region of every noise field, and a new star field (the background is offset by `u_seed·97`)
 - tilt within the kind's range, a few degrees either side of the real galaxy's
-- position angle: tilted galaxies stay within about ±30° of level so they fit the screen; face-on ones can point any way. A 50% flip decides which side is near.
+- position angle: a galaxy tilted past about 39° (cos i under 0.78) lies within 20° of the screen's longer side, one nearer face-on than 26° any way at all, and between the two the range opens (`Galaxy.spread`). A 50% flip decides which side is near.
 - spin direction
-- centre (44–56% across, 46–54% up) and radius (0.36–0.44 screen heights, so the arms reach about 0.5)
+- how it sits in the frame (`lie`): how much of the screen's height it may take (0.9 to 1.1) and where in the room left over it sits
+
+**Fitted to the screen** (`Galaxy.frame`, 2026-11-25). The roll no longer picks a radius. The galaxy's light reaches 1.25 radii out along its long axis and less across (by its tilt and the disc's thickness), and the radius is the largest that lets that ellipse take the rolled share of the screen's height, 0.94 of the width it has, and no more than 0.6 of a screen height (for the GPU's sake on a very wide screen). A face-on disc meets the height first and comes out at 0.36 to 0.44, as it always did; a tilted one meets the width. Its centre is the middle of the screen, moved by the roll within the room left over (up to 6% of the width and 4% of the height). Before, every roll took 0.36 to 0.44 whatever its tilt, and a galaxy tilted 40° to 55° could stand up to 90° off level: over 24 renders the review of 2026-11-24 measured Andromeda at 60–71% of the screen's width and 19–28% of its area, and Great Barred and Triangulum on end, cut off at the top and bottom of a screen they took half the width of. `galaxyFitsTheScreen` checks the fit on a laptop's screen, 16:9, an ultrawide and a display stood on end.
+- **Position** (`galaxy.position`) puts the centre a third of the way in from the left or the right, where the room is the narrower side's, so a tilted galaxy comes out smaller there.
+- **Framing** (`galaxy.framing`): Close-up draws it 2.1 times the size (1 screen height at most), its middle anywhere in the middle of the screen, as Hubble frames M51. The star clouds and the fine texture are sampled finer by the same factor (`grown`, the radius over 0.44, never under 1), so they keep their size on screen: at twice the size they looked out of focus. The whole screen is disc then, at 2.2 to 2.3 ms of GPU a frame, over the 2 ms the others keep to (measured on Whirlpool and Andromeda, seed 2).
+- Both settings lay the galaxy out again as they change, with no rebuild.
 
 ## Time, live data and appearance
 - **Rotation:** `u_phase` is integrated in `update` at `2π/720 × speed` rad/s, one turn every 12 minutes at speed 1. At a typical radius that's 3–4 pt/s, about Nebula's drift. It's wrapped at 2π, and the step is capped at 0.5 s. `SNAPSHOT_SECONDS` moves it forward.
@@ -90,10 +95,12 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 | galaxy.saturation | Saturation | 0–2 | 1 | 〃 |
 | galaxy.hue | Hue shift | −180–180° | 0 | 〃 |
 | galaxy.dust | Dust | 0–2 | 1 | multiplies every kind's dust |
+| galaxy.framing | Framing | Whole galaxy, Close-up | Whole galaxy | the radius and centre (above) |
+| galaxy.position | Position | Left, Center, Right | Center | the centre, and the room the radius is fitted to |
 | galaxy.rotation | Rotation speed | 0–4 | 1 | turn rate (CPU side); 0 holds it still |
 | galaxy.cycleMinutes | New galaxy every | 0–30 min | 10 | shown under Colors, only when Random; 0 is off |
 
-Sections: Look, Motion, and Colors (the kind picker).
+Sections: Look, View, Motion, and Colors (the kind picker).
 
 Contrast, saturation and hue come from `gradeKnobs("galaxy")`, and `grade()` from `shaderCommon` applies them just before the dither (see `docs/nebula.md`). Galaxy leaves out the shared brightness and passes 1 in its place: its own Brightness is the exposure before the asinh stretch, which is better than a plain multiply because the core keeps its colour instead of clipping.
 

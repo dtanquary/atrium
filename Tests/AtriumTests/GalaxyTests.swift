@@ -50,6 +50,34 @@ import Testing
     #expect(scene.batteryRate == 20)
 }
 
+/// Each galaxy is fitted to the screen: a face-on one takes the height it always took, a tilted one lies along the
+/// longer side and spans it, and none runs off the sides, on a laptop's screen, an ultrawide or a display stood on end.
+@Test func galaxyFitsTheScreen() {
+    for aspect: Float in [1512.0 / 982, 16.0 / 9, 3440.0 / 1440, 1080.0 / 1920] {
+        for position in 0...2 {
+            for (tilt, angle) in [(Float(1), Float(0.9)), (0.95, 2.5), (cos(45 * Float.pi / 180), 0.3), (cos(53 * Float.pi / 180), -0.35), (cos(75 * Float.pi / 180), 0.2)] {
+                let lying = aspect < 1 ? angle + .pi / 2 : angle // along the longer side, as a roll has it
+                for fill: Float in [0.9, 1.1] {
+                    let (centre, radius) = Galaxy.frame(tilt: tilt, angle: lying, fill: fill, offset: [1, -1], aspect: aspect, position: position)
+                    let short = 1.25 * (tilt * tilt + 0.0225 * (1 - tilt * tilt)).squareRoot()
+                    let across = radius * (1.5625 * cos(lying) * cos(lying) + short * short * sin(lying) * sin(lying)).squareRoot()
+                    let up = radius * (1.5625 * sin(lying) * sin(lying) + short * short * cos(lying) * cos(lying)).squareRoot()
+                    #expect(centre.x - across >= -0.001 && centre.x + across <= aspect + 0.001, "off the side at aspect \(aspect), tilt \(tilt)")
+                    #expect(up <= 0.55 + 0.001 && centre.y - up >= -0.051 && centre.y + up <= 1.051, "off the top at aspect \(aspect), tilt \(tilt)")
+                    #expect(radius <= 0.6)
+                }
+            }
+        }
+    }
+    // a face-on disc on a laptop's screen is the size it always was, and Andromeda spans the screen
+    #expect(abs(Galaxy.frame(tilt: 1, angle: 1, fill: 0.9, offset: .zero, aspect: 1.54).radius - 0.36) < 0.001)
+    #expect(abs(Galaxy.frame(tilt: 1, angle: 1, fill: 1.1, offset: .zero, aspect: 1.54).radius - 0.44) < 0.001)
+    #expect(Galaxy.frame(tilt: cos(75 * Float.pi / 180), angle: 0.2, fill: 1, offset: .zero, aspect: 1.54).radius > 0.55)
+    #expect(Galaxy.frame(tilt: 1, angle: 0, fill: 1, offset: .zero, aspect: 1.54, closeUp: true).radius > 0.8)
+    // one tilted enough to have a long axis lies within 20 degrees of the screen's; a face-on one any way
+    #expect(Galaxy.spread(tilt: cos(45 * Float.pi / 180)) < 0.36 && Galaxy.spread(tilt: cos(20 * Float.pi / 180)) > 3.1)
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))

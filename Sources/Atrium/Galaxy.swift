@@ -17,8 +17,14 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         Knob(key: "galaxy.brightness", label: "Brightness", range: 0.4...1.8, standard: 1, section: "Look"),
     ] + gradeKnobs("galaxy").filter { $0.key != "galaxy.brightness" } + [
         Knob(key: "galaxy.dust", label: "Dust", range: 0...2, standard: 1, section: "Look"),
-        rotation, cycleMinutes,
+        framing, position, rotation, cycleMinutes,
     ]
+    /// The whole galaxy fitted to the screen, or a close-up of its middle, twice the size, as Hubble frames M51.
+    nonisolated static let framing = Knob(key: "galaxy.framing", label: "Framing", range: 0...1, standard: 0, section: "View",
+                                          format: .choice(["Whole galaxy", "Close-up"]))
+    /// Where across the screen it sits: to one side leaves the other clear, for a desktop's icons or windows.
+    nonisolated static let position = Knob(key: "galaxy.position", label: "Position", range: 0...2, standard: 0, section: "View",
+                                           format: .choice(["Center", "Left", "Right"]), order: [1, 0, 2])
 
     /// Kinds of spiral, each after a real galaxy: how many arms and how strong every other one is (below 1 for minor
     /// arms between the major ones), their pitch angle in degrees, the bar's length and
@@ -53,6 +59,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
 
     private let knobUniforms: [String: SKUniform]
     private let phase = SKUniform(name: "u_phase", float: 0)
+    private let centre = SKUniform(name: "u_centre", vectorFloat2: [0.77, 0.5])
+    private let radius = SKUniform(name: "u_radius", float: 0.4)
+    /// How this galaxy's roll has it lie, which `frame` turns into a centre and a size for the screen and Settings:
+    /// the cosine of its tilt, the angle of its long axis, how much of the screen's height it may take (0.9 to 1.1),
+    /// where it sits in the room left over (each way, -1 to 1), and how far out its light reaches, in its radii.
+    private var lie: (tilt: Float, angle: Float, fill: Float, offset: SIMD2<Float>, extent: Float) = (1, 0, 1, .zero, 1.25)
     let trim = TrimNode()
     private var turnRate = 1.0
     /// On battery it holds to 12 fps (`BatteryPaced`), or 20 with Rotation over 2×: a point a radius out moves 7.5
@@ -77,9 +89,12 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         var rng = SplitMix(state: seed > 0 ? seed : .random(in: 1...UInt64.max))
         let kind = Self.kinds.first { $0.name == UserDefaults.standard.string(forKey: "galaxy.kind") } ?? Self.kinds.randomElement(using: &rng)!
         let tilt = cos(Float.random(in: kind.tilt, using: &rng) * .pi / 180)
-        // Tilted galaxies lie near level so they fit the screen; face-on ones can point any way.
-        let angle = Float.random(in: -1...1, using: &rng) * (0.4 + (.pi - 0.4) * tilt * tilt * tilt) + (Bool.random(using: &rng) ? .pi : 0)
-        let aspect = Float(size.width / size.height)
+        // A tilted galaxy lies along the screen's longer side, give or take 20°, so it can fill it; one seen nearly
+        // face-on can point any way. (Until 2026-11-25 one tilted 40° to 55° could stand up to 90° off level, and
+        // then ran off the top and bottom of a screen it took half the width of.)
+        let along: Float = size.width >= size.height ? 0 : .pi / 2
+        let angle = along + Float.random(in: -1...1, using: &rng) * Self.spread(tilt: tilt) + (Bool.random(using: &rng) ? .pi : 0)
+        lie = (tilt, angle, .random(in: 0.9...1.1, using: &rng), [.random(in: -1...1, using: &rng), .random(in: -1...1, using: &rng)], 1.25)
 
         let sprite = SKSpriteNode(color: .black, size: size)
         sprite.anchorPoint = .zero
@@ -88,8 +103,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
         sprite.shader = SKShader(source: shaderCommon + source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
             SKUniform(name: "u_seed", vectorFloat2: [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng)]),
-            SKUniform(name: "u_centre", vectorFloat2: [aspect * .random(in: 0.44...0.56, using: &rng), .random(in: 0.46...0.54, using: &rng)]),
-            SKUniform(name: "u_radius", float: .random(in: 0.36...0.44, using: &rng)),
+            centre, radius,
             SKUniform(name: "u_pa", vectorFloat2: [cos(angle), sin(angle)]),
             SKUniform(name: "u_tilt", float: tilt),
             SKUniform(name: "u_spin", float: Bool.random(using: &rng) ? 1 : -1),
@@ -108,6 +122,33 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// How far either side of the screen's longer side a galaxy's long axis may lie, in radians, by the cosine of
+    /// its tilt: 20° once it's tilted enough to have a long axis worth the name, any way at all when nearly face-on.
+    nonisolated static func spread(tilt: Float) -> Float {
+        let faceOn = min(max((tilt - 0.78) / 0.12, 0), 1)
+        return 0.35 + (.pi - 0.35) * faceOn * faceOn * (3 - 2 * faceOn)
+    }
+
+    /// Where a galaxy sits on a screen `aspect` wide for 1 high, and how big it's drawn: its centre in screen heights
+    /// from the bottom left, and its radius in screen heights. Its light reaches `extent` radii out along its long
+    /// axis and less across, by its tilt and the disc's thickness; the radius is the largest that lets that ellipse
+    /// take `fill` of the screen's height (a face-on disc's limit: 0.36 to 0.44, as it always was) and no more than
+    /// 0.94 of the width it has, which is what a tilted one meets first. So Andromeda, a quarter as tall as it's
+    /// long, spans the screen where it used to span 60% of it. Never over 0.6, for the GPU's sake on a very wide
+    /// screen. `position` is 0 for the middle of the screen, 1 for a third of the way in from the left and 2 from
+    /// the right, where the room is the narrower side's. A close-up is 2.1 times the size, its middle anywhere in
+    /// the screen's own middle.
+    nonisolated static func frame(tilt: Float, angle: Float, fill: Float, offset: SIMD2<Float>, extent: Float = 1.25, aspect: Float,
+                                  position: Int = 0, closeUp: Bool = false) -> (centre: SIMD2<Float>, radius: Float) {
+        let long = extent, short = extent * (tilt * tilt + 0.0225 * (1 - tilt * tilt)).squareRoot() // as the shader's rt
+        let (c, s) = (cos(angle), sin(angle))
+        let across = (long * long * c * c + short * short * s * s).squareRoot(), up = (long * long * s * s + short * short * c * c).squareRoot()
+        let x = aspect * [0.5, 1.0 / 3, 2.0 / 3][min(max(position, 0), 2)], room = min(x, aspect - x)
+        let radius = min(fill * 0.5 / up, 0.94 * room / across, 0.6)
+        if closeUp { return ([x + offset.x * 0.1 * aspect, 0.5 + offset.y * 0.08], min(radius * 2.1, 1)) }
+        return ([x + offset.x * min(0.06 * aspect, max(room - across * radius, 0)), 0.5 + offset.y * min(0.04, max(0.5 - up * radius, 0))], radius)
+    }
 
     /// Two companion slots for the shader, (x, y, radius, brightness) and roundness; an empty slot has no brightness.
     private func companionUniforms(_ kind: String) -> [SKUniform] {
@@ -133,6 +174,10 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
     /// Pushes the Settings sliders into the shader, and (re)schedules the next galaxy when its timing changes.
     @objc private func applySettings() {
         for knob in Self.knobs { knobUniforms[knob.key]?.floatValue = Float(knob.value) }
+        let framed = Self.frame(tilt: lie.tilt, angle: lie.angle, fill: lie.fill, offset: lie.offset, extent: lie.extent, aspect: Float(size.width / size.height),
+                                position: Int(Self.position.value), closeUp: Self.framing.value > 0.5)
+        centre.vectorFloat2Value = framed.centre
+        radius.floatValue = framed.radius
         turnRate = Self.rotation.value
         batteryRate = Self.batteryRate(rotation: turnRate)
         let pinned = !(UserDefaults.standard.string(forKey: "galaxy.kind") ?? "").isEmpty
@@ -302,8 +347,11 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
                 young = mix(young, patches, floc);
                 hii = mix(hii, patches, floc);
             }
-            // star clouds: lumpy in the disc itself, not swirled, so the arms read as clusters rather than brush strokes
-            float lumps = N(g * 16.0 + u_seed) * 0.5 + N(mat2(0.8, 0.6, -0.6, 0.8) * g * 47.0 - u_seed) * 0.5;
+            // star clouds: lumpy in the disc itself, not swirled, so the arms read as clusters rather than brush strokes.
+            // They and the fine texture below keep their size on screen as the galaxy is drawn larger (a close-up, or
+            // a tilted one fitted to a wide screen): at twice the size they went as soft as a picture out of focus.
+            float grown = max(u_radius / 0.44, 1.0);
+            float lumps = N(g * 16.0 * grown + u_seed) * 0.5 + N(mat2(0.8, 0.6, -0.6, 0.8) * g * 47.0 * grown - u_seed) * 0.5;
             float clump = smoothstep(0.2, 0.9, lumps);
 
             // Light comes from a smooth exponential disc that the arms brighten two to three times over, as in Hubble
@@ -418,7 +466,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float haze = exp(-rh / 0.45) * smoothstep(1.6, 1.0, rh) * steep;
             // Photos have fine texture everywhere, about ±25% at 1–10 px, where a smooth disc reads as airbrushed.
             // (A third octave at 3 px was dropped for cost: the grain below covers that scale.)
-            float tex = 0.7 + 0.6 * (0.55 * lumps + 0.45 * N(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 + u_seed.yx));
+            float tex = 0.7 + 0.6 * (0.55 * lumps + 0.45 * N(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 * grown + u_seed.yx));
             // The smooth disc between the arms is as bright as the kind's own photo has it outside the inner disc (M101's
             // gaps go nearly black), and the arms gain what it loses, so their crests keep their light.
             float level = mix(0.84, u_arms.w, smoothstep(0.05, 0.45, r));
