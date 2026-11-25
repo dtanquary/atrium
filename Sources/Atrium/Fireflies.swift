@@ -14,6 +14,19 @@ final class Fireflies: SKScene {
         Knob(key: "fireflies.wind", label: "Wind", range: 0...1, standard: 0.5),
     ]
 
+    /// The colours a field can glow in. Cream is the one it always had; lemon green is what the common eastern
+    /// firefly, Photinus pyralis, really is (about 563 nm), green is Photuris, amber the warm end of the family, and
+    /// blue ghost Phausis reticulata, whose glow looks blue-white to eyes used to the dark. With no pick (Random),
+    /// each scene built takes one.
+    nonisolated static let colours: [(name: String, colour: SIMD3<Float>)] = [
+        ("Cream", [0.996, 0.941, 0.612]), ("Lemon green", [0.86, 0.98, 0.45]), ("Green", [0.62, 1.0, 0.46]),
+        ("Amber", [1.0, 0.80, 0.38]), ("Blue ghost", [0.62, 0.92, 0.88]),
+    ]
+    /// Each swatch is its glow coming up out of the dusk.
+    static let palette = PaletteChoice(key: "fireflies.color", options: colours.map { ($0.name, [[0.05, 0.065, 0.11], $0.colour * 0.5, $0.colour],
+                                                                                         [[0.05, 0.065, 0.11], $0.colour * 0.5, $0.colour]) },
+                                       standard: "Cream", title: "Color")
+
     /// One firefly, in metres: across from the middle of the view, up from the grass, and away from the eye.
     private struct Fly {
         let node: SKSpriteNode
@@ -42,6 +55,11 @@ final class Fireflies: SKScene {
     /// disc (its radius in screen heights for each 1/m between them): 14 pt at 6 m and 7 pt at 10 m on a 14-inch
     /// MacBook Pro, and under a point from 30 m back, so the far field stays small sharp lights.
     private static let focus: CGFloat = 35, lens: CGFloat = 0.075
+    /// The field's colour: the orbs, their halos and their light on the grass.
+    private lazy var tint = SKUniform(name: "u_tint", vectorFloat3: {
+        let pick = UserDefaults.standard.string(forKey: Self.palette.key) ?? Self.palette.standard
+        return (Self.colours.first { $0.name == pick } ?? Self.colours.randomElement(using: &rng)!).colour
+    }())
     private let fog = SKUniform(name: "u_fog", float: Float(Fireflies.knobs[1].value))
     private let wind = SKUniform(name: "u_wind", float: Float(Fireflies.knobs[3].value))
     // Eight lights on the grass from flies within 14 m, each a column: where it's centred (in the photo's texture
@@ -71,7 +89,7 @@ final class Fireflies: SKScene {
 
     override func sceneDidLoad() {
         meadow()
-        let shader = SKShader(source: shaderCommon + Self.flySource)
+        let shader = SKShader(source: shaderCommon + Self.flySource, uniforms: [tint])
         shader.attributes = [SKAttribute(name: "a_fly", type: .vectorFloat4)]
         let lamp = {
             let node = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
@@ -131,7 +149,7 @@ final class Fireflies: SKScene {
         ground.position = CGPoint(x: size.width / 2, y: size.height * top)
         ground.zPosition = -500
         ground.shader = SKShader(source: shaderCommon + Self.groundSource, uniforms: lamps + [
-            SKUniform(name: "u_aux", texture: MeadowPhoto.aux), fog, wind, WallpaperTime.now,
+            SKUniform(name: "u_aux", texture: MeadowPhoto.aux), fog, wind, tint, WallpaperTime.now,
             SKUniform(name: "u_frame", vectorFloat2: [Float(size.height * top - height), Float(height)]),
             SKUniform(name: "u_ground", vectorFloat2: [Float(size.height * onScreen(MeadowPhoto.foot)),
                                                        Float(size.height * (onScreen(MeadowPhoto.skyline) - onScreen(MeadowPhoto.foot)))]),
@@ -310,7 +328,7 @@ final class Fireflies: SKScene {
     /// grass leans with them, each patch rustling at its own rhythm, by up to a couple of points up close and fading
     /// to nothing in the distance. Where a gust passes, the leaning stalks catch a touch more light.
     ///
-    /// Up to eight low fireflies within 14 m light the grass round them in their own cream (`u_lamps0`, `u_lamps1`):
+    /// Up to eight low fireflies within 14 m light the grass round them in their own colour (`u_lamps0`, `u_lamps1`):
     /// a soft pool on the blades, as much as a skylight and a half on the grass at its middle at the height of a glow.
     private static let groundSource = """
     void main() {
@@ -332,7 +350,7 @@ final class Fireflies: SKScene {
                 float qa = max(1.0 - dot(a, a), 0.0), qb = max(1.0 - dot(b, b), 0.0);
                 lamp += u_lamps0[i].w * qa * qa * qa + u_lamps1[i].w * qb * qb * qb;
             }
-            col += albedo * vec3(1.0, 0.94, 0.61) * 0.15 * lamp;
+            col += albedo * u_tint * 0.15 * lamp;
         }
         float y = u_frame.x + v_tex_coord.y * u_frame.y;
         float low = 1.0 - 0.85 * smoothstep(u_ground.x, u_ground.x + 0.7 * u_ground.y, y);
@@ -368,8 +386,7 @@ final class Fireflies: SKScene {
         float bloom = smoothstep(0.08, 0.45, 1.0 - a_fly.w); // deep in the mist the halo spreads, to 6.8 radii at nearly twice the weight
         float reach = R * (1.0 + (2.4 + 3.4 * bloom) * (1.0 - 0.7 * k));
         float halo = (0.20 + 0.16 * bloom) * (1.0 - 0.4 * k) * pow(smoothstep(reach, R * 0.7, r), 2.0);
-        vec3 tint = vec3(0.996, 0.941, 0.612);
-        vec3 light = mix(tint, vec3(1.0, 1.0, 0.96), 0.8 * core) * disc * rim + mix(tint, vec3(1.0), 0.25) * halo * (1.0 - disc);
+        vec3 light = mix(u_tint, vec3(1.0, 1.0, 0.96), 0.8 * core) * disc * rim + mix(u_tint, vec3(1.0), 0.25) * halo * (1.0 - disc);
         gl_FragColor = vec4(light, 1.0) * v_color_mix.a * a_fly.w;
     }
     """
