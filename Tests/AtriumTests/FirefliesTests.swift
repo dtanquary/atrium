@@ -98,3 +98,16 @@ import Testing
     }
     #expect(least >= 50 && most > least * 2, "between \(least) and \(most) glowing")
 }
+
+/// The frames a second it asks for: its wallpaper's 20 on battery, and 30 on mains power, where a higher rate can't
+/// be seen in anything it does, until Speed is over 1.25× and the nearest fireflies step 2 px a frame at 30.
+@MainActor @Test func firefliesAskForTheFramesTheyCanShow() {
+    #expect(Fireflies.ceiling(speed: 0.25) == 30 && Fireflies.ceiling(speed: 1.25) == 30 && Fireflies.ceiling(speed: 1.3) == nil)
+    defer { UserDefaults.standard.removeObject(forKey: "fireflies.speed") }
+    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+    #expect(scene.batteryRate == nil && scene.mainsRate == 30)
+    UserDefaults.standard.set(2.0, forKey: "fireflies.speed")
+    #expect(scene.mainsRate == nil)
+    UserDefaults.standard.set(1.0, forKey: "fireflies.speed")
+    #expect(scene.mainsRate == 30)
+}

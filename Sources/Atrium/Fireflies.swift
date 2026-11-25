@@ -7,7 +7,7 @@ import SpriteKit
 /// treeline. Fireflies glow as soft cream lights, each flying its own slow path and glowing every few seconds, so
 /// the field twinkles the way a real one does: small and bright by the treeline, where the lens is focused, and
 /// wider, fainter discs the nearer they fly.
-final class Fireflies: SKScene {
+final class Fireflies: SKScene, BatteryPaced {
     /// The sky it sits under: Blue hour, as it always was, unless another is picked. Following the evening, it is the
     /// one for the real Sun's height where you are (`evening`).
     nonisolated static let sky = Knob(key: "fireflies.sky", label: "Sky", range: 0...4, standard: 1,
@@ -35,6 +35,16 @@ final class Fireflies: SKScene {
     static let palette = PaletteChoice(key: "fireflies.color", options: colours.map { ($0.name, [[0.05, 0.065, 0.11], $0.colour * 0.5, $0.colour],
                                                                                          [[0.05, 0.065, 0.11], $0.colour * 0.5, $0.colour]) },
                                        standard: "Cream", title: "Color")
+
+    /// On battery it holds to its wallpaper's 20 fps, as it always did.
+    let batteryRate: Int? = nil
+    /// On mains power it holds to 30: nothing in it moves 2 device pixels a frame at that, where a higher rate would
+    /// show (the fastest thing on screen is the nearest firefly, 3 m off, drifting 47 a second on a 14-inch MacBook
+    /// Pro), until Speed is over 1.25×.
+    private(set) var mainsRate: Int? = 30 {
+        didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } }
+    }
+    nonisolated static func ceiling(speed: Double) -> Int? { speed > 1.25 ? nil : 30 }
 
     /// One firefly, in metres: across from the middle of the view, up from the grass, and away from the eye.
     private struct Fly {
@@ -136,6 +146,7 @@ final class Fireflies: SKScene {
             if fly.joins, Self.rhythm.value > 0.5 { fly.next = ring(after: -fly.glow, fly.x, fly.d) }
             flies.append(fly)
         }
+        mainsRate = Self.ceiling(speed: Self.knobs[2].value)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: UserDefaults.didChangeNotification, object: nil)
     }
 
@@ -145,6 +156,7 @@ final class Fireflies: SKScene {
     @objc private func settingsChanged() {
         fog.floatValue = Float(Self.knobs[1].value)
         wind.floatValue = Float(Self.knobs[3].value)
+        mainsRate = Self.ceiling(speed: Self.knobs[2].value)
         dressSky()
     }
 
