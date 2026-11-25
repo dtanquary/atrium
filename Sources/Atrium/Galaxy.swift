@@ -272,8 +272,11 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             vec2 w0 = q * 2.2 + u_seed;
             vec2 w1 = w0 * 2.03 + vec2(1.7, 9.2);
             float warp = 0.5 * N(w0) + 0.25 * N(w1) + 0.125 * N(w1 * 2.03 + vec2(1.7, 9.2)) + 0.047 - 0.5;
-            float aq = atan(q.y, q.x);
-            float ph = arms * aq + warp * (2.0 + 5.0 * ragged);
+            // The angle round the swirled disc, cut half-way between two arms (for 2 or 4 of them), so what's laid
+            // out along the arms further down has its seam where there's none of it.
+            float aq = atan(q.y, q.x) + 3.1416 / arms;
+            aq -= 6.2832 * step(3.1416, aq);
+            float ph = arms * aq - 3.1416 + warp * (2.0 + 5.0 * ragged);
             // Each arm has its own strength, so the pattern is lopsided like real ones. Stars stream through the arms
             // the way the disc turns: gas piles up into dust on the arm's inner edge, new stars light hydrogen pink
             // right beside it, and the young blue stars run just past the crest.
@@ -309,7 +312,7 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             // edge they left it as two white commas, where the photos' inner arms are drawn by their dust.
             float arm = crest * inArms * (0.75 + 0.45 * clump) * mix(0.45, 1.0, smoothstep(r0, r0 + 0.3, r));
 
-            // Dust: narrow broken lanes on the arms' inner edges, feathers leaving them at a pitch 35° steeper, a web of
+            // Dust: braided lanes on the arms' inner edges, feathers leaving them at a pitch 35° steeper, a web of
             // thin filaments everywhere down to the nucleus, and for barred kinds, lanes along the bar's leading edges.
             vec2 fr = vec2(0.0);
             {
@@ -331,8 +334,36 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float lp = ph + 0.45 + (dt - 0.5) * 2.5;
             float lc = max(0.5 + 0.5 * cos(lp), 0.0);
             float along = lc > 0.6 ? N(qn * 40.0 + u_seed) : 0.5; // only matters near a lane
-            float lane = pow(lc, 14.0 * mix(1.0, 0.7, steep)) * smoothstep(0.25, 0.8, lumps + dt - 0.5)
-                       * mix(0.45, 1.0, smoothstep(0.3, 0.7, along)); // thicker and thinner along its length
+            float patchy = smoothstep(0.25, 0.8, lumps + dt - 0.5);
+            float band = pow(lc, 14.0 * mix(1.0, 0.7, steep));
+            float lane = band * patchy * mix(0.45, 1.0, smoothstep(0.3, 0.7, along)); // thicker and thinner along its length
+            // That soft band alone reads as airbrushed beside a photo, whose lanes are dark strands with hard edges,
+            // braided along the arm. So: three octaves of ridges laid out in the arm's own coordinates (across it by
+            // the lane's phase, along it by the log of the radius, two and a half times as far along as across), added to the
+            // band's profile and cut at a level. Down its middle the lane is whole; toward its edges only the ridges
+            // clear the level, so it frays into strands. (Ridges alone made scattered eyelashes, and a band cut at a
+            // level with none, a ribbon of torn paper.)
+            float sinPitch = 1.0 / sqrt(1.0 + u_shape.y * u_shape.y);
+            vec2 sp = vec2(lp * 24.0 * sinPitch / arms, lr * 9.6 / sinPitch) + u_seed.yx * 2.1;
+            float strands = 0.0;
+            {
+                float sa = 0.5;
+                float sw = 1.0;
+                for (int i = 0; i < 3; i++) {
+                    float n = N(sp);
+                    float rr = 1.0 - abs(2.0 * n - 1.0);
+                    rr *= rr;
+                    strands += sa * rr * sw;
+                    sw = clamp(rr * 2.0, 0.0, 1.0);
+                    sp = mat2(1.6, 1.2, -1.2, 1.6) * sp + vec2(1.7, 9.2);
+                    sa *= 0.5;
+                }
+                strands /= 0.875;
+            }
+            float seam = smoothstep(0.0, 0.3 / arms, 3.1416 - abs(aq)); // nothing laid along the arms across the cut
+            float reach = pow(lc, 10.0); // strands stray this far from the lane and no further: the arm's inner third
+            float braid = smoothstep(0.55, 0.9, band * 0.7 * (0.5 + 0.5 * patchy) + reach * 0.12 + strands - 0.4 + (fr.y - 0.5) * 0.4)
+                        * smoothstep(0.15, 0.6, reach) * seam;
             // Inside that faint band, the photos' lanes have narrow dark cores, 3–8 px wide, set by distance in the
             // disc rather than by phase, and broken into pieces along the lane (unbroken, they read as ink cracks).
             // They're widened on steep tilts, which would otherwise squash them to hairlines.
@@ -347,12 +378,16 @@ final class Galaxy: SKScene, Trimmable, BatteryPaced {
             float feather = pow(0.5 + 0.5 * cos(6.2832 * fu), 8.0) * step(0.45, hash21(vec2(mod(floor(fu + 0.5), 18.0), u_seed.y)))
                           * smoothstep(-1.8, -0.3, phw) * smoothstep(0.7, 0.4, phw) * smoothstep(0.3, 0.55, dt);
             float web = smoothstep(0.25, 0.7, fr.y) * mix(1.0, 0.4, steep); // the 45° swirl thins it, so a lower threshold
+            // and its crisp threads (not from the strands: laid out by the log of the radius they shrink toward
+            // the middle, and engraved fine rings round the nucleus)
+            float fine = smoothstep(0.5, 0.64, fr.y);
             float ax = abs(g.x) / max(bar, 0.001);
             float barY = (g.y - sign(g.x) * bar * (0.1 + 0.15 * ax * ax)) / (0.02 + 0.02 * dt);
             float barLane = step(0.001, bar) * exp(-barY * barY) * smoothstep(0.1, 0.35, ax) * smoothstep(1.1, 0.8, ax) * smoothstep(0.3, 0.6, dt + 0.2);
             float barZone = mix(1.0, smoothstep(bar * 0.7, bar * 1.1, r), step(0.001, bar)); // only its own lanes
-            float dust = ((lane * 0.7 + core * 0.8) * (1.0 - 0.7 * floc) + feather * 0.7 * (1.0 - ragged)) * smoothstep(r0 * 0.5, r0 * 0.95, r)
-                       + barLane * 0.9 + web * (0.25 + 0.9 * crest) * smoothstep(0.015, 0.06, r) * barZone;
+            float dust = ((lane * 0.2 + braid * (0.25 + 1.3 * strands) + core * 0.4) * (1.0 - 0.7 * floc)
+                          + feather * 0.7 * (1.0 - ragged) * (0.4 + 1.2 * strands)) * smoothstep(r0 * 0.5, r0 * 0.95, r)
+                       + barLane * 0.9 + (web * 0.1 + fine * 0.35) * (0.25 + 0.9 * crest + 0.8 * smoothstep(0.45, 0.1, r)) * smoothstep(0.015, 0.06, r) * barZone;
             dust *= smoothstep(1.3, 0.5, r) * u_arms.y * u_dust * los;
             // Dust sits in a thin layer in the midplane: it reddens what's behind it, while a third of the old disc's
             // stars lie in front, so lanes redden rather than go black.
