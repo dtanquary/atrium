@@ -57,3 +57,19 @@ import Testing
     let wide = Fireflies(size: CGSize(width: 3440, height: 1440)).photoFrame
     #expect(abs(wide.width - 3440) < 1 && -wide.minY / wide.height < 0.19 && wide.maxY / 1440 < 0.72)
 }
+
+/// Females answer from the grass: over a minute some of their lights come on, each on the field below the horizon
+/// (never in the air against the trees), and never more than the pool of them.
+@MainActor @Test func aFemaleAnswersFromTheGrass() {
+    UserDefaults.standard.set(2, forKey: "fireflies.seed")
+    defer { UserDefaults.standard.removeObject(forKey: "fireflies.seed") }
+    let scene = Fireflies(size: CGSize(width: 1512, height: 982))
+    var most = 0, shown = 0
+    for frame in 0..<(15 * 60) {
+        scene.update(Double(frame) / 15)
+        let answers = scene.answering
+        (most, shown) = (max(most, answers.count), shown + answers.count)
+        #expect(answers.allSatisfy { $0.y > 0 && $0.y < 982 * 0.3585 }, "an answer off the field at frame \(frame)")
+    }
+    #expect(shown > 100 && most < 40, "\(shown) answer-frames, \(most) at once")
+}

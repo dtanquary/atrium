@@ -55,24 +55,36 @@ final class Fireflies: SKScene {
     private var columns: [[CGFloat]] = []
 
     private var flies: [Fly] = []
+    /// Where the field's busy patches fall, a phase across and one away: placed afresh for each scene.
+    private var patches = CGPoint.zero
+    /// The females' lights, each with when it next comes on: a small pool, since few answer at once.
+    private var answers: [(node: SKSpriteNode, at: CGFloat)] = []
+    private static let answer: CGFloat = 1.4 // how long a female's answer lasts, in seconds
     // "fireflies.seed" is for the tests, which want the same field twice; nothing else sets it.
     private var rng = SplitMix(state: UInt64(exactly: UserDefaults.standard.integer(forKey: "fireflies.seed")).flatMap { $0 == 0 ? nil : $0 }
                                ?? .random(in: 1...UInt64.max))
     private var time: TimeInterval = 0
     private var lastTime: TimeInterval?
-    /// How many fireflies are glowing.
+    /// How many fireflies are glowing, and the females' lights that are on, each where it is on screen.
     var lit: Int { flies.count { !$0.node.isHidden } }
+    var answering: [CGPoint] { answers.filter { !$0.node.isHidden }.map(\.node.position) }
 
     override func sceneDidLoad() {
         meadow()
         let shader = SKShader(source: shaderCommon + Self.flySource)
         shader.attributes = [SKAttribute(name: "a_fly", type: .vectorFloat4)]
-        for _ in 0..<pool {
+        let lamp = {
             let node = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
             node.shader = shader
             node.blendMode = .screen // light on the picture, not paint over it: two that overlap are brighter
             node.isHidden = true
-            addChild(node)
+            self.addChild(node)
+            return node
+        }
+        patches = CGPoint(x: CGFloat.random(in: 0...(2 * .pi), using: &rng), y: CGFloat.random(in: 0...(2 * .pi), using: &rng))
+        answers = (0..<40).map { _ in (lamp(), -10) }
+        for _ in 0..<pool {
+            let node = lamp()
             // Each starts somewhere in its own cycle, some part-way through a glow, so the field is as full on the first
             // frame as it ever is: starting them all from now left the meadow empty for a second, and thin for three,
             // whenever it came up. No two glow alike: 2.2 to 3.8 s long, most at full brightness and some down to half.
@@ -139,12 +151,16 @@ final class Fireflies: SKScene {
                 continue
             }
             // A slow glow while it drifts, rising a little as Photinus does at the end of its swoop: easing in over a
-            // third of it, and out over nearly half.
-            let fly = flies[i], s = u * fly.glow, alpha = smoothstep(0, 0.35, u) * (1 - smoothstep(0.55, 1, u))
-            let x = fly.x + fly.vx * s, y = fly.y + 0.03 * (1.6 * u * u - 0.6 * u), d = fly.d + fly.vd * s
+            // third of it, and out over nearly half. It hovers as it goes, a centimetre or so each way at its own pace.
+            let fly = flies[i], s = u * fly.glow, alpha = smoothstep(0, 0.35, u) * (1 - smoothstep(0.55, 1, u)), pace = fly.period * 7
+            let x = fly.x + fly.vx * s + 0.012 * sin(pace + 1.7 * s), d = fly.d + fly.vd * s
+            let y = fly.y + 0.03 * (1.6 * u * u - 0.6 * u) + 0.012 * sin(2 * pace + 2.3 * s)
             fly.node.position = project(x, fly.lift + y, d)
             fly.node.alpha = alpha * fly.peak
-            fly.node.isHidden = false
+            if fly.node.isHidden {
+                fly.node.isHidden = false
+                if u < 0.2 { answer(to: fly) }
+            }
             // Light on the grass round it, or on the tops of the grass under it, half a metre round and a third as tall
             // on screen (blades stand up), fading the higher it flies: for the low ones within 14 m whose light shows.
             let ground = project(x, fly.lift + min(y, 0.3), d)
@@ -158,6 +174,25 @@ final class Fireflies: SKScene {
         }
         lamps[0].matrixFloat4x4Value = simd_float4x4(light[0], light[1], light[2], light[3])
         lamps[1].matrixFloat4x4Value = simd_float4x4(light[4], light[5], light[6], light[7])
+        for answer in answers {
+            let u = (t - answer.at) / Self.answer, off = u <= 0 || u >= 1
+            if answer.node.isHidden != off { answer.node.isHidden = off }
+            if !off { answer.node.alpha = 0.6 * smoothstep(0, 0.3, u) * (1 - smoothstep(0.5, 1, u)) }
+        }
+    }
+
+    /// Now and then a female answers from the grass. In Photinus she sits on a stem and flashes once, about two
+    /// seconds after a male who flashed over her: here, for two in five of the low glows within 30 m, a smaller,
+    /// dimmer light on the grass tops within half a metre of him, coming on as his starts to fade.
+    private func answer(to fly: Fly) {
+        guard fly.y < 0.8, fly.d < 30, .random(in: 0...1, using: &rng) < 0.4,
+              let free = answers.firstIndex(where: { CGFloat(time) > $0.at + Self.answer }) else { return }
+        let x = fly.x + .random(in: -0.5...0.5, using: &rng), d = fly.d + .random(in: -0.5...0.5, using: &rng)
+        let spot = project(x, lift(x, d) + 0.05, d)
+        guard spot.y > 0 else { return } // under the screen's bottom edge
+        answers[free].at = fly.next + 0.62 * fly.glow
+        answers[free].node.position = spot
+        dress(answers[free].node, light: 0.028, at: d)
     }
 
     /// Where a point in the meadow lands on screen.
@@ -168,14 +203,20 @@ final class Fireflies: SKScene {
 
     /// Puts a firefly somewhere new, heading any way. Most are spread evenly over the meadow's area, so there are many
     /// more far off than near, crowding toward the treeline as in photos of real fields; a third are spread evenly by
-    /// distance, to fill the middle of the field. Most fly low over the grass; the few above eye height show against
-    /// the trees.
+    /// distance, to fill the middle of the field. The field is patchy, as a real one is thick by a hedge or a damp
+    /// hollow and thin beside it: busy and quiet patches about ten metres across (`patches`), three in ten kept even
+    /// in the quietest. Most fly low over the grass; of those past 28 m, one in four flies higher, to 3.75 m by the
+    /// treeline, up against the trees and never over the sky (0.045 m a metre keeps them under its lowest point).
     private func spawn(_ fly: inout Fly) {
-        fly.d = CGFloat.random(in: 0...1, using: &rng) < 0.35 ? .random(in: nearest...treeline, using: &rng)
-            : sqrt(nearest * nearest + .random(in: 0...1, using: &rng) * (treeline * treeline - nearest * nearest))
-        let reach = size.width / 2 / (size.height * focal) * fly.d * 1.1
-        fly.x = .random(in: -reach...reach, using: &rng)
-        fly.y = 0.15 + 1.6 * pow(.random(in: 0...1, using: &rng), 2)
+        for _ in 0..<4 { // up to four tries, kept the more readily the busier the field is there
+            fly.d = CGFloat.random(in: 0...1, using: &rng) < 0.35 ? .random(in: nearest...treeline, using: &rng)
+                : sqrt(nearest * nearest + .random(in: 0...1, using: &rng) * (treeline * treeline - nearest * nearest))
+            let reach = size.width / 2 / (size.height * focal) * fly.d * 1.1
+            fly.x = .random(in: -reach...reach, using: &rng)
+            if .random(in: 0...1, using: &rng) < 0.3 + 0.7 * (0.5 + 0.5 * sin(fly.x * 0.31 + patches.x) * sin(fly.d * 0.23 + patches.y)) { break }
+        }
+        fly.y = fly.d > 28 && .random(in: 0...1, using: &rng) < 0.25 ? .random(in: 1.75...(1.5 + 0.045 * fly.d), using: &rng)
+            : 0.15 + 1.6 * pow(.random(in: 0...1, using: &rng), 2)
         let heading = CGFloat.random(in: 0...(2 * .pi), using: &rng), speed = CGFloat.random(in: 0.02...0.05, using: &rng)
         fly.vx = cos(heading) * speed
         fly.vd = sin(heading) * speed
