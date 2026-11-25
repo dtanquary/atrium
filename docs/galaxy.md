@@ -70,7 +70,7 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 
 **Each load rolls a random:**
 - kind, unless one is pinned
-- `u_seed`, a new region of every noise field, and a new star field (the background is offset by `u_seed·97`)
+- `u_seed.xy`, a new region of every noise field, and `sky`, a new star field (unless it takes over from another galaxy: see Cycling)
 - tilt within the kind's range, a few degrees either side of the real galaxy's
 - position angle: a galaxy tilted past about 39° (cos i under 0.78) lies within 20° of the screen's longer side, one nearer face-on than 26° any way at all, and between the two the range opens (`Galaxy.spread`). A 50% flip decides which side is near.
 - spin direction
@@ -84,7 +84,7 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 ## Time, live data and appearance
 - **Rotation:** `u_phase` is integrated in `update` at `2π/720 × speed` rad/s, one turn every 12 minutes at speed 1. At a typical radius that's 3–4 pt/s, about Nebula's drift. It's wrapped at 2π, and the step is capped at 0.5 s. `SNAPSHOT_SECONDS` moves it forward.
 - **Rigid rotation:** the whole disc turns as one piece (`ponytail:` in `update`). Real discs shear, with inner parts turning faster, but a sheared texture winds up tighter forever. Doing it properly means blending two phases, flow-map style, at twice the cost.
-- **Cycling:** only while the kind is Random and `galaxy.cycleMinutes` > 0 (default 10). An SKAction waits, then `handOver()` presents a new `Galaxy` with `SKTransition.crossFade(withDuration: 90)`, both scenes still turning. It's rescheduled in `applySettings` only when the interval actually changes, and the wait pauses while the wallpaper is covered.
+- **Cycling:** only while the kind is Random and `galaxy.cycleMinutes` > 0 (default 10). An SKAction waits, then `handOver()` presents a new `Galaxy` with `SKTransition.crossFade(withDuration: 90)`, both scenes still turning. The new one is made `after:` the old (2026-11-25): it takes the old one's sky (`sky`, the star field's offset, which rides in `u_seed.zw`), so the stars hold still through the dissolve and only the galaxy changes, where every star used to fade out as another faded in; and it rolls any kind but the old one's, where one hand-over in six used to roll the same kind again. `galaxyHandsOverItsSky` checks both. It's rescheduled in `applySettings` only when the interval actually changes, and the wait pauses while the wallpaper is covered.
 - **Re-picking:** choosing Galaxy in the menu, or a kind in Settings, crossfades to a fresh roll immediately.
 - No location or network use. There's no Light Mode look; it's inherently dark, like Nebula.
 
@@ -96,6 +96,7 @@ Everything is maths per pixel, per frame, in four coordinate frames:
 | galaxy.saturation | Saturation | 0–2 | 1 | 〃 |
 | galaxy.hue | Hue shift | −180–180° | 0 | 〃 |
 | galaxy.dust | Dust | 0–2 | 1 | multiplies every kind's dust |
+| galaxy.stars | Stars | 0–2 | 1 | how many stars the sky has (the two layers' share of cells kept); under 1 it also dims the far galaxies and the spiked foreground stars, to nothing at 0 |
 | galaxy.framing | Framing | Whole galaxy, Close-up | Whole galaxy | the radius and centre (above) |
 | galaxy.position | Position | Left, Center, Right | Center | the centre, and the room the radius is fitted to |
 | galaxy.rotation | Rotation speed | 0–4 | 1 | turn rate (CPU side); 0 holds it still |

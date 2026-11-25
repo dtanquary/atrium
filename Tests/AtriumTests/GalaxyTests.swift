@@ -78,6 +78,18 @@ import Testing
     #expect(Galaxy.spread(tilt: cos(45 * Float.pi / 180)) < 0.36 && Galaxy.spread(tilt: cos(20 * Float.pi / 180)) > 3.1)
 }
 
+/// The galaxy that takes over from another keeps its sky, so the stars hold still through the dissolve, and is of
+/// another kind, where one in twelve would have been the same again.
+@MainActor @Test func galaxyHandsOverItsSky() {
+    var last = Galaxy(size: CGSize(width: 400, height: 300))
+    for _ in 0..<24 {
+        let next = Galaxy(size: CGSize(width: 400, height: 300), after: last)
+        #expect(next.sky == last.sky && next.kind != last.kind)
+        last = next
+    }
+    #expect(Galaxy(size: CGSize(width: 400, height: 300)).sky != last.sky)
+}
+
 /// No single black pixels on the disc: `pow` of an arm profile's base, rounded a hair below 0 between the arms, used
 /// to give not-a-number there, which draws black (70-220 a frame at full size before its base was clamped).
 @MainActor @Test(arguments: Galaxy.kinds.map(\.name))
