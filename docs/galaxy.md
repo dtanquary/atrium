@@ -2,12 +2,12 @@
 
 A spiral galaxy turning slowly in deep space. Every load rolls a new one after a real galaxy (Whirlpool, Pinwheel, Andromeda, the Milky Way, NGC 1300 or Triangulum), with its own tilt, orientation, direction of spin and star field. Its arms are made of blue star clouds on a bright, smooth disc, with translucent reddish-brown dust lanes, feathers and filaments, and chains of pink H II regions along their inner edges, around a cream bulge. The colours were sampled from ESA/Hubble and ESO photos. The disc's own stars sparkle as it turns. Left running, it dissolves into a freshly rolled galaxy every 10 minutes. Built as Nebula's companion, to the same bar.
 
-- **Files:** `Sources/Atrium/Galaxy.swift` holds the knobs, the `kinds` table, the cycling and the shader source. `hash42`, `noise`, `fbm` and `brightStar` come from `shaderCommon` in Shaders.swift. `brightStar` moved there from Nebula so both scenes share it.
+- **Files:** `Sources/Atrium/Galaxy.swift` holds the knobs, the `kinds` table, the cycling, the shader source and its noise (`GalaxyNoise`). `hash42` and `brightStar` come from `shaderCommon` in Shaders.swift. `brightStar` moved there from Nebula so both scenes share it.
 - **Entry:** `galaxy(size:)` returns `final class Galaxy: SKScene`. Its registry entry in Scenes.swift sits after Nebula and has:
   - icon `hurricane`, tint `.indigo`
   - `knobs: Galaxy.knobs`
   - palettes `PaletteChoice(key: "galaxy.kind", ...)`, whose swatches are bulge, knots and young stars. The standard is "", meaning Random.
-- **Kind:** a full-screen SKShader in a subclass with live uniforms, fully procedural, with no image files. Only the knobs the shader reads become uniforms (not Rotation or the cycle's minutes), to stay clear of Metal's limit of about 30.
+- **Kind:** a full-screen SKShader in a subclass with live uniforms, fully procedural, with no image files (its one texture is 257 × 257 random values, made at launch: see Noise, under Performance). Only the knobs the shader reads become uniforms (not Rotation or the cycle's minutes), to stay clear of Metal's limit of about 30.
 
 ## How it works
 Everything is maths per pixel, per frame, in four coordinate frames:
@@ -121,6 +121,11 @@ Colours per kind: bulge (cream), old disc (warm grey), young stars (cyan-grey bl
 ## Performance
 CPU about 0.5 ms. GPU on the largest centred roll (`galaxy.seed` 2, radius 0.437, 2x), after the review of 2026-11-14 (measured 2026-11-15 with other builds running, so a little high): Pinwheel 1.94 ms, Whirlpool 1.84, Milky Way 1.85, Andromeda 1.57, Great Barred 1.53 and Triangulum 1.52. Before it they were 2.14, 2.03, 2.02, 1.57, 1.68 and 1.66 on the same rolls (and 2.06–2.12 at worst in the release builds first measured). Typical rolls are smaller.
 
+**Noise from a texture** (2026-11-25, from the review of 2026-11-24). The shader's value noise is `N(p)`, a macro that reads the sprite's own texture (`GalaxyNoise`: random values on a lattice 256 cells square) once, with the smoothing applied to the coordinate first, in place of `shaderCommon`'s `noise`, which hashes a cell's four corners. Inside the disc a pixel makes about 13 lookups, and at 0.06 ms a lookup they were about 0.8 ms of Pinwheel's 1.91: read from the texture, Pinwheel fell to 1.46 ms and Whirlpool from 1.81 to 1.42 (the largest roll, measured as above). What it took:
+- SKShader lets only `main` read a texture, so the lookup is a `#define` and the two fbms (`fbm3` for the arm's warp, `fbmRidge` for the dust) are written out inside `main`. `#define` does work in SKShader.
+- The texture is the sprite's own (`u_texture`), 264 KB and shared by every Galaxy on show (`sharedTexture`), so it takes no uniform. Its first row and column come again at the end, so a read wraps without a seam, every 256 cells where `hash21` repeated every 50.
+- The lattice is the same at every launch, so `galaxy.seed` still pins a roll. Every galaxy's pattern differs from the hashed noise's for the same seed.
+
 Inside the galaxy the cost is:
 - `fbm3` for the arm warp (3 noise lookups)
 - `fbmRidge` for the dust and its web (5)
@@ -140,6 +145,7 @@ Thinning the star grain made no measurable difference. Pixels beyond 1.4 galaxy 
 
 ## Gotchas and shortcuts
 - **`u_texture` is taken:** SpriteKit already defines it as the sprite's texture, so a uniform with that name fails to compile ("redefinition of parameter"). The kind's raggedness and dust ride in `u_arms` instead.
+- **Stars cut in two:** a star kept by a threshold that changes across it is cut where the threshold crosses it. The sky's stars are thinned by a slow noise (`crowd`), which used to be read at the pixel: with the noise's change of pattern (above) three or four bright stars a frame lost a side, each a straight edge. It's now read at the middle of each star's own cell. The H II knots had the same fault (step 8).
 - **Black specks:** `0.5 + 0.5·cos(ph)` can round a hair below 0 where the cosine is −1, between the arms, and `pow` of a negative base with an exponent worked out at run time is not a number, which the screen shows as black. The arm, young-star, H II and lane profiles left 70–220 single black pixels a frame on the disc (most on Andromeda), crawling as it turned (review of 2026-11-14). Their bases are clamped with `max(…, 0.0)`, which took the count to 0 for every kind and changed nothing else. The feathers' `pow(…, 8.0)`, a constant whole exponent, never misbehaved.
 - **Stars and knots in a turning, tilted disc:** hashed cells live in `g` so they turn with it, but distances are measured on screen through `m`. Otherwise tilt squashes the stars into dashes.
 - **Grids of stars:** one star per cell shows the grid once cells are nearly full and stars can't roam their whole cell, even with a hash that never repeats. Dave asked for the galaxy's own stars to be checked, like the sky. With only the fine star layer drawn, white on black, a Fourier transform of a 512 px patch scored the grid's peak against a baseline of the same stars scattered at random:

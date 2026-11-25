@@ -74,6 +74,7 @@ final class Galaxy: SKScene, Trimmable {
 
         let sprite = SKSpriteNode(color: .black, size: size)
         sprite.anchorPoint = .zero
+        sprite.texture = GalaxyNoise.texture // the shader's noise, read as u_texture
         sprite.shader = SKShader(source: shaderCommon + Self.source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
             SKUniform(name: "u_seed", vectorFloat2: [.random(in: 0...100, using: &rng), .random(in: 0...100, using: &rng)]),
@@ -142,6 +143,12 @@ final class Galaxy: SKScene, Trimmable {
     }
 
     private static let source = """
+    // Value noise, 0 to 1, read from the sprite's own texture (`GalaxyNoise`): one smoothed read in place of hashing a
+    // cell's four corners, which was most of what a frame cost. Only main() can read a texture, so it's a macro and
+    // the fbms are written out where they're used. The texture is 256 cells square with its first row and column
+    // again at the end, so a read wraps without a seam.
+    #define N(p) texture2D(u_texture, ((p) - 256.0 * floor((p) / 256.0) - fract(p) + fract(p) * fract(p) * (3.0 - 2.0 * fract(p)) + 0.5) / 257.0).r
+
     // v turned anticlockwise by a.
     vec2 turn(vec2 v, float a) {
         float c = cos(a);
@@ -202,44 +209,20 @@ final class Galaxy: SKScene, Trimmable {
         return o.w * (exp(-2.5 * rc) + 0.6 * exp(-rc * rc * 30.0));
     }
 
-    // shaderCommon's fbm cut to its first three octaves, the same ones, for bending the arms: the two finest only
-    // added sub-pixel wiggles, for two noise lookups a pixel. Their average (0.047) is added back so arms don't shift.
-    float fbm3(vec2 p) {
-        vec2 p1 = p * 2.03 + vec2(1.7, 9.2);
-        return 0.5 * noise(p) + 0.25 * noise(p1) + 0.125 * noise(p1 * 2.03 + vec2(1.7, 9.2)) + 0.047;
-    }
-
-    // fbm and a ridged multifractal from the same five noise samples, octaves turned so the value-noise grid never
-    // lines up. Returns (fbm, ridges): the ridges are thin, connected filaments, 0 to about 1.
-    vec2 fbmRidge(vec2 p) {
-        float v = 0.0;
-        float ridges = 0.0;
-        float a = 0.5;
-        float w = 1.0;
-        for (int i = 0; i < 5; i++) {
-            float n = noise(p);
-            v += a * n;
-            float rr = 1.0 - abs(2.0 * n - 1.0);
-            rr *= rr;
-            ridges += a * rr * w;
-            w = clamp(rr * 2.0, 0.0, 1.0);
-            p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(1.7, 9.2);
-            a *= 0.5;
-        }
-        return vec2(v, ridges);
-    }
-
     void main() {
         float aspect = u_size.x / u_size.y;
         vec2 p = v_tex_coord * vec2(aspect, 1.0);
         vec2 pts = v_tex_coord * u_size + u_seed * 97.0; // the seed moves the star field too
 
         // Behind it all, seen through the disc: stars in two layers of different sizes and angles, bunched into
-        // loose clusters and thinner patches, and far-off galaxies.
-        float crowd = 0.25 + 1.5 * smoothstep(0.2, 0.8, noise(pts / 160.0));
+        // loose clusters and thinner patches, and far-off galaxies. The bunching is a slow noise read at the middle
+        // of each star's own cell, so a star is whole or absent: read at the pixel, its edge cut stars in two.
+        mat2 askew = mat2(0.76, 0.64, -0.64, 0.76);
+        float crowd = 0.25 + 1.5 * smoothstep(0.2, 0.8, N((floor(pts / 5.0) + 0.5) / 32.0));
+        float crowd2 = 0.25 + 1.5 * smoothstep(0.2, 0.8, N(((floor(askew * pts / 17.0) + 0.5) * askew) * 17.0 / 160.0));
         vec3 col = vec3(0.031, 0.035, 0.043) // a Hubble frame's sky sits at 4-27/255, not black
                  + starLayer(pts, 5.0, mat2(1.0, 0.0, 0.0, 1.0), 0.16 * crowd, u_now)
-                 + starLayer(pts, 17.0, mat2(0.76, 0.64, -0.64, 0.76), 0.3 * crowd, u_now)
+                 + starLayer(pts, 17.0, askew, 0.3 * crowd2, u_now)
                  + vec3(1.0, 0.9, 0.8) * farGalaxy(pts, 110.0);
 
         // Screen to galaxy: e runs along the major axis, and undoing the tilt gives d in the disc's plane (mirrored
@@ -277,7 +260,9 @@ final class Galaxy: SKScene, Trimmable {
             float lr = log(max(r, r0 * 0.35) / r0);
             vec2 q = turn(g, lr * u_shape.y);
             vec2 qn = turn(g, lr * min(u_shape.y, 1.0));
-            float warp = fbm3(q * 2.2 + u_seed) - 0.5;
+            vec2 w0 = q * 2.2 + u_seed;
+            vec2 w1 = w0 * 2.03 + vec2(1.7, 9.2);
+            float warp = 0.5 * N(w0) + 0.25 * N(w1) + 0.125 * N(w1 * 2.03 + vec2(1.7, 9.2)) + 0.047 - 0.5;
             float aq = atan(q.y, q.x);
             float ph = arms * aq + warp * (2.0 + 5.0 * ragged);
             // Each arm has its own strength, so the pattern is lopsided like real ones. Stars stream through the arms
@@ -293,17 +278,17 @@ final class Galaxy: SKScene, Trimmable {
             // Ragged arms break up. Flocculent kinds (M33) go further, to a patchwork of short arm segments: noise in
             // swirled space is already sheared into spiral streaks, so its peaks make them, and young stars and H II
             // regions follow the patches instead of whole arms.
-            float n5 = noise(q * 5.0 + u_seed.yx);
+            float n5 = N(q * 5.0 + u_seed.yx);
             float floc = ragged * ragged;
             crest *= mix(1.0, smoothstep(0.3, 0.7, n5), ragged);
             if (floc > 0.1) { // only ragged kinds pay for the patchwork
-                float patches = smoothstep(0.45, 0.8, n5 * 0.6 + noise(q * 11.0 - u_seed) * 0.4) * armAmp;
+                float patches = smoothstep(0.45, 0.8, n5 * 0.6 + N(q * 11.0 - u_seed) * 0.4) * armAmp;
                 crest = mix(crest, max(crest * 0.35, patches), floc);
                 young = mix(young, patches, floc);
                 hii = mix(hii, patches, floc);
             }
             // star clouds: lumpy in the disc itself, not swirled, so the arms read as clusters rather than brush strokes
-            float lumps = noise(g * 16.0 + u_seed) * 0.5 + noise(mat2(0.8, 0.6, -0.6, 0.8) * g * 47.0 - u_seed) * 0.5;
+            float lumps = N(g * 16.0 + u_seed) * 0.5 + N(mat2(0.8, 0.6, -0.6, 0.8) * g * 47.0 - u_seed) * 0.5;
             float clump = smoothstep(0.2, 0.9, lumps);
 
             // Light comes from a smooth exponential disc that the arms brighten two to three times over, as in Hubble
@@ -314,11 +299,26 @@ final class Galaxy: SKScene, Trimmable {
 
             // Dust: narrow broken lanes on the arms' inner edges, feathers leaving them at a pitch 35° steeper, a web of
             // thin filaments everywhere down to the nucleus, and for barred kinds, lanes along the bar's leading edges.
-            vec2 fr = fbmRidge(qn * 6.0 + u_seed * 1.3 + 3.0);
+            vec2 fr = vec2(0.0);
+            {
+                vec2 fp = qn * 6.0 + u_seed * 1.3 + 3.0;
+                float fa = 0.5;
+                float fw = 1.0;
+                for (int i = 0; i < 5; i++) {
+                    float n = N(fp);
+                    fr.x += fa * n;
+                    float rr = 1.0 - abs(2.0 * n - 1.0);
+                    rr *= rr;
+                    fr.y += fa * rr * fw;
+                    fw = clamp(rr * 2.0, 0.0, 1.0);
+                    fp = mat2(1.6, 1.2, -1.2, 1.6) * fp + vec2(1.7, 9.2);
+                    fa *= 0.5;
+                }
+            }
             float dt = fr.x;
             float lp = ph + 0.45 + (dt - 0.5) * 2.5;
             float lc = max(0.5 + 0.5 * cos(lp), 0.0);
-            float along = lc > 0.6 ? noise(qn * 40.0 + u_seed) : 0.5; // only matters near a lane
+            float along = lc > 0.6 ? N(qn * 40.0 + u_seed) : 0.5; // only matters near a lane
             float lane = pow(lc, 14.0 * mix(1.0, 0.7, steep)) * smoothstep(0.25, 0.8, lumps + dt - 0.5)
                        * mix(0.45, 1.0, smoothstep(0.3, 0.7, along)); // thicker and thinner along its length
             // Inside that faint band, the photos' lanes have narrow dark cores, 3–8 px wide, set by distance in the
@@ -362,7 +362,7 @@ final class Galaxy: SKScene, Trimmable {
             float haze = exp(-rh / 0.45) * smoothstep(1.6, 1.0, rh) * steep;
             // Photos have fine texture everywhere, about ±25% at 1–10 px, where a smooth disc reads as airbrushed.
             // (A third octave at 3 px was dropped for cost: the grain below covers that scale.)
-            float tex = 0.7 + 0.6 * (0.55 * lumps + 0.45 * noise(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 + u_seed.yx));
+            float tex = 0.7 + 0.6 * (0.55 * lumps + 0.45 * N(mat2(0.6, -0.8, 0.8, 0.6) * g * 110.0 + u_seed.yx));
             // The smooth disc between the arms is as bright as the kind's own photo has it outside the inner disc (M101's
             // gaps go nearly black), and the arms gain what it loses, so their crests keep their light.
             float level = mix(0.84, u_arms.w, smoothstep(0.05, 0.45, r));
@@ -405,9 +405,9 @@ final class Galaxy: SKScene, Trimmable {
                     vec2 qc = turn(gc, log(max(length(gc), r0 * 0.35) / r0) * u_shape.y);
                     float hiiC = pow(max(0.5 + 0.5 * cos(arms * atan(qc.y, qc.x) + warp * (2.0 + 5.0 * ragged) + 0.2), 0.0), 10.0 * soft) * armAmp;
                     if (floc > 0.1) {
-                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, noise(qc * 5.0 + u_seed.yx) * 0.6 + noise(qc * 11.0 - u_seed) * 0.4) * armAmp, floc);
+                        hiiC = mix(hiiC, smoothstep(0.45, 0.8, N(qc * 5.0 + u_seed.yx) * 0.6 + N(qc * 11.0 - u_seed) * 0.4) * armAmp, floc);
                     }
-                    float groups = smoothstep(0.3, 0.7, noise(gc * 9.0 + u_seed.yx));
+                    float groups = smoothstep(0.3, 0.7, N(gc * 9.0 + u_seed.yx));
                     float keep = clamp(hiiC * near * groups * 12.0, 0.0, 0.9);
                     // (glow, cluster): the hydrogen glow is a lumpy cloud round its cluster, not a disc, its edge pushed
                     // out and in by two slow waves round it (value noise there made crosses, on its grid), laid out in
@@ -455,4 +455,32 @@ final class Galaxy: SKScene, Trimmable {
         gl_FragColor = vec4(col, 1.0);
     }
     """
+}
+
+/// The value noise Galaxy's shader reads: random values on a lattice 256 cells square. Hashing the four corners of a
+/// cell in the shader, 13 times a pixel, was about 0.8 ms of a 1.9 ms frame; one smoothed read of this texture each
+/// took 22-24% off the frame (Pinwheel 1.91 to 1.46 ms, 2026-11-24).
+enum GalaxyNoise {
+    /// The lattice, row by row: the same at every launch, so a pinned roll (`galaxy.seed`) draws the same galaxy.
+    static let lattice: [UInt8] = {
+        var rng = SplitMix(state: 7)
+        return (0..<256 * 256).map { _ in UInt8.random(in: 0...255, using: &rng) }
+    }()
+
+    /// The lattice as a texture, its first row and column again at the end so a read wraps without a seam. 264 KB,
+    /// shared by every Galaxy on show.
+    @MainActor static var texture: SKTexture {
+        sharedTexture("galaxy-noise") {
+            var pixels = [UInt8](repeating: 255, count: 257 * 257 * 4)
+            for y in 0..<257 {
+                for x in 0..<257 {
+                    let value = lattice[(y % 256) * 256 + x % 256]
+                    for channel in 0..<3 { pixels[(y * 257 + x) * 4 + channel] = value }
+                }
+            }
+            let texture = SKTexture(data: Data(pixels), size: CGSize(width: 257, height: 257))
+            texture.filteringMode = .linear
+            return texture
+        }
+    }
 }
