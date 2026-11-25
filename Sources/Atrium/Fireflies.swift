@@ -221,8 +221,9 @@ final class Fireflies: SKScene {
                           forAttribute: "a_fly")
     }
 
-    /// A blue-hour sky: deep blue overhead, paler toward the treeline with a faint warm afterglow, the first stars, and
-    /// fog lightening it low down.
+    /// A blue-hour sky: deep blue overhead, paler toward the treeline with a faint warm afterglow, the first fifteen or
+    /// twenty stars (at 0.02 of this weight, as they were, none stood out from the sky by more than 6 of 255), and fog
+    /// lightening it low down.
     private static let skySource = """
     void main() {
         vec2 uv = vec2(v_tex_coord.x, u_base + v_tex_coord.y * (1.0 - u_base)); // on the screen: the sprite starts at u_base
@@ -230,7 +231,7 @@ final class Fireflies: SKScene {
         float h = clamp((uv.y - u_horizon) / (1.0 - u_horizon), 0.0, 1.0);
         vec3 c = mix(vec3(0.055, 0.07, 0.10), vec3(0.010, 0.017, 0.048), pow(h, 0.55));
         c += exp(-h * 7.0) * vec3(0.05, 0.028, 0.016) * (0.7 + 0.3 * uv.x);
-        c += starField(pts, 16.0, 0.05, u_now) * smoothstep(0.1, 0.6, h) * 0.02 * (1.0 - u_fog);
+        c += starField(pts, 20.0, 0.035, u_now) * smoothstep(0.1, 0.6, h) * 0.3 * (1.0 - 0.5 * u_fog);
         c = mix(c, vec3(0.05, 0.062, 0.085), u_fog * 0.6 * exp(-h * 6.0));
         c = pow(c, vec3(1.0 / 2.2)) + (hash21(pts * 2.0) - 0.5) / 128.0;
         gl_FragColor = vec4(c, 1.0);
