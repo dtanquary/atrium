@@ -339,7 +339,7 @@ final class DappledTree: Sendable {
         // And how thick its wood is against the nearest's: limbs further up the tree are thicker, and blurred as
         // they are from there, thin ones would leave nothing of a bare tree.
         let plans: [(limbs: Int, radius: ClosedRange<Double>, deep: Double, size: Double, wood: Double)] = [
-            (3, 0.08...0.2, 1.35, 1, 1), (4, 0.12...0.28, 3.0, 0.85, 2), (4, 0.15...0.35, 4.3, 0.6, 3.2),
+            (4, 0.08...0.2, 2.6, 1, 1), (3, 0.12...0.28, 3.0, 0.85, 2), (3, 0.15...0.35, 4.3, 0.6, 3.2),
         ]
         /// A bough from `from`: it forks twice, each fork shorter, thinner and off to one side, so a bare clump is
         /// branching wood and not spokes.
