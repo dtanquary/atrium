@@ -46,6 +46,10 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
              format: .choice(["Toward the Sun", "South", "South-west", "West", "North-west", "North", "North-east", "East", "South-east"])),
         Knob(key: "dappled.window", label: "Through a window", range: 0...3, standard: 0, section: "Wall",
              format: .choice(["No", "Six panes", "Arched", "Blinds"])),
+        // How much of the screen's width the window's patch of light spans (Dave, 2026-11-28: at half of it the
+        // views were too small, "the dappled light being like 75% or a setting variable").
+        Knob(key: "dappled.windowSize", label: "Window size", range: 0.4...1, standard: 0.75, section: "Wall",
+             hiddenWhen: "dappled.window", hiddenAt: 0),
         Knob(key: "dappled.tree", label: "Tree", range: 0...Double(DappledTree.kinds.count), standard: 0, section: "Tree",
              format: .choice(["A new one each launch"] + DappledTree.kinds.map(\.name))),
         // Summer unless changed: followed, the real season leaves a bare tree and no dapples for five months of the year.
@@ -68,7 +72,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         Knob(key: "dappled.previewEclipse", label: "Preview an eclipse", range: 0...1, standard: 0, section: "Preview",
              format: .toggle),
     ]
-    private enum K: Int { case surface, facing, window, tree, season, cover, twig, passing, weather, wind, time, holdHour, night, previewEclipse }
+    private enum K: Int { case surface, facing, window, windowSize, tree, season, cover, twig, passing, weather, wind, time, holdHour, night, previewEclipse }
     private static func knob(_ k: K) -> Double { knobs[k.rawValue].value }
     /// The winds Settings hold, m/s (Canopy's: Beaufort 2, 3, 5 and 6), none for the weather's own and 0 for still.
     private static let winds: [Double?] = [nil, 0, 2, 4.3, 8, 12]
@@ -106,9 +110,10 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     private let albedo = SKUniform(name: "u_albedo", texture: nil), relief = SKUniform(name: "u_relief", texture: nil)
     /// The surface's tile size in metres, the depth of its relief, and 1 where its albedo rides in its relief's alpha.
     private let surfaceShape = SKUniform(name: "u_surface", vectorFloat4: .zero)
-    /// The window the light comes through (0 none, 1 six panes, 2 arched, 3 blinds), and 1 where it lights a wall
-    /// from the wall to one side, 0 a floor from the wall past the top of the screen.
-    private let windowShape = SKUniform(name: "u_window", vectorFloat2: .zero)
+    /// The window the light comes through (0 none, 1 six panes, 2 arched, 3 blinds); 1 where it lights a wall from
+    /// the wall to one side, 0 a floor from the wall past the top of the screen; and half its width and its height,
+    /// metres.
+    private let windowShape = SKUniform(name: "u_window", vectorFloat4: .zero)
     /// What passes now and then: a falling leaf (where it is, the way it points, how wide it shows; its size, its
     /// cell of the atlas, how soft its edge and how dark its shadow) and a bird (where, its half-span as it flaps
     /// and how dark; the way it flies).
@@ -411,7 +416,11 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         // The source is in front of the wall, above the horizon, and on the window's side.
         let window = Self.window
         let lights = seen.z > 0.02 && toward.z > -0.01 && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05))
-        windowShape.vectorFloat2Value = [Float(window), surface.floor ? 0 : 1]
+        // The window is as wide as its patch of light should be on the screen, and two thirds as tall: on a floor
+        // the patch is the window's own width; on a wall it is that times the light's slant along the wall to the
+        // side, tan 50° where the wall faces the Sun.
+        let wide = Self.knob(.windowSize) * Self.wallWidth / (surface.floor ? 1 : tan(50 * .pi / 180))
+        windowShape.vectorFloat4Value = [Float(window), surface.floor ? 0 : 1, Float(wide / 2), Float(wide * 2 / 3)]
         let cosine = max(seen.z, 0)
         let fade = smoothstep(0.02, 0.12, cosine) // grazing light fades rather than stopping at an edge
         // Sunlight bounced off the ground and everything around warms the shade, most at golden hour when the sky is dim.
@@ -900,36 +909,42 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             float hidden = smoothstep(0.1, 0.8, texture2D(u_extra, fract(cs / 3.0 + vec2(0.47, 0.83))).g + u_wind.w - 0.5);
             vec3 amb = u_amb * (1.0 - 0.5 * hidden * u_wind.x * u_wind.y);
             if (u_window.x > 0.5) {
-                // Through a window 1.2 m wide: follow the ray toward the light back to the window's wall, and see if it
-                // passes through. For a floor that wall is past the top of the screen, the window's sill 0.8 m up; for
-                // a wall, it is the wall to the side the light comes from, the window 1.5 m along it. The view is
-                // centred on the patch of light, wherever the Sun puts it.
+                // Through a window (`wide` to each side of its middle, `tall`): follow the ray toward the light back to
+                // the window's wall, and see if it passes through. For a floor that wall is past the top of the screen,
+                // the window's sill 0.8 m up; for a wall, it is the wall to the side the light comes from, the window's
+                // middle 1.5 m along it or more. The view is centred on the patch of light, wherever the Sun puts it.
+                float wide = u_window.z;
+                float tall = u_window.w;
                 vec3 d = u_dir;
                 float t = 0.0;
                 vec2 a = vec2(0.0);                                  // across the window from its middle, and up from its sill
                 float lit = 1.0;
                 if (u_window.y < 0.5) {
                     if (d.y < 0.02) { d = vec3(0.0, 0.8, 0.6); lit = 0.0; }
-                    float tc = 1.2 / d.z;                            // along the ray from mid-screen to the window's middle
+                    float tc = (0.8 + 0.5 * tall) / d.z;             // along the ray from mid-screen to the window's middle
                     t = (tc * d.y - p.y) / d.y;
                     a = vec2(p.x + (t - tc) * d.x, t * d.z - 0.8);
                 } else {
                     if (abs(d.x) < 0.05) { d = vec3(-0.7, 0.3, 0.65); lit = 0.0; }
-                    float tc = 1.5 / d.z;
+                    float along = max(1.5, wide + 0.3);
+                    float tc = along / d.z;
                     t = (tc * d.x - p.x) / d.x;
-                    a = vec2(t * d.z - 1.5, p.y + (t - tc) * d.y + 0.4);
+                    a = vec2(t * d.z - along, p.y + (t - tc) * d.y + 0.5 * tall);
                 }
                 float soft = 0.0047 * t * length(d) + 0.002;        // the Sun's half-width blurs the edges by the distance
-                float inside = smoothstep(-soft, soft, 0.6 - abs(a.x)) * smoothstep(-soft, soft, a.y) * smoothstep(-soft, soft, 0.8 - a.y);
+                float inside = smoothstep(-soft, soft, wide - abs(a.x)) * smoothstep(-soft, soft, a.y) * smoothstep(-soft, soft, tall - a.y);
                 if (u_window.x < 1.5) {
                     // three panes by two, their bars 4 cm
-                    vec2 m = abs(fract(vec2(a.x / 0.4 + 0.5, a.y / 0.4)) - 0.5) * 0.4;
+                    vec2 pane = vec2(wide / 1.5, tall * 0.5);
+                    vec2 m = abs(fract(vec2(a.x / pane.x + 0.5, a.y / pane.y)) - 0.5) * pane;
                     inside *= smoothstep(0.02 - soft, 0.02 + soft, min(m.x, m.y));
                 } else if (u_window.x < 2.5) {
-                    // arched: 0.5 m to the spring of a half-round top, a bar up its middle and across the spring, two spokes
-                    vec2 b = vec2(a.x, a.y + 0.15);
-                    vec2 q = b - vec2(0.0, 0.5);
-                    float edge = b.y < 0.5 ? 0.6 - abs(b.x) : 0.6 - length(q);
+                    // arched: straight to the spring of a half-round top, a bar up its middle and across the spring, two
+                    // spokes; taller than the others by a quarter of its half-width, about the same middle
+                    float spring = wide * 0.8333;
+                    vec2 b = vec2(a.x, a.y + 0.5 * (spring + wide - tall));
+                    vec2 q = b - vec2(0.0, spring);
+                    float edge = b.y < spring ? wide - abs(b.x) : wide - length(q);
                     float bar = min(abs(b.x), abs(q.y));
                     if (q.y > 0.0) { bar = min(bar, abs(abs(q.x) - q.y) * 0.7071); }
                     inside = smoothstep(-soft, soft, edge) * smoothstep(-soft, soft, b.y) * smoothstep(0.02 - soft, 0.02 + soft, bar);
@@ -940,7 +955,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 sunlit *= inside * lit;
                 // The room is lit by the sky through the window: dimmer and warmer than outdoors, brightest where the light
                 // comes in, which is all there is under cloud. The tree's shadow from the sky doesn't reach in here.
-                float glow = smoothstep(-0.25, 0.25, 0.6 - abs(a.x)) * smoothstep(-0.3, 0.2, a.y) * smoothstep(-0.3, 0.2, 0.8 - a.y);
+                float glow = smoothstep(-0.25, 0.25, wide - abs(a.x)) * smoothstep(-0.3, 0.2, a.y) * smoothstep(-0.3, 0.2, tall - a.y);
                 amb = u_amb * vec3(1.0, 0.9, 0.78) * (0.25 + 0.9 * glow);
             }
             vec3 light = amb + u_light * sunlit * max(dot(normal, u_dir), 0.0);
