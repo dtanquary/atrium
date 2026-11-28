@@ -102,9 +102,14 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The Spaceport: 15 fps between launches, where the crawler moves 5 art pixels a second, pelicans 7, and the smoke steps 15
     /// times a second; 20 from the count to the end of the climb, and while a booster or the orbiter comes down, at
     /// up to 20 art pixels a second. Foothills, the Long Bridge and Hillside Town: 15, for far-off traffic at 7.7 and
-    /// the plane at 7. The Overlook: 20 while its pigeons wheel at up to 17, 15 once they roost. The Waterfront and
-    /// the Airport have none: near cars at 22, aircraft at up to 36.
+    /// the plane at 7. The Overlook: 20 while its pigeons wheel at up to 17, 15 once they roost. The Airport: 15 while
+    /// its aircraft stand and taxi, at 7, and none while one is at speed on the runway or in the air, at up to 36.
+    /// The Waterfront has none: near cars at 22.
     private(set) var batteryRate: Int? { didSet { batteryRateChanged(from: oldValue) } }
+    /// The ceiling on any power, mains too. Everything here moves a whole art pixel at a time, so a frame in which
+    /// nothing has stepped is the last one drawn again: 30 fps wherever `batteryRate` is 15, where the picture changes
+    /// 15 times a second at most, and 60 elsewhere, which holds a display that goes to 120.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
     private var following = false, polledAt = Date.distantPast // Settings' Follow real launches, likewise; and when the schedule was last asked
     private var flewLive = false // the last lift-off was a real launch's, for the board's LIVE
     private var liftoffAt: TimeInterval = -1000, trailFrom: SIMD2<Float>?, flew = Rocket.falcon9 // the last to lift off
@@ -311,7 +316,7 @@ final class PixelCity: SKScene, BatteryPaced {
         (trafficStrip, trafficShown, launchTexture, plume, boosters, pelicans) = (nil, [], nil, [], [], [])
         (nextCar, planeDirection, shipDirection, ship) = ([clock, clock], 0, 0, SKSpriteNode())
         city = spaceport ? .spaceport : City.menu.first { $0.rawValue == Int(knob(.view)) } ?? .waterfront
-        if !spaceport { batteryRate = [.foothills, .bridge, .hillside].contains(city) ? 15 : city == .overlook ? 20 : nil }
+        if !spaceport { (batteryRate, mainsRate) = [.foothills, .bridge, .hillside].contains(city) ? (15, 30) : (city == .overlook ? 20 : nil, 60) }
         waterRows = city == .waterfront ? Int(Float(h) * 0.21) : 0
         switch city {
         case .waterfront: ground = waterRows + quay + 26
@@ -1164,7 +1169,7 @@ final class PixelCity: SKScene, BatteryPaced {
             for node in steam { node.color = NSColor(red: CGFloat(vapour.x), green: CGFloat(vapour.y), blue: CGFloat(vapour.z), alpha: 1) }
             for light in towerLights { light.isHidden = night < 0.4 }
             for bird in flock { bird.node.isHidden = night > 0.35 } // they roost at dusk
-            batteryRate = night > 0.35 ? 15 : 20 // and leave nothing faster than the traffic
+            (batteryRate, mainsRate) = night > 0.35 ? (15, 30) : (20, 60) // and leave nothing faster than the traffic
         case .airport:
             drawAirfield(into: &px, zenith: top, horizon: horizon)
             for i in flights.indices { dress(i) }
@@ -2275,6 +2280,10 @@ final class PixelCity: SKScene, BatteryPaced {
             reflect(i, from: f.x.rounded(.down) - f.facing * Float(f.wheels), foot: Float(mirrorLine - wall) - up / 1.8, size: f.node.size,
                     turned: f.facing < 0, hidden: f.node.isHidden)
         }
+        // Only an aircraft at speed on the runway or in the air outruns 15 frames a second: one taxiing does 7 pixels
+        // a second, the apron's vans 8.
+        let fast = flights.contains { $0.onRunway && $0.speed > 15 }
+        if fast != (batteryRate == nil) { (batteryRate, mainsRate) = fast ? (nil, 60) : (15, 30) }
     }
 
     /// A new aircraft for a flight: mostly airliners, some turboprops and one wide-body at most, in a livery of our
