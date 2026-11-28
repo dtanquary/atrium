@@ -31,9 +31,9 @@ aurora|Aurora|8|AURORA_SEED=1 AURORA_TIME=1794884400 AURORA_SURGE=100 SNAPSHOT_D
 beehive|Beehive|5|SNAPSHOT_APPEARANCE=dark SNAPSHOT_DEFAULTS=beehive.day=20261120,beehive.hour=15,beehive.pace=2
 black-hole|Black Hole|2.5|SNAPSHOT_DEFAULTS=blackhole.speed=2
 canopy|Canopy|5|SNAPSHOT_DEFAULTS=canopy.seed=3,canopy.date=2026-07-15,canopy.hour=15.5,latitude=42,longitude=-88
-dappled-light|Dappled Light|4|SNAPSHOT_DEFAULTS=dappled.previewTime=1,dappled.previewHour=16.1,dappled.weather=1,dappled.seed=6 SNAPSHOT_APPEARANCE=light
+dappled-light|Dappled Light|4|SNAPSHOT_DEFAULTS=dappled.previewTime=1,dappled.previewHour=18.2,dappled.date=2026-09-26,dappled.weather=1,dappled.seed=6,dappled.tree=1,dappled.fallAt=6,dappled.birdAt=900 SNAPSHOT_APPEARANCE=light
 earth-from-orbit|Earth from Orbit|4|EARTH_AT=1794837600 SNAPSHOT_DEFAULTS=latitude=25,longitude=78,earth.previewStorm=1
-etching|Etching|4|SNAPSHOT_DEFAULTS=etching.drawn=0.6892,etching.picture=1,etching.speed=16
+etching|Etching|4|SNAPSHOT_DEFAULTS=etching.drawn=0.676,etching.picture=1,etching.speed=32
 fireflies|Fireflies|8|SNAPSHOT_DEFAULTS=fireflies.seed=2
 fish-tank|Fish Tank|4|SNAPSHOT_APPEARANCE=light SNAPSHOT_DEFAULTS=tank.seed=7
 flowing-gradient|Flowing Gradient|4|GRADIENT_SEED=2 SNAPSHOT_APPEARANCE=dark SNAPSHOT_DEFAULTS=gradient.palette=Midnight,gradient.ribbonsOn=1,gradient.previewTime=1,gradient.previewHour=15
