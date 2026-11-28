@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpriteKit
 import Testing
 @testable import Atrium
 
@@ -77,4 +78,39 @@ import Testing
         let south = DappledLight(size: CGSize(width: 320, height: 200)).from.z
         #expect(south < 0.4, "facing south: the cosine of the slant is \(south)")
     }
+}
+
+/// A shade asked for by a scene on the desktop is made on another thread and handed over: nothing comes back at
+/// once, `landed` is posted when it's made, and it is there for whoever takes it as that is posted (it is let go
+/// if nobody does).
+@MainActor @Test func dappledLightShadeLands() async throws {
+    @MainActor final class Taken { var made: DappledShade.Made? }
+    let light = DappledShade.Light(kind: 1, cover: 0.37, radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0]), taken = Taken()
+    let watch = NotificationCenter.default.addObserver(forName: DappledShade.landed, object: nil, queue: nil) { _ in
+        MainActor.assumeIsolated { taken.made = taken.made ?? DappledShade.shade(for: light, waiting: false) }
+    }
+    defer { NotificationCenter.default.removeObserver(watch) }
+    #expect(DappledShade.shade(for: light, waiting: false) == nil)
+    for _ in 0..<600 where taken.made == nil { try await Task.sleep(for: .milliseconds(50)) }
+    let made = try #require(taken.made)
+    #expect(made.key == light.key && made.tree.kind == 1 && made.canopy.size().width == CGFloat(DappledTree.texels))
+}
+
+/// On a screen, where nothing waits for it, the scene starts on its bare wall and takes its tree's shade when it
+/// lands: within a few seconds of being shown in a view, it is dressed.
+@MainActor @Test func dappledLightDressesInAView() async throws {
+    let settings: [String: Double] = ["dappled.cover": 0.41, "dappled.previewTime": 1, "dappled.previewHour": 15, "dappled.weather": 1]
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    let size = CGSize(width: 480, height: 300)
+    let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 40, y: 40), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+    let view = SKView(frame: CGRect(origin: .zero, size: size))
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let scene = DappledLight(size: size)
+    view.presentScene(scene)
+    #expect(!scene.dressed)
+    for _ in 0..<300 where !scene.dressed { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(scene.dressed)
 }
