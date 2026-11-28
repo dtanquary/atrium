@@ -47,6 +47,57 @@ import Testing
     with(["city.place": 1, "city.previewTime": 1, "city.previewHour": 12]) { #expect(PixelCity(size: CGSize(width: 800, height: 500)).lightOnWater == 0) }
 }
 
+/// The Waterfront's ferry comes and goes: over ten minutes it is out for some of the time and away for some.
+@MainActor @Test func pixelCityFerryCrosses() {
+    with(["city.place": 0, "city.previewTime": 1, "city.previewHour": 12]) {
+        let scene = PixelCity(size: CGSize(width: 800, height: 500))
+        var out = Set<Bool>()
+        for step in 0..<6000 { // a tenth of a second at a time
+            scene.update(Double(step) / 10)
+            out.insert(scene.shipOut)
+        }
+        #expect(out == [true, false])
+    }
+}
+
+/// Meteors fall in the dark and not by day: over twenty minutes at one in the morning there is at least one, and
+/// at noon none.
+@MainActor @Test func pixelCityMeteorsFallAtNight() {
+    for (hour, some) in [(1.0, true), (12, false)] {
+        with(["city.place": 0, "city.previewTime": 1, "city.previewHour": hour]) {
+            let scene = PixelCity(size: CGSize(width: 800, height: 500))
+            for step in 0..<12_000 { scene.update(Double(step) / 10) }
+            #expect((scene.meteors > 0) == some, "\(scene.meteors) at \(hour)")
+        }
+    }
+}
+
+/// Hillside Town's lighthouse shows its beams after dark and not by day.
+@MainActor @Test func pixelCityLighthouseSweepsAtNight() {
+    for (hour, lit) in [(22.0, true), (12, false)] {
+        with(["city.place": 3, "city.previewTime": 1, "city.previewHour": hour]) {
+            let scene = PixelCity(size: CGSize(width: 800, height: 500))
+            for step in 0..<50 { scene.update(Double(step) / 10) }
+            #expect(scene.beamOut == lit)
+        }
+    }
+}
+
+/// Settings' Traffic sets how busy the road is: at 3× the Waterfront has more than twice the cars out that it has at
+/// a quarter, counted over five minutes of a noon.
+@MainActor @Test func pixelCityTrafficFollowsItsSetting() {
+    let out = [0.25, 3].map { traffic -> Int in
+        with(["city.place": 0, "city.previewTime": 1, "city.previewHour": 12, "city.traffic": traffic]) {
+            let scene = PixelCity(size: CGSize(width: 800, height: 500))
+            return (0..<3000).reduce(0) { total, step in
+                scene.update(Double(step) / 10)
+                return total + scene.carsOut
+            }
+        }
+    }
+    #expect(out[1] > out[0] * 2, "\(out)")
+}
+
 /// Pixel City lays itself out again when Settings picks another city: every one must build, and going back to the
 /// first must leave nothing of the others behind.
 @MainActor @Test func pixelCitySwitchesCity() {

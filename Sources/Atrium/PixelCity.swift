@@ -16,6 +16,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case view, shuffle, shuffleMinutes, looking, flightsDay, flightsNight, wind, launches
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
         case vulcan, newGlenn, electron, ariane6, live
+        case traffic
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -25,6 +26,7 @@ final class PixelCity: SKScene, BatteryPaced {
         (.shuffleMinutes, Knob(key: "city.shuffleMinutes", label: "Move every", range: 1...60, standard: 10, section: "City", format: .minutes,
                                shownWhen: "city.shuffle")),
         (.looking, Knob(key: "city.looking", label: "Looking", range: 0...8, standard: 0, section: "City", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
+        (.traffic, Knob(key: "city.traffic", label: "Traffic", range: 0.25...3, standard: 1, section: "City", format: .times)),
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
@@ -98,6 +100,7 @@ final class PixelCity: SKScene, BatteryPaced {
     // the layer they are painted into, which the lagoon mirrors; and the figures on the countdown clock.
     private var pad = Pad(), boosters: [Booster] = [], crane = Crane(), plume: [Puff] = []
     private var pace = 1.0 // Settings' Launches, as of the last repaint: reading a setting costs too much to do every frame
+    private var busy = 1.0 // Settings' Traffic, likewise: how many cars and walkers are out for the hour
     /// The ceiling on battery, set by the fastest thing on show, which should move no more than an art pixel a frame.
     /// The Spaceport: 15 fps between launches, where the crawler moves 5 art pixels a second, pelicans 7, and the smoke steps 15
     /// times a second; 20 from the count to the end of the climb, and while a booster or the orbiter comes down, at
@@ -180,6 +183,16 @@ final class PixelCity: SKScene, BatteryPaced {
     private var nextPlane = TimeInterval.random(in: 3...25)
     private var planeX: Float = 0, planeDirection: Float = 0
     private var ship = SKSpriteNode(), shipX: Float = 0, shipDirection: Float = 0, nextShip = TimeInterval.random(in: 20...90)
+    var shipOut: Bool { !ship.isHidden } // for the tests
+    // A shooting star: when the one in flight began (or -1), where from and which way; when the next is due, and how
+    // long the wait is tonight, shorter on the nights of the year's showers.
+    private var meteor = SKSpriteNode(), meteorAt: TimeInterval = -1, meteorFrom = SIMD2<Float>.zero, meteorWay: Float = 1
+    private var nextMeteor = TimeInterval.random(in: 20...200), meteorEvery = 240.0
+    private(set) var meteors = 0 // how many have fallen, for the tests
+    // Hillside Town's lighthouse: its two beams, the pictures of them at each length they show as the lantern turns,
+    // and which is up.
+    private var beam = SKSpriteNode(), beamLooks: [SKTexture] = [], beamLook = -1
+    var beamOut: Bool { !beam.isHidden && beam.texture != nil } // for the tests
 
     override convenience init(size: CGSize) { self.init(size: size, spaceport: false) }
 
@@ -315,6 +328,7 @@ final class PixelCity: SKScene, BatteryPaced {
         (plane, planeLights, beacon, mirrored, waterTints, mirrors, glitter) = (SKSpriteNode(), SKNode(), SKNode(), [], [], [], [])
         (trafficStrip, trafficShown, launchTexture, plume, boosters, pelicans) = (nil, [], nil, [], [], [])
         (nextCar, planeDirection, shipDirection, ship) = ([clock, clock], 0, 0, SKSpriteNode())
+        (meteor, meteorAt, beam, beamLooks, beamLook) = (SKSpriteNode(), -1, SKSpriteNode(), [], -1)
         city = spaceport ? .spaceport : City.menu.first { $0.rawValue == Int(knob(.view)) } ?? .waterfront
         if !spaceport { (batteryRate, mainsRate) = [.foothills, .bridge, .hillside].contains(city) ? (15, 30) : (city == .overlook ? 20 : nil, 60) }
         waterRows = city == .waterfront ? Int(Float(h) * 0.21) : 0
@@ -355,7 +369,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case .spaceport: tower = layOutSpaceport(&rng)
         }
         skyBase = crest.min() ?? ground
-        beacon.position = CGPoint(x: tower.x, y: tower.y)
+        beacon.position = CGPoint(x: CGFloat(tower.x) + 0.5, y: CGFloat(tower.y) + 0.5) // its lamp on that pixel, not astride four
         // A red aircraft light on a mast; on Hillside Town's lighthouse a white flash; on the Airport's tower the
         // beacon of a civil airfield, white and green by turns, 27 flashes a minute.
         let white = NSColor(red: 1, green: 0.96, blue: 0.8, alpha: 1), red = NSColor(red: 1, green: 0.25, blue: 0.2, alpha: 1)
@@ -364,11 +378,26 @@ final class PixelCity: SKScene, BatteryPaced {
         beacon.addChild(halo)
         beacon.addChild(lamp)
         beacon.zPosition = city == .spaceport ? 4.4 : 5 // behind the Spaceport's smoke, which hides the tower it stands on
-        beacon.run(.repeatForever(.sequence(flashes.flatMap { flash in
-            [.run { (halo.color, lamp.color) = (flash.withAlphaComponent(0.3), flash) }, .fadeAlpha(to: 1, duration: 0), .wait(forDuration: 0.25),
-             .fadeAlpha(to: 0.15, duration: 0), .wait(forDuration: flashes.count > 1 ? 1.95 : 1.25)]
-        })))
+        if city == .hillside { // the lighthouse's lantern turns: `update` flashes it as each beam swings past us
+            (halo.color, lamp.color) = (white.withAlphaComponent(0.3), white)
+        } else {
+            beacon.run(.repeatForever(.sequence(flashes.flatMap { flash in
+                [.run { (halo.color, lamp.color) = (flash.withAlphaComponent(0.3), flash) }, .fadeAlpha(to: 1, duration: 0), .wait(forDuration: 0.25),
+                 .fadeAlpha(to: 0.15, duration: 0), .wait(forDuration: flashes.count > 1 ? 1.95 : 1.25)]
+            })))
+        }
         canvas.addChild(beacon)
+
+        // A shooting star now and then after dark: a streak twelve pixels long that falls two along for each one down,
+        // its head at the lower end, behind the clouds.
+        var streak = Pixels(12, 6)
+        for i in 0..<6 { streak.fill(i * 2, 5 - i, 2, 1, rgb(255, 250, 236), [0.12, 0.2, 0.32, 0.5, 0.75, 1][i]) }
+        meteor.texture = streak.texture()
+        meteor.size = CGSize(width: 12, height: 6)
+        meteor.anchorPoint = CGPoint(x: 1, y: 0) // its head
+        meteor.zPosition = 0.5
+        meteor.isHidden = true
+        canvas.addChild(meteor)
 
         // Three rows of cloud, far to near: small flat ones low over the horizon, middling ones, and two big heaps
         // high up, each row drifting faster than the one behind it, so they slide past each other. A row keeps its
@@ -404,7 +433,7 @@ final class PixelCity: SKScene, BatteryPaced {
             : far ? [ground - 16, ground - 14] : [streetBase + 5, streetBase + 13]
         for lane in 0...1 {
             // The town's lanes are too steep for traffic, and an apron has a few vans and tugs, not a road's worth.
-            for _ in 0..<(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 6) {
+            for _ in 0..<(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 8) {
                 let node = SKSpriteNode()
                 node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 node.position.y = CGFloat(lanes[lane])
@@ -465,10 +494,14 @@ final class PixelCity: SKScene, BatteryPaced {
             steelwork.position.y = CGFloat(footings)
             steelwork.zPosition = 2.6 // over the water it stands in
             canvas.addChild(steelwork)
-            // A freighter crosses the bay in front of the bridge now and then.
+        }
+        if city == .bridge || city == .waterfront {
+            // A freighter crosses the bay in front of the bridge now and then, and a ferry the Waterfront's water, in
+            // front of the city's image and clear of the Dock.
+            let rows = city == .bridge ? freighter : ferry
             ship.anchorPoint = CGPoint(x: 0.5, y: 0)
-            ship.size = CGSize(width: freighter[0].count, height: freighter.count)
-            ship.position.y = CGFloat(ground - 36)
+            ship.size = CGSize(width: rows[0].count, height: rows.count)
+            ship.position.y = CGFloat(city == .bridge ? ground - 36 : waterRows - 19)
             ship.zPosition = 3
             ship.isHidden = true
             canvas.addChild(ship)
@@ -645,7 +678,7 @@ final class PixelCity: SKScene, BatteryPaced {
     }
 
     /// Hillside Town: houses terraced up a hill that rises to the left from a harbour, a church at the top, and the
-    /// open sea to the right beyond a breakwater. Returns the lighthouse's lantern, for the beacon.
+    /// open sea to the right beyond a breakwater. Returns the lighthouse's lantern, for the beacon and its beams.
     private func layOutHillside(_ rng: inout SeededRandom) -> (x: Int, y: Int) {
         rng = SeededRandom(state: 2063)
         downtown = 0.25
@@ -690,7 +723,28 @@ final class PixelCity: SKScene, BatteryPaced {
             canvas.addChild(node)
             boats.append((node, rows, [rgb(232, 232, 224), rgb(60, 110, 150), rgb(170, 60, 52), rgb(50, 120, 100)][i % 4]))
         }
-        return (w * 84 / 100 + 2, quayTop + 28)
+        // The lighthouse's two beams at each length they show as the lantern turns: a shaft of warm light either side
+        // of it, one pixel thick and fading in four flat steps, with a fainter pixel above and below along its outer
+        // two thirds. Longest when they point across the screen, a stub when one points at us. (A wedge that widened
+        // to seven pixels, the first try, read as a grey dumbbell on the lantern.)
+        beamLooks = (1...16).map { k in
+            let reach = k * 4
+            var px = Pixels(reach * 2 + 1, 3)
+            for dx in 1...reach {
+                let a: Float = [0.42, 0.3, 0.2, 0.1][min(dx * 4 / reach, 3)]
+                for x in [reach - dx, reach + dx] {
+                    px.plot(x, 1, rgb(255, 238, 176), a)
+                    if dx * 3 > reach { for y in [0, 2] { px.plot(x, y, rgb(255, 238, 176), a * 0.35) } }
+                }
+            }
+            return px.texture()
+        }
+        beam.position = CGPoint(x: CGFloat(w * 84 / 100 + 2) + 0.5, y: CGFloat(quayTop + 25) + 0.5)
+        beam.zPosition = 4.9
+        beam.blendMode = .add // light in the air, which the stars show through
+        beam.isHidden = true
+        canvas.addChild(beam)
+        return (w * 84 / 100 + 2, quayTop + 25) // the middle of the lantern
     }
 
     /// The Overlook: a far skyline on the horizon, and below it five bands of buildings seen from above, each a front
@@ -885,9 +939,9 @@ final class PixelCity: SKScene, BatteryPaced {
         waterTints = [SKUniform(name: "u_deep", vectorFloat3: .zero), SKUniform(name: "u_glint", vectorFloat3: .zero)]
         glitter = [SKUniform(name: "u_glitter", vectorFloat4: .zero), SKUniform(name: "u_glitterColour", vectorFloat3: .zero),
                    SKUniform(name: "u_discs", vectorFloat4: [-99, -99, -99, -99])]
-        // Aircraft or boats first, each at its own place in the list; then the freighter, or the layer everything
-        // at the Spaceport moves in; then the traffic's strip; last, and so behind them all, the Long Bridge itself.
-        let things = flights.count + boats.count + (city == .bridge || city == .spaceport ? 1 : 0) + (cars.isEmpty ? 0 : 1) + (city == .bridge ? 1 : 0)
+        // Aircraft or boats first, each at its own place in the list; then the freighter or the ferry, or the layer
+        // everything at the Spaceport moves in; then the traffic's strip; last, and so behind them all, the Long Bridge.
+        let things = flights.count + boats.count + ([.bridge, .spaceport, .waterfront].contains(city) ? 1 : 0) + (cars.isEmpty ? 0 : 1) + (city == .bridge ? 1 : 0)
         mirrors = (0..<things).map { (SKUniform(name: "u_thing\($0)", texture: nil), SKUniform(name: "u_place\($0)", vectorFloat4: [-999, 0, 1, 1])) }
         if let layer = launchTexture { // it stands on the shore, so it mirrors about the waterline
             mirrors[0].picture.textureValue = layer
@@ -1012,6 +1066,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func redraw() {
         redrawnAt = Date()
         if spaceport { (pace, following) = (knob(.launches), knob(.live) > 0.5) } // a change in Settings repaints, so it still shows at once
+        else { busy = knob(.traffic) }
         let now = now
         let spot = Location.shared.coordinate
         // The Sun, the Moon and the stars where they really are (`Sky`), and how much of the Moon is lit.
@@ -1092,6 +1147,23 @@ final class PixelCity: SKScene, BatteryPaced {
             }
         }
 
+        // The planets where they stand tonight, steady and as bright as the brightest stars: Venus and Jupiter out
+        // from early dusk with a cross of glare, low over the skyline or not; Mars, Saturn and Mercury with the stars.
+        let planets: [(Sky.Planet, RGB, Float, Bool)] = [(.venus, rgb(255, 252, 238), 1, true), (.jupiter, rgb(255, 242, 216), 0.95, true),
+                                                         (.mars, rgb(255, 176, 124), 0.9, false), (.saturn, rgb(248, 230, 176), 0.85, false),
+                                                         (.mercury, rgb(240, 228, 214), 0.7, false)]
+        for (planet, colour, brightness, bright) in planets {
+            let at = seen(Sky.planet(planet, jd)), out = bright ? smoothstep(-1.5, -7, el) : starlight
+            guard at.elevation > 0, out > 0 else { continue }
+            let p = place(at, over: skyBase)
+            let clear = max(smoothstep(0.1, 0.6, Float(p.y - skyBase) / Float(h - skyBase)) * 0.8, bright ? 0.7 : 0.35)
+            px.plot(p.x, p.y, colour, out * brightness * clear)
+            if bright { for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] { px.plot(p.x + dx, p.y + dy, colour, out * brightness * clear * 0.4) } }
+        }
+        // A meteor about every four minutes, and more often on the nights of the year's showers (Night Sky's table of
+        // them): every 40 s at the Geminids' peak.
+        meteorEvery = 240 / (1 + NightSky.showers.reduce(0) { $0 + NightSky.hourly($1, sunLongitude: Sky.sunLongitude(jd)) } / 30)
+
         let moonSpot = place(moon)
         if moon.elevation > -3 {
             drawMoon(into: &px, at: moonSpot, lit: moonLit, right: Self.litOnRight(sun: sun.azimuth, moon: moon.azimuth),
@@ -1145,6 +1217,8 @@ final class PixelCity: SKScene, BatteryPaced {
         case .waterfront:
             drawStreet(into: &px)
             drawQuay(into: &px)
+            ship.texture = afloat(ferry, hull: rgb(38, 76, 92), dark: night > 0.5)
+            mirrors.first?.picture.textureValue = ship.texture
         case .foothills: drawPlain(into: &px, horizons: horizons)
         case .bridge:
             // The bridge goes in a picture of its own: the water mirrors it from its footings, and the far shore
@@ -1158,6 +1232,7 @@ final class PixelCity: SKScene, BatteryPaced {
             mirrors.first?.picture.textureValue = ship.texture
         case .hillside:
             drawHarbour(into: &px)
+            (beam.isHidden, beam.alpha) = (night < 0.3, CGFloat(min(1, night * 1.4))) // the beams show in the dark
             for (i, boat) in boats.enumerated() {
                 boat.node.texture = afloat(boat.rows, hull: boat.hull, dark: night > 0.5)
                 mirrors[i].picture.textureValue = boat.node.texture
@@ -1553,7 +1628,7 @@ final class PixelCity: SKScene, BatteryPaced {
         return art(rows, [
             "H": hull * dim, "h": pointwiseMin(hull * 1.25 + 0.06, .one) * dim, "r": rgb(150, 52, 46) * dim,
             "W": rgb(226, 226, 218) * dim, "c": rgb(232, 230, 220) * dim, "s": rgb(240, 234, 214) * dim, "m": rgb(120, 124, 130) * dim,
-            "a": rgb(172, 86, 62) * dim, "b": rgb(62, 130, 140) * dim, "d": rgb(196, 160, 72) * dim,
+            "a": rgb(172, 86, 62) * dim, "b": rgb(62, 130, 140) * dim, "d": rgb(196, 160, 72) * dim, "f": rgb(204, 78, 56) * dim,
             "w": dark ? rgb(255, 220, 140) : rgb(70, 90, 110), "l": dark ? rgb(255, 250, 230) : rgb(120, 124, 130),
         ])
     }
@@ -2111,20 +2186,41 @@ final class PixelCity: SKScene, BatteryPaced {
             let shade = CGFloat(0.5 + 0.5 * sin(turn + 0.8)) * CGFloat(1 - night)
             bird.node.color = NSColor(white: 0.2 + 0.6 * shade, alpha: 1)
         }
-        if city == .bridge {
+        if city == .bridge || city == .waterfront { // the freighter, far off at 2.2 pixels a second, or the ferry, nearer at 4.5
+            let off = Float(ship.size.width) / 2 + 5 // its middle, once all of it is out of sight
             if shipDirection == 0, clock >= nextShip {
                 shipDirection = Bool.random() ? 1 : -1
-                shipX = shipDirection > 0 ? -20 : Float(w + 20)
+                shipX = shipDirection > 0 ? -off : Float(w) + off
                 ship.xScale = CGFloat(shipDirection)
                 ship.isHidden = false
             }
-            shipX += shipDirection * 2.2 * dt
+            shipX += shipDirection * (city == .bridge ? 2.2 : 4.5) * dt
             ship.position.x = CGFloat(shipX.rounded(.down))
             reflect(0, from: shipX.rounded(.down) - shipDirection * Float(ship.size.width) / 2, foot: Float(ship.position.y), size: ship.size,
                     turned: shipDirection < 0, hidden: shipDirection == 0)
-            if shipDirection != 0, shipX < -22 || shipX > Float(w + 22) {
+            if shipDirection != 0, shipX < -off - 2 || shipX > Float(w) + off + 2 {
                 (shipDirection, ship.isHidden) = (0, true)
-                nextShip = clock + .random(in: 90...240)
+                nextShip = clock + (city == .bridge ? .random(in: 90...240) : .random(in: 150...330))
+            }
+        }
+        if city == .hillside { // the lantern turns once in eight seconds, with two beams: one swings past us every four
+            let turn = clock * .pi / 4, look = Int(abs(cos(turn)) * 15.99), flash: CGFloat = abs(sin(turn)) > 0.985 ? 1 : 0.15
+            if beacon.alpha != flash { beacon.alpha = flash }
+            if look != beamLook, !beam.isHidden { (beamLook, beam.texture, beam.size) = (look, beamLooks[look], beamLooks[look].size()) }
+        }
+        // A meteor falls 80 pixels a second for six tenths of one, fading over the last of it; the next comes after
+        // tonight's wait, half as long again or half as short.
+        if meteorAt >= 0 {
+            let t = Float(clock - meteorAt), along = (t * 80).rounded(.down)
+            meteor.position = CGPoint(x: CGFloat(meteorFrom.x + meteorWay * along), y: CGFloat(meteorFrom.y - (along / 2).rounded(.down)))
+            meteor.alpha = CGFloat(min(1, (0.6 - t) * 5))
+            if t >= 0.6 { (meteorAt, meteor.isHidden) = (-1, true) }
+        } else if clock >= nextMeteor {
+            nextMeteor = clock + meteorEvery * .random(in: 0.5...1.5)
+            if night > 0.9 { // only in the dark
+                (meteorAt, meteorWay, meteors) = (clock, Bool.random() ? 1 : -1, meteors + 1)
+                meteorFrom = SIMD2(.random(in: Float(w) * 0.1...Float(w) * 0.9), Float(skyBase) + Float(h - skyBase) * .random(in: 0.5...0.95))
+                (meteor.xScale, meteor.isHidden) = (CGFloat(meteorWay), false)
             }
         }
         if city == .airport { fly(dt) }
@@ -2151,7 +2247,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func walk(_ dt: Float) {
         guard !walkers.isEmpty else { return }
         var out = walkers.filter { !$0.node.isHidden }.count
-        let wanted = Int((Float(traffic) * Float(walkers.count)).rounded())
+        let wanted = min(walkers.count, Int((Float(traffic * busy) * Float(walkers.count)).rounded()))
         for i in walkers.indices {
             if walkers[i].node.isHidden {
                 guard out < wanted, clock >= walkers[i].due else { continue }
@@ -2193,7 +2289,7 @@ final class PixelCity: SKScene, BatteryPaced {
         cars[i].beam.position = CGPoint(x: CGFloat(look.length) / 2 - 1, y: -1)
         cars[i].node.position.x = CGFloat(x.rounded(.down))
         cars[i].node.isHidden = false
-        nextCar[lane] = clock + .random(in: 1.5...6) / traffic * (city == .airport ? 6 : 1)
+        nextCar[lane] = clock + .random(in: 1.5...6) / (traffic * busy) * (city == .airport ? 6 : 1)
     }
 
     // MARK: - The Airport's aircraft
@@ -4042,6 +4138,21 @@ private let freighter = [
     "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     ".HHHHHHHHHHHHHHHHHHHHHHHHHHHH.",
     "..rrrrrrrrrrrrrrrrrrrrrrrrrr..",
+]
+
+// The Waterfront's ferry: a deck house (W) with windows (w) under a wheelhouse, a funnel (f) and a mast.
+private let ferry = [
+    "....................l.......................",
+    "................ff..m.......................",
+    "............WWWWffWWWWWWWWWWWW..............",
+    "............WwWwffwWwWwWwWwWwW..............",
+    "......cccccccccccccccccccccccccccccccc......",
+    "......WwwWwwWwwWwwWwwWwwWwwWwwWwwWwwWW......",
+    "......WwwWwwWwwWwwWwwWwwWwwWwwWwwWwwWW......",
+    "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+    ".HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH.",
+    "..HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH..",
+    "...rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr...",
 ]
 
 private let fishingBoat = [
