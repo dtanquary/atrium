@@ -12,9 +12,12 @@ import SwiftUI
 /// release and, if there is one, opens Settings → Software Update to offer it, once for each release and behind the app
 /// in front, so it never pulls anyone out of what they're doing. Installing fetches only the files this copy lacks,
 /// each from its place in the release's disk image, builds the new app from them and this copy's own, checks it's
-/// intact and signed by the same developer as this one, puts it in place of this one and relaunches. If any of that
-/// fails, short of being cancelled, it downloads the whole disk image instead. Only a Developer ID build updates itself: one from build.sh is
-/// ad-hoc signed, and updates with git pull. docs/updates.md has the reasons and what was measured.
+/// intact and signed by the same developer as this one, puts it in place of this one and relaunches. If building it
+/// fails, short of being cancelled, it downloads the whole disk image instead. Where this copy's folder isn't the
+/// user's to change (a standard account, an app in /Applications), macOS asks for an administrator's name and
+/// password for the last step, and the built update is kept until it's in place, so asking again fetches nothing.
+/// Only a Developer ID build updates itself: one from build.sh is ad-hoc signed, and updates with git pull.
+/// docs/updates.md has the reasons and what was measured.
 @MainActor @Observable final class Updater {
     static let shared = Updater()
     static let automatic = Knob(key: "update.automatic", label: "Check for updates automatically", range: 0...1, standard: 1, format: .toggle)
@@ -48,6 +51,14 @@ import SwiftUI
     private(set) var patch: Task<Void, Never>?
     private(set) var fetched = 0
     private(set) var lacking = 0
+    /// The update built and checked, kept until it's in place: when nobody gives an administrator's password, the
+    /// next try asks again without fetching it again.
+    private var staged: (release: Release, app: URL)?
+    /// Whether putting an update in place takes an administrator: this copy's folder isn't the user's to change, or
+    /// this copy isn't (one that root or another account installed).
+    let locked = [Bundle.main.bundleURL, Bundle.main.bundleURL.deletingLastPathComponent()].contains { !FileManager.default.isWritableFile(atPath: $0.path) }
+    /// What an update's temporary folder is named by, in the user's temporary folder.
+    nonisolated private static let staging = "Atrium update "
     /// How much of the update has arrived, and of how much: the files this copy lacks, or the whole disk image.
     var progress: (done: Int64, of: Int64) {
         download.map { ($0.countOfBytesReceived, $0.countOfBytesExpectedToReceive) } ?? (Int64(fetched), Int64(lacking))
@@ -83,60 +94,76 @@ import SwiftUI
         }
     }
 
-    /// Installs the release and relaunches. Where the release lists its files, only those this copy lacks are fetched
-    /// and the new app is built from them and this copy's own (`rebuild`); without a list, or if that fails for any
-    /// reason but being cancelled, the whole disk image is downloaded.
+    /// Installs the release and relaunches: builds its app (`stage`), unless the one built for it is still here, and
+    /// puts it in place of this one (`put`). Cancelling, or giving no administrator's password where one is asked for,
+    /// goes back to offering the update, with what was built kept; any other failure deletes it.
     func install() {
         guard let release, download == nil, patch == nil else { return }
-        state = .downloading
-        guard let files = release.files else { return downloadImage(release) }
-        (fetched, lacking) = (0, 0)
         patch = Task {
             defer { patch = nil }
             do {
-                try await Self.rebuild(from: release.dmg, listed: files) { done, of in
-                    Task { @MainActor in (Updater.shared.fetched, Updater.shared.lacking) = (done, of) }
+                if staged?.release != release || !FileManager.default.fileExists(atPath: staged!.app.path) { // macOS clears old temporary files
+                    discard()
+                    state = .downloading
+                    staged = (release, try await stage(release))
                 }
+                try Task.checkCancellation()
+                state = .installing
+                try await Self.put(staged!.app)
+                discard()
                 relaunch()
             } catch {
-                guard !Task.isCancelled else { return state = .available }
-                Self.log.notice("Updating file by file failed, so downloading the disk image: \(error.localizedDescription, privacy: .public)")
-                downloadImage(release)
+                if error is Unauthorized || Task.isCancelled { return state = .available }
+                discard()
+                state = .failed(error.localizedDescription)
             }
         }
     }
 
-    /// Downloads the release's whole disk image, installs the app in it, and relaunches.
-    private func downloadImage(_ release: Release) {
-        let task = URLSession.shared.downloadTask(with: release.dmg) { @Sendable file, response, error in
-            let problem: String? // nil once installed, empty if cancelled
+    /// The release's app, built in a temporary folder and passed by `verify`. Where the release lists its files, only
+    /// those this copy lacks are fetched and the app is built from them and this copy's own (`rebuild`); without a
+    /// list, or if that fails for any reason but being cancelled, the whole disk image is downloaded (`unpack`).
+    private func stage(_ release: Release) async throws -> URL {
+        if let files = release.files {
+            (fetched, lacking) = (0, 0)
             do {
-                guard let file, (response as? HTTPURLResponse)?.statusCode == 200 else { throw error ?? URLError(.badServerResponse) }
-                Task { @MainActor in if Updater.shared.state == .downloading { Updater.shared.state = .installing } }
-                try Updater.swap(in: file)
-                problem = nil
+                return try await Self.rebuild(from: release.dmg, listed: files) { done, of in
+                    Task { @MainActor in (Updater.shared.fetched, Updater.shared.lacking) = (done, of) }
+                }
             } catch {
-                problem = (error as? URLError)?.code == .cancelled ? "" : error.localizedDescription
+                try Task.checkCancellation()
+                Self.log.notice("Updating file by file failed, so downloading the disk image: \(error.localizedDescription, privacy: .public)")
             }
-            Task { @MainActor in Updater.shared.finished(problem) }
         }
-        download = task
-        task.resume()
+        defer { download = nil }
+        return try await withCheckedThrowingContinuation { done in
+            let task = URLSession.shared.downloadTask(with: release.dmg) { @Sendable file, response, error in
+                done.resume(with: Result {
+                    guard let file, (response as? HTTPURLResponse)?.statusCode == 200 else { throw error ?? URLError(.badServerResponse) }
+                    Task { @MainActor in if Updater.shared.state == .downloading { Updater.shared.state = .installing } }
+                    return try Updater.unpack(file)
+                })
+            }
+            download = task
+            task.resume()
+        }
+    }
+
+    /// Forgets the update that was built and deletes it, with any that an earlier run left behind: one that quit
+    /// while an administrator was being asked for. So there is never more than one.
+    private func discard() {
+        staged = nil
+        let files = FileManager.default
+        for item in (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where item.lastPathComponent.hasPrefix(Self.staging) {
+            try? files.removeItem(at: item)
+        }
     }
 
     /// Stops the download.
     func cancel() {
         download?.cancel()
         patch?.cancel()
-    }
-
-    private func finished(_ problem: String?) {
-        download = nil
-        switch problem {
-        case nil: relaunch()
-        case ""?: state = .available
-        case let problem?: state = .failed(problem)
-        }
     }
 
     /// Opens this app's path again once this copy has quit, and quits, so the update takes over. It exits rather than
@@ -283,41 +310,123 @@ import SwiftUI
         return (data, response.url ?? image)
     }
 
-    /// Updates this copy file by file from the disk image at `image` and its list at `files`, as `build` does.
-    nonisolated static func rebuild(from image: URL, listed files: URL, progress: @Sendable (Int, Int) -> Void) async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Atrium update \(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+    /// Builds the update of this copy file by file, from the disk image at `image` and its list at `files`, as
+    /// `build` does, in a temporary folder of its own: the app, passed by `verify`.
+    nonisolated static func rebuild(from image: URL, listed files: URL, progress: @Sendable (Int, Int) -> Void) async throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: staging + UUID().uuidString)
         let app = folder.appending(path: "Atrium.app")
-        try await build(app, from: image, listed: files, on: Bundle.main.bundleURL, progress: progress)
-        try Task.checkCancellation()
-        try put(app)
+        do {
+            try await build(app, from: image, listed: files, on: Bundle.main.bundleURL, progress: progress)
+            _ = try verify(app)
+            return app
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 
     nonisolated private static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-    /// Puts the app in the disk image `dmg` in place of this one, as `put` does.
-    nonisolated static func swap(in dmg: URL) throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Atrium update \(UUID().uuidString)")
+    /// Copies the app out of the disk image `dmg`, into a temporary folder of its own: the app, passed by `verify`.
+    nonisolated static func unpack(_ dmg: URL) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: staging + UUID().uuidString)
         let image = folder.appending(path: "Atrium.dmg"), volume = folder.appending(path: "Volume"), app = folder.appending(path: "Atrium.app")
-        try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.moveItem(at: dmg, to: image)
-        try run("/usr/sbin/diskutil", "image", "attach", "--readOnly", "--nobrowse", "--mountPoint", volume.path, image.path)
-        defer { try? run("/usr/sbin/diskutil", "eject", volume.path) }
-        try run("/usr/bin/ditto", volume.appending(path: "Atrium.app").path, app.path)
-        try put(app)
+        do {
+            try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: dmg, to: image)
+            try run("/usr/sbin/diskutil", "image", "attach", "--readOnly", "--nobrowse", "--mountPoint", volume.path, image.path)
+            defer {
+                try? run("/usr/sbin/diskutil", "eject", volume.path)
+                try? FileManager.default.removeItem(at: image)
+            }
+            try run("/usr/bin/ditto", volume.appending(path: "Atrium.app").path, app.path)
+            _ = try verify(app)
+            return app
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 
-    /// Puts the app at `app` in place of this one, if it's intact, signed as this one is, able to run and no older.
-    /// The signature vouches for the developer and every file's bytes, but not for the executable's permission to run
-    /// (an app without it passes, and never opens again), nor for which version it is: an old one is signed just as well.
-    nonisolated static func put(_ app: URL) throws {
+    /// The version of the app at `app`, if it may take this one's place: intact, signed as this one is, able to run
+    /// and no older. The signature vouches for the developer and every file's bytes, but not for the executable's
+    /// permission to run (an app without it passes, and never opens again), nor for which version it is: an old one
+    /// is signed just as well.
+    nonisolated static func verify(_ app: URL) throws -> String {
         guard let requirement = requirement(), signed(app, meets: requirement) else { throw Failure("The update isn't signed by Atrium's developer.") }
         guard let binary = Bundle(url: app)?.executableURL, FileManager.default.isExecutableFile(atPath: binary.path) else { throw Failure("The update can't be opened.") }
         guard let new = NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CFBundleShortVersionString"] as? String,
               new.compare(version, options: .numeric) != .orderedAscending else { throw Failure("The update is older than this version.") }
-        _ = try FileManager.default.replaceItemAt(Bundle.main.bundleURL, withItemAt: app)
+        return new
     }
+
+    /// Puts the app at `app` in place of this one, if `verify` passes it. Where the user may not change this copy's
+    /// folder, an administrator is asked to (`replacement`, `shell`): `Unauthorized` if none does, and `app` is left
+    /// as it was to ask again with.
+    nonisolated static func put(_ app: URL) async throws {
+        let version = try verify(app), old = Bundle.main.bundleURL
+        do {
+            _ = try FileManager.default.replaceItemAt(old, withItemAt: app)
+        } catch let error as CocoaError where error.code == .fileWriteNoPermission {
+            var text: CFString?
+            guard let requirement = requirement(), SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text else { throw error }
+            try shell(replacement(of: old, with: app, version: version, meeting: text as String))
+        }
+    }
+
+    /// The shell script that, run as root, puts a copy of the app at `app` in place of the one at `old`. Root trusts
+    /// nothing the user's account could have changed since `verify`: it copies the app into a folder only root can
+    /// reach (in `work`), as plain files of its own with the old app's owner and no permissions but to read and run,
+    /// and puts the copy in place only if it holds nothing but files and folders (a link could point anywhere, and a
+    /// pipe held codesign for good), is intact, meets `requirement` (this copy's own, as text) and is `version`. Without that, anything running as the user could swap the update for another between the check
+    /// and the password, and have an administrator install it. It first clears away what a run that was cut short
+    /// left. If the copy can't be moved in (on another volume the move is a copy, which can stop part way), what
+    /// arrived is removed and the old app put back; if that fails too, the old app stays in root's folder.
+    nonisolated static func replacement(of old: URL, with app: URL, version: String, meeting requirement: String,
+                                        work: String = "/private/var/root") -> String {
+        func quoted(_ text: String) -> String { "'" + text.replacing("'", with: "'\\''") + "'" }
+        return """
+        PATH=/usr/bin:/bin:/usr/sbin:/sbin; umask 022; set -e
+        rm -rf \(quoted(work + "/" + staging))??????
+        work=$(mktemp -d \(quoted(work + "/" + staging + "XXXXXX"))); trap 'rm -rf "$work"' EXIT
+        new="$work/Atrium.app"; old=\(quoted(old.path))
+        cp -RX \(quoted(app.path)) "$new"; [ -z "$(find "$new" ! -type f ! -type d)" ]
+        chown -R "$(stat -f %u:%g "$old")" "$new"; chmod -RN "$new"; chmod -R ug-s,a-t,u=rwX,go=rX "$new"
+        codesign --verify --strict --deep --all-architectures \(quoted("-R=" + requirement)) "$new"
+        [ "$(plutil -extract CFBundleShortVersionString raw -o - "$new/Contents/Info.plist")" = \(quoted(version)) ]
+        [ -x "$new/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$new/Contents/Info.plist")" ]
+        mv "$old" "$work/old"
+        mv "$new" "$old" || { rm -rf "$old"; mv "$work/old" "$old" || trap - EXIT; exit 1; }
+        """
+    }
+
+    /// Runs a shell script as root, once an administrator has given macOS's own dialog their name and password:
+    /// `Unauthorized` if none does. `rights` is the rest of the AppleScript, there for the tests to run one without.
+    /// ponytail: the dialog is osascript's, with Atrium named only in its text, as AppleScript in this process would
+    /// hold the main thread, and every wallpaper, for as long as the dialog is up. A helper of Atrium's own
+    /// (SMAppService) if the dialog should carry its name and icon.
+    nonisolated static func shell(_ script: String,
+                                  rights: String = " with prompt \"Atrium needs an administrator to install its update.\" with administrator privileges") throws {
+        let process = Process(), complaint = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/osascript")
+        // Nothing of the user's environment reaches root's shell: a function exported there under a tool's name
+        // (BASH_FUNC_cp%%, set for every app with launchctl setenv) would run in its place.
+        process.environment = [:]
+        process.arguments = ["-e", "do shell script \"\(script.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\"\(rights)"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = complaint
+        try process.run()
+        let said = String(decoding: complaint.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        process.waitUntilExit()
+        guard process.terminationStatus != 0 else { return }
+        // osascript ends on the error's number: the script's own exit status, or AppleScript's below zero when it
+        // never ran. Cancel is -128, and a password refused -60005 or -60006; any other is a failure to show.
+        guard said.firstMatch(of: /\((-128|-60005|-60006)\)$/) == nil else { throw Unauthorized() }
+        throw Failure("The update couldn't be put in place: \(said.split(separator: "execution error: ").last ?? "")")
+    }
+
+    /// No administrator gave their name and password.
+    struct Unauthorized: Error {}
 
     /// The designated requirement of the app at `app` (this one's own, by default), which an update has to meet too,
     /// if it's signed with a Developer ID.
@@ -374,14 +483,17 @@ struct UpdatePage: View {
                     action
                 }
                 .padding(.vertical, 6)
+                // The bar names its stage: what is being downloaded and how much of it, then the install, which has
+                // no sizes to count (about a second, or as long as an administrator takes).
                 if updater.state == .downloading {
                     TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                         let (done, of) = updater.progress
                         ProgressView(value: of > 0 ? min(Double(done) / Double(of), 1) : 0) {
-                            Text(of > 0 ? "\(bytes(done)) of \(bytes(of))" : "Starting…")
-                                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            stage(of > 0 ? "\(updater.download == nil ? "Downloading changes" : "Downloading the whole app"): \(bytes(done)) of \(bytes(of))" : "Starting…")
                         }
                     }
+                } else if updater.state == .installing {
+                    ProgressView { stage("Installing…") }.progressViewStyle(.linear)
                 }
             }
             if updater.updatable {
@@ -414,6 +526,10 @@ struct UpdatePage: View {
         .task { if updater.state == .idle { updater.check(force: true) } }
     }
 
+    private func stage(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+    }
+
     private func label(_ release: Updater.Notes) -> some View {
         LabeledContent(release.version) { Text(release.date?.formatted(date: .abbreviated, time: .omitted) ?? "") }
     }
@@ -438,7 +554,8 @@ struct UpdatePage: View {
         case .upToDate:
             let checked = updater.checked.map { $0 > .now - 60 ? "just now" : $0.formatted(.relative(presentation: .named)) }
             return running + (checked.map { " · Checked \($0)" } ?? "")
-        case .available: return "You have \(running). Atrium quits and reopens to install it."
+        case .available:
+            return "You have \(running). " + (updater.locked ? "Installing it needs an administrator's name and password." : "Atrium quits and reopens to install it.")
         case .downloading, .installing: return "Atrium will quit and reopen with the new version."
         case .failed(let problem): return problem
         case .idle, .checking: return running
@@ -448,7 +565,8 @@ struct UpdatePage: View {
     @ViewBuilder private var action: some View {
         if updater.updatable {
             switch updater.state {
-            case .idle, .checking, .installing: ProgressView().controlSize(.small)
+            case .idle, .checking: ProgressView().controlSize(.small)
+            case .installing: EmptyView()
             case .upToDate: Button("Check Now") { updater.check(force: true) }
             case .available: Button("Install and Relaunch", action: updater.install).buttonStyle(.borderedProminent)
             case .downloading: Button("Cancel", action: updater.cancel)

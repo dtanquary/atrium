@@ -163,6 +163,78 @@ final class ImageHost: URLProtocol, @unchecked Sendable {
     }
 }
 
+/// The last step where the user may not change the app's folder: the script an administrator runs puts a copy of the
+/// update in place, with the old app's owner, no permissions but to read and run, and nothing the user's account
+/// hung on it; and only if the copy is plain files, intact, signed as required and of the version that was checked. Run here as
+/// the user, without the password, in a folder whose name the shell or AppleScript would trip on unquoted.
+@Test func putsACheckedCopyInPlace() throws {
+    let files = FileManager.default
+    let top = files.temporaryDirectory.appending(path: "atrium-update-test-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: top) }
+    let folder = top.appending(path: "it's \"hère\" \\ $HOME"), work = folder.appending(path: "work")
+    func tool(_ path: String, _ arguments: String...) throws {
+        let process = try Process.run(URL(filePath: path), arguments: arguments)
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0, "\(path) \(arguments)")
+    }
+    func app(_ name: String, version: String) throws -> URL {
+        let app = folder.appending(path: name).appending(path: "Atrium.app")
+        try files.createDirectory(at: app.appending(path: "Contents/Resources"), withIntermediateDirectories: true)
+        try files.createDirectory(at: app.appending(path: "Contents/MacOS"), withIntermediateDirectories: true)
+        try files.copyItem(at: URL(filePath: "/usr/bin/true"), to: app.appending(path: "Contents/MacOS/Atrium"))
+        try Data("a photo".utf8).write(to: app.appending(path: "Contents/Resources/photo.heic"))
+        try (["CFBundleIdentifier": "show.atrium.test", "CFBundleExecutable": "Atrium", "CFBundleShortVersionString": version] as NSDictionary)
+            .write(to: app.appending(path: "Contents/Info.plist"))
+        try tool("/usr/bin/codesign", "--force", "--sign", "-", app.path)
+        return app
+    }
+    func version(_ app: URL) -> String? { NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CFBundleShortVersionString"] as? String }
+    let old = try app("installed", version: "1.0"), new = try app("staged", version: "2.0")
+    // What the user's account could leave on the update between the check and the password.
+    try tool("/bin/chmod", "6755", new.appending(path: "Contents/MacOS/Atrium").path)
+    try tool("/bin/chmod", "+a", "everyone allow write", new.appending(path: "Contents/Resources/photo.heic").path)
+    try files.createDirectory(at: work.appending(path: "Atrium update abc123/left"), withIntermediateDirectories: true) // from a run cut short
+    func put(_ app: URL = new, version: String = "2.0", meeting requirement: String = "identifier \"show.atrium.test\"") throws {
+        try Updater.shell(Updater.replacement(of: old, with: app, version: version, meeting: requirement, work: work.path), rights: "")
+    }
+
+    let extra = new.appending(path: "Contents/Resources/added"), link = folder.appending(path: "link.app")
+    try files.createSymbolicLink(at: link, withDestinationURL: new)
+    #expect(throws: Updater.Failure.self) { try put(version: "3.0") }
+    #expect(throws: Updater.Failure.self) { try put(meeting: "identifier \"someone.else\"") }
+    #expect(throws: Updater.Failure.self) { try put(link) }
+    try Data().write(to: extra)
+    #expect(throws: Updater.Failure.self) { try put() }
+    try files.removeItem(at: extra)
+    try tool("/usr/bin/mkfifo", extra.path) // a pipe held codesign for good, as root, where nothing could reach it
+    #expect(throws: Updater.Failure.self) { try put() }
+    try files.removeItem(at: extra)
+    #expect(version(old) == "1.0")
+    #expect(try files.contentsOfDirectory(atPath: work.path).isEmpty) // the leftover and each try's own folder
+
+    try put()
+    #expect(version(old) == "2.0" && version(new) == "2.0") // a copy: the built update is still there until it's discarded
+    #expect(try files.attributesOfItem(atPath: old.appending(path: "Contents/MacOS/Atrium").path)[.posixPermissions] as? Int == 0o755)
+    #expect(try files.attributesOfItem(atPath: old.appending(path: "Contents/Resources/photo.heic").path)[.posixPermissions] as? Int == 0o644)
+    let listing = Pipe(), list = Process()
+    list.executableURL = URL(filePath: "/bin/ls")
+    list.arguments = ["-leR", old.path]
+    list.standardOutput = listing
+    try list.run()
+    #expect(!String(decoding: listing.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("allow"))
+    #expect(try files.contentsOfDirectory(atPath: work.path).isEmpty)
+
+    // Root's shell hears nothing of this process's environment, where a function could be planted under a tool's name.
+    setenv("ATRIUM_UPDATE_PROBE", "leaked", 1)
+    defer { unsetenv("ATRIUM_UPDATE_PROBE") }
+    try Updater.shell("[ -z \"$ATRIUM_UPDATE_PROBE\" ]", rights: "")
+
+    // Nobody letting the script run is told apart from the script failing, by the sign of osascript's error number.
+    #expect(throws: Updater.Unauthorized.self) { try Updater.shell("echo x", rights: "\nerror number -128") } // what Cancel gives
+    #expect(throws: Updater.Failure.self) { try Updater.shell("exit 3", rights: "") }
+    #expect(throws: Updater.Failure.self) { try Updater.shell("echo x", rights: "\nerror number -2741") } // any other AppleScript error is shown
+}
+
 /// A real update, when asked for: UPDATE_IMAGE is the address of a release's disk image, with its list beside it under
 /// the same name ending .files (or at UPDATE_FILES), and UPDATE_FROM an older Atrium.app (the one in /Applications,
 /// unless given). It builds the release's app as the updater would, fetching what the older one lacks, and checks it
