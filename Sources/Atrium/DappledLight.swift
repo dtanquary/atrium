@@ -1,3 +1,4 @@
+import Accelerate
 import CoreLocation
 import SpriteKit
 
@@ -17,13 +18,13 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// albedo is greyscale, tinted by `colour` in linear light (`dark` in Dark Mode), or with none in its own colours.
     /// Its relief is the slope across and up (`-nx`, `-ny`) and, for relief deep enough to shade itself, `depth`
     /// metres of height (`-height`). It tiles every `tile` metres. A floor lies flat, the light coming from the top
-    /// of the screen, through a window or in the open.
+    /// of the screen.
     struct Surface {
         let name: String, albedo: String, relief: String
         var colour: SIMD3<Float>?, dark: SIMD3<Float>?
         var tile: SIMD2<Float> = [2, 2]
         var depth: Float = 0
-        var floor = false, window = false
+        var floor = false
     }
     nonisolated static let surfaces = [
         // Warm white stucco; in Dark Mode the same stucco in charcoal (the colour of Poly Haven's Plastered Wall 05),
@@ -36,8 +37,6 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         Surface(name: "Sage siding", albedo: "siding-albedo", relief: "siding", colour: [0.216, 0.339, 0.276], tile: [2, 1], depth: 0.015),
         Surface(name: "Dusty blue siding", albedo: "siding-albedo", relief: "siding", colour: [0.344, 0.459, 0.573], tile: [2, 1], depth: 0.015),
         Surface(name: "Oak floor", albedo: "oak-albedo", relief: "oak", colour: [0.592, 0.379, 0.198], tile: [1.2, 1.2], floor: true),
-        Surface(name: "Oak floor by a window", albedo: "oak-albedo", relief: "oak", colour: [0.592, 0.379, 0.198], tile: [1.2, 1.2],
-                floor: true, window: true),
     ]
 
     nonisolated static let knobs = [
@@ -45,30 +44,39 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
              format: .choice(surfaces.map(\.name))),
         Knob(key: "dappled.facing", label: "Wall faces", range: 0...8, standard: 0, section: "Wall",
              format: .choice(["Toward the Sun", "South", "South-west", "West", "North-west", "North", "North-east", "East", "South-east"])),
+        Knob(key: "dappled.window", label: "Through a window", range: 0...3, standard: 0, section: "Wall",
+             format: .choice(["No", "Six panes", "Arched", "Blinds"])),
         Knob(key: "dappled.tree", label: "Tree", range: 0...Double(DappledTree.kinds.count), standard: 0, section: "Tree",
-             format: .choice(["A new one each launch"] + DappledTree.kinds)),
+             format: .choice(["A new one each launch"] + DappledTree.kinds.map(\.name))),
+        // Summer unless changed: followed, the real season leaves a bare tree and no dapples for five months of the year.
+        Knob(key: "dappled.season", label: "Season", range: 0...4, standard: 2, section: "Tree",
+             format: .choice(["Follow the real season", "Spring", "Summer", "Autumn", "Winter"])),
         Knob(key: "dappled.cover", label: "Leaf cover", range: 0...1, standard: 0.5, section: "Tree"),
         Knob(key: "dappled.twig", label: "Leaves near the wall", range: 0...1, standard: 1, section: "Tree", format: .toggle),
+        Knob(key: "dappled.passing", label: "A falling leaf or a bird now and then", range: 0...1, standard: 1, section: "Tree", format: .toggle),
         // Clear by default, so a first look on a cloudy day still shows the dapples.
         Knob(key: "dappled.weather", label: "Weather", range: 0...3, standard: 1, section: "Light",
              format: .choice(["Live where you are", "Clear", "Partly cloudy", "Overcast"])),
+        Knob(key: "dappled.wind", label: "Wind", range: 0...5, standard: 0, section: "Light",
+             format: .choice(["As the weather has it", "Still", "Light", "Breezy", "Windy", "Very windy"])),
+        Knob(key: "dappled.time", label: "Time of day", range: 0...2, standard: 0, section: "Light",
+             format: .choice(["Follow the real day and night", "Day in Light Mode, night in Dark Mode", "Hold a time"])),
+        Knob(key: "dappled.holdHour", label: "Time", range: 0...24, standard: 15, section: "Light", format: .clock,
+             shownWhen: "dappled.time", shownAt: 2),
         Knob(key: "dappled.night", label: "At night", range: 0...1, standard: 1, section: "Light",
              format: .choice(["Moonlight", "Streetlight"])),
-        Knob(key: "dappled.sway", label: "Sway", range: 0...3, standard: 1, section: "Light", format: .times),
-        Knob(key: "dappled.previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview",
-             format: .toggle),
-        Knob(key: "dappled.previewHour", label: "Time", range: 0...24, standard: 13, section: "Preview", format: .clock,
-             shownWhen: "dappled.previewTime"),
         Knob(key: "dappled.previewEclipse", label: "Preview an eclipse", range: 0...1, standard: 0, section: "Preview",
              format: .toggle),
     ]
-    private enum K: Int { case surface, facing, tree, cover, twig, weather, night, sway, previewTime, previewHour, previewEclipse }
+    private enum K: Int { case surface, facing, window, tree, season, cover, twig, passing, weather, wind, time, holdHour, night, previewEclipse }
     private static func knob(_ k: K) -> Double { knobs[k.rawValue].value }
+    /// The winds Settings hold, m/s (Canopy's: Beaufort 2, 3, 5 and 6), none for the weather's own and 0 for still.
+    private static let winds: [Double?] = [nil, 0, 2, 4.3, 8, 12]
 
     typealias V = SIMD3<Double>
     /// Metres of wall across the screen, and how far the twig near the wall is from it (the tree's layers are
-    /// `DappledTree.depths`). Over a floor the tree is nearer, `floorNear` of its distances: a floor meets a low Sun
-    /// at a slant, and the long way through a tree 8 m up would blur every shadow away.
+    /// `DappledTree.depths`). Over a floor, or indoors by a window, the tree is nearer, `floorNear` of its distances:
+    /// the light meets both at a slant, and the long way through a tree 8 m off would blur every shadow away.
     private static let wallWidth = 2.4, near = 0.25, floorNear = 0.35
     /// The most the light may slant from square to a wall that faces the Sun, degrees: past it the wall leans back
     /// to keep it there. A wall stood upright meets a summer midday Sun (73° up at 40°N) at a rake that draws every
@@ -96,8 +104,15 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     private let leafC = SKUniform(name: "u_leafC", matrixFloat4x4: matrix_float4x4()), leafD = SKUniform(name: "u_leafD", matrixFloat4x4: matrix_float4x4())
     private let tint = SKUniform(name: "u_wall", vectorFloat3: .zero)
     private let albedo = SKUniform(name: "u_albedo", texture: nil), relief = SKUniform(name: "u_relief", texture: nil)
-    /// The surface's tile size in metres, the depth of its relief, and 1 for a window.
+    /// The surface's tile size in metres, the depth of its relief, and 1 where its albedo rides in its relief's alpha.
     private let surfaceShape = SKUniform(name: "u_surface", vectorFloat4: .zero)
+    /// The window the light comes through (0 none, 1 six panes, 2 arched, 3 blinds), and 1 where it lights a wall
+    /// from the wall to one side, 0 a floor from the wall past the top of the screen.
+    private let windowShape = SKUniform(name: "u_window", vectorFloat2: .zero)
+    /// What passes now and then: a falling leaf (where it is, the way it points, how wide it shows; its size, its
+    /// cell of the atlas, how soft its edge and how dark its shadow) and a bird (where, its half-span as it flaps
+    /// and how dark; the way it flies).
+    private let passing = SKUniform(name: "u_passing", matrixFloat4x4: matrix_float4x4())
 
     /// The light as of the last `light()`: direct light at the wall (normal to the rays) and skylight, before
     /// clouds, and the exposure the eye has settled on.
@@ -139,7 +154,23 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// The twig near the wall, a sprig of the tree's own kind, and how each of its leaves moves: four paces (three
     /// of a swing and one of a tremble, Hz) with their phases as it turns about its node and as it rolls.
     private var twig: Twig
-    private var leafWays: [(f: SIMD4<Double>, turn: SIMD4<Double>, roll: SIMD4<Double>)] = []
+    private var leafWays: [(f: SIMD4<Double>, turn: SIMD4<Double>, roll: SIMD4<Double>, rank: Double)] = []
+    /// The share of the leaves the season has out (`light()`), and whether they are coming down.
+    private(set) var leavesOut = 1.0, leavesFall = false
+    /// Whether the Sun is up at the moment shown (for the tests).
+    private(set) var lightUp = false
+    /// The window Settings pick. (Before there was one for any surface, "Oak floor by a window" was the eighth surface.)
+    private static var window: Int {
+        if UserDefaults.standard.object(forKey: "dappled.window") == nil, UserDefaults.standard.double(forKey: "dappled.surface") > 6.5 { return 1 }
+        return Int(knob(.window).rounded())
+    }
+    /// Indoors the window is in the wall to this side, -1 the left: rolled with the scene.
+    private let windowSide: Double
+    /// A leaf falling past (since when, from where, how fast it drifts, the phases of its swing, turn and roll, its
+    /// cell and size), a bird flying past, and when the next of each is due, by the scene's clock.
+    private var falling: (since: Double, from: SIMD2<Double>, drift: Double, swing: Double, spin: Double, roll: Double, cell: Int, side: Double)?
+    private var flying: (since: Double, from: SIMD2<Double>, to: SIMD2<Double>, takes: Double)?
+    private var nextFall = 0.0, nextBird = 0.0
     private var twigWay: (f: SIMD4<Double>, phase: SIMD4<Double>) = (.zero, .zero)
     private var rng: SplitMix
 
@@ -148,6 +179,11 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         rng = SplitMix(state: seed &* 31 &+ 1)
         motion = DappledMotion(half: SIMD2(Self.wallWidth / 2, Self.wallWidth / 2 * size.height / size.width), seed: seed)
         twig = Twig(kind: Self.kind, using: &rng)
+        windowSide = Bool.random(using: &rng) ? 1 : -1
+        (nextFall, nextBird) = (.random(in: 8...40, using: &rng), .random(in: 60...240, using: &rng))
+        // (`dappled.fallAt` and `dappled.birdAt`, seconds from the scene's start, set the first of each for the tests and pictures)
+        if let at = UserDefaults.standard.object(forKey: "dappled.fallAt") as? Double { nextFall = at }
+        if let at = UserDefaults.standard.object(forKey: "dappled.birdAt") as? Double { nextBird = at }
         super.init(size: size)
         wall.size = size
         wall.anchorPoint = .zero
@@ -158,7 +194,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         wall.shader = SKShader(source: shaderCommon + Self.shaderSource, uniforms: [
             frame2, albedo, relief, surfaceShape, canopy, extra, pins, SKUniform(name: "u_field", texture: motion.field),
             stem, SKUniform(name: "u_leaves", texture: Self.leaves), toLight, shiftA, shiftB, direct, ambient, direction, wind,
-            twigPose, leafA, leafB, leafC, leafD, tint,
+            twigPose, leafA, leafB, leafC, leafD, tint, windowShape, passing,
         ])
         trim.content.addChild(wall)
         addChild(trim)
@@ -196,7 +232,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         func four(_ range: Range<Double>) -> SIMD4<Double> { SIMD4((0..<4).map { _ in Double.random(in: range, using: &rng) }) }
         leafWays = twig.leaves.map { _ in
             (SIMD4(.random(in: 0.12...0.3, using: &rng), .random(in: 0.4...0.9, using: &rng), .random(in: 1.1...1.9, using: &rng), .random(in: 2.6...5, using: &rng)),
-             four(0..<2 * .pi), four(0..<2 * .pi))
+             four(0..<2 * .pi), four(0..<2 * .pi), .random(in: 0..<1, using: &rng))
         }
         twigWay = (SIMD4(.random(in: 0.08...0.16, using: &rng), .random(in: 0.2...0.4, using: &rng), .random(in: 0.5...0.9, using: &rng), .random(in: 1...1.5, using: &rng)),
                    four(0..<2 * .pi))
@@ -228,7 +264,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let textures = Self.textures(surface)
         albedo.textureValue = textures.albedo
         relief.textureValue = textures.relief
-        surfaceShape.vectorFloat4Value = [surface.tile.x, surface.tile.y, surface.depth, surface.window ? 1 : 0]
+        surfaceShape.vectorFloat4Value = [surface.tile.x, surface.tile.y, surface.depth, surface.colour != nil ? 1 : 0]
         charcoal = dark && surface.dark != nil
         wallColour = ((charcoal ? surface.dark : nil) ?? surface.colour).map { $0 / textures.mean } ?? [1, 1, 1]
         light()
@@ -245,28 +281,58 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         }
     }
 
-    /// Now, or today at the preview hour while previewing.
+    /// The moment shown: now; or by Light and Dark Mode, today's afternoon or its night; or today at the time held.
+    /// `dappled.previewTime=1` with `dappled.previewHour` pins an hour for pictures, before any of those, and
+    /// `dappled.date` (yyyy-MM-dd) the day, so a picture can be taken again in another season.
     private var now: Date {
-        guard Self.knob(.previewTime) > 0.5 else { return Date() }
-        // (`dappled.date`, yyyy-MM-dd, pins the day too, so a picture can be taken again in another season)
-        let format = DateFormatter()
+        let defaults = UserDefaults.standard, format = DateFormatter()
         format.dateFormat = "yyyy-MM-dd"
-        let day = UserDefaults.standard.string(forKey: "dappled.date").flatMap(format.date(from:)) ?? Date()
-        return Calendar.current.startOfDay(for: day).addingTimeInterval(Self.knob(.previewHour) * 3600)
+        let day = Calendar.current.startOfDay(for: defaults.string(forKey: "dappled.date").flatMap(format.date(from:)) ?? Date())
+        if defaults.double(forKey: "dappled.previewTime") > 0.5 {
+            return day.addingTimeInterval((defaults.object(forKey: "dappled.previewHour") as? Double ?? 13) * 3600)
+        }
+        switch Int(Self.knob(.time).rounded()) {
+        case 1: return day.addingTimeInterval(Self.sunHour(dark: dark, on: day, at: Location.shared.coordinate) * 3600)
+        case 2: return day.addingTimeInterval(Self.knob(.holdHour) * 3600)
+        default: return defaults.string(forKey: "dappled.date") == nil ? Date() : day.addingTimeInterval(Date().timeIntervalSince(Calendar.current.startOfDay(for: Date())))
+        }
+    }
+
+    /// The hour of `day` that Light or Dark Mode shows, by the Sun there: the afternoon moment it is nearest 35° up
+    /// (an hour past its highest where it never gets so high), or the night at its lowest. Found by trying every
+    /// ten minutes, once a day and place.
+    private static var sunHours: (key: String, hour: Double)?
+    private static func sunHour(dark: Bool, on day: Date, at place: CLLocationCoordinate2D) -> Double {
+        let key = "\(dark) \(day.timeIntervalSinceReferenceDate) \(Int(place.latitude * 10)) \(Int(place.longitude * 10))"
+        if let sunHours, sunHours.key == key { return sunHours.hour }
+        let ups = (0..<144).map { step -> Double in
+            let jd = Sky.julianDate(day.addingTimeInterval(Double(step) * 600))
+            return asin(normalize(Sky.horizonMatrix(jd: jd, latitude: place.latitude, longitude: place.longitude) * Sky.sun(jd)).z) * 180 / .pi
+        }
+        let noon = ups.indices.max { ups[$0] < ups[$1] } ?? 72
+        let step = dark ? ups.indices.min { ups[$0] < ups[$1] } ?? 0
+            : ups[noon] < 35 ? min(noon + 6, 143) : (noon..<144).min { abs(ups[$0] - 35) < abs(ups[$1] - 35) } ?? noon
+        sunHours = (key, Double(step) / 6)
+        return Double(step) / 6
     }
 
     // MARK: - The light
 
     /// The wall's frame in (east, north, up): the way it faces, and right and up as seen looking at it. Toward the Sun,
     /// it turns to face `light` (the Sun, or the Moon by moonlight), so the light falls whenever that's up, and leans
-    /// back under a high one so the light never slants more than `slant` from square. A floor faces up, with the way
-    /// the wall would face (the window's, or the light's) at the top of the screen.
+    /// back under a high one so the light never slants more than `slant` from square. Indoors, by a window, it stands
+    /// upright and 50° round from the light, which comes in at a slant from the window in the wall to one side. A
+    /// floor faces up, with the way the wall would face (the window's, or the light's) at the top of the screen.
     private func wallFrame(facing light: V) -> (out: V, right: V, up: V) {
         let choice = Self.knob(.facing).rounded()
         let level = SIMD2(light.x, light.y)
         let out = choice < 0.5 && length(level) > 1e-6 ? V(normalize(level).x, normalize(level).y, 0)
             : V(sin((135 + 45 * choice) * .pi / 180), cos((135 + 45 * choice) * .pi / 180), 0)
         if surface.floor { return (V(0, 0, 1), V(out.y, -out.x, 0), out) }
+        if Self.window > 0, choice < 0.5 {
+            let turn = windowSide * 50 * .pi / 180, round = V(out.x * cos(turn) - out.y * sin(turn), out.x * sin(turn) + out.y * cos(turn), 0)
+            return (round, V(-round.y, round.x, 0), V(0, 0, 1))
+        }
         let lean = choice < 0.5 ? max(asin(min(max(light.z, -1), 1)) - Self.slant * .pi / 180, 0) : 0
         return (out * cos(lean) + V(0, 0, 1) * sin(lean), V(-out.y, out.x, 0), V(0, 0, 1) * cos(lean) - out * sin(lean))
     }
@@ -287,6 +353,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let air = Atmosphere.shared
         let altitude = asin(sun.z) * 180 / .pi
         let isNight = altitude < -1.5
+        lightUp = altitude > 0
         // Below the horizon neither light shows, so turning from the Sun to the Moon there can't be seen.
         let wallFrame = self.wallFrame(facing: isNight && Self.knob(.night) < 0.5 ? moon : sun)
         func onWall(_ v: V) -> V { V(dot(v, wallFrame.right), dot(v, wallFrame.up), dot(v, wallFrame.out)) }
@@ -342,7 +409,9 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let seen = onWall(toward)
         from = seen
         // The source is in front of the wall, above the horizon, and on the window's side.
-        let lights = seen.z > 0.02 && toward.z > -0.01 && (!surface.window || seen.y > 0.02)
+        let window = Self.window
+        let lights = seen.z > 0.02 && toward.z > -0.01 && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05))
+        windowShape.vectorFloat2Value = [Float(window), surface.floor ? 0 : 1]
         let cosine = max(seen.z, 0)
         let fade = smoothstep(0.02, 0.12, cosine) // grazing light fades rather than stopping at an edge
         // Sunlight bounced off the ground and everything around warms the shade, most at golden hour when the sky is dim.
@@ -357,13 +426,20 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let (e1, e2) = basis(toward)
         toLight.vectorFloat4Value = SIMD4<Float>([dot(wallFrame.right, e1), dot(wallFrame.up, e1), dot(wallFrame.right, e2), dot(wallFrame.up, e2)].map(Float.init))
         let slide = SIMD2(dot(wallFrame.out, e1), dot(wallFrame.out, e2))
-        let depths = DappledTree.depths.map { $0 * (surface.floor ? Self.floorNear : 1) }, at = depths.map { slide * $0 }
+        let depths = DappledTree.depths.map { $0 * (surface.floor || window > 0 ? Self.floorNear : 1) }, at = depths.map { slide * $0 }
         shiftA.vectorFloat4Value = SIMD4<Float>(Float(at[0].x), Float(at[0].y), Float(at[1].x), Float(at[1].y))
         shiftB.vectorFloat4Value = SIMD4<Float>(Float(at[2].x), Float(at[2].y), Float(at[3].x), Float(at[3].y))
         // The light's image at each layer, in the tree's texels: its angular radius times the way to the wall. Held
         // to 22 texels (6 cm) where a slanting light would make it wider.
         let texel = Double(DappledTree.texels) / DappledTree.metres
-        asked = DappledShade.Light(kind: Self.kind, cover: Self.knob(.cover), radii: depths.map { min($0 / max(cosine, 0.25) * radius * texel, 22) },
+        // The leaves the season has out: all of an evergreen's and of summer's; the real season's by a white oak's
+        // calendar where you are (`Phenology`), from its buds' breaking to full size and from its colour's start to bare.
+        let sort = DappledTree.kinds[Self.kind], season = Int(Self.knob(.season).rounded())
+        let calendar = Phenology.whiteOak.moved(latitude: here.latitude, warmer: 0), dayOfYear = Phenology.day(date, latitude: here.latitude)
+        let coming = dayOfYear > 200 ? 0.15 * smoothstep(calendar.onset, calendar.peak, dayOfYear) + 0.85 * smoothstep(calendar.peak, calendar.bare, dayOfYear) : 0
+        leavesOut = sort.evergreen ? 1 : [dayOfYear > 200 ? 1 - coming : smoothstep(calendar.breaks, calendar.full, dayOfYear), 0.6, 1, 0.5, 0][min(max(season, 0), 4)]
+        leavesFall = !sort.evergreen && (season == 3 || (season == 0 && coming > 0.02 && coming < 0.98))
+        asked = DappledShade.Light(kind: Self.kind, leaves: DappledTree.share(Self.knob(.cover)) * leavesOut, radii: depths.map { min($0 / max(cosine, 0.25) * radius * texel, 22) },
                                    mask: mask, term: term)
         direction.vectorFloat3Value = SIMD3<Float>(seen)
         frame2.vectorFloat4Value.w = Float(smoothstep(-3, -10, altitude) * (Self.knob(.night) > 0.5 ? 0.3 : 1)) // lamplight stays warm
@@ -424,19 +500,21 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         // The sky's shadow of the tree is all there is to see with no direct light; under it, a quarter as strong,
         // or its soft edge shows as a band across the leaves' own shade.
         let skyShade = lit.direct == .zero ? 1 : 1 - 0.75 * sunny
-        wind.vectorFloat4Value = SIMD4<Float>(Float(skyShade), Float(presence * presence * (3 - 2 * presence)), Float(1 - sunny), Float(Self.knob(.cover)))
+        wind.vectorFloat4Value = SIMD4<Float>(Float(skyShade), Float(presence * presence * (3 - 2 * presence)), Float(1 - sunny),
+                                              Float(Self.knob(.cover) * (0.3 + 0.7 * leavesOut)))
 
         // The wind, m/s, never quite still; each layer's reach in a light breeze, the further up the tree the more;
         // and a leaf's own flutter, which a slow frame rate can't show.
-        let mean = min(max(conditions.wind / 3.6, DappledMotion.calm), DappledMotion.gale), sway = Self.knob(.sway)
+        let held = Self.winds[min(max(Int(Self.knob(.wind).rounded()), 0), Self.winds.count - 1)], sway = held == 0 ? 0.0 : 1.0
+        let mean = min(max(held ?? conditions.wind / 3.6, DappledMotion.calm), DappledMotion.gale)
         let quick = smoothstep(12, 30, Double(view?.preferredFramesPerSecond ?? 60))
-        motion.set(time: clock, mean: mean, reaches: [1, 1.3, 1.6, 1.9].map { min($0 * 0.011 * sway, 0.05) }, flutter: 0.0025 * min(sway, 1.2) * quick)
+        motion.set(time: clock, mean: mean, reaches: [1, 1.3, 1.6, 1.9].map { min($0 * 0.011 * sway, 0.05) }, flutter: 0.0025 * sway * quick)
 
         // The twig turns about its base, and each of its leaves about its own node, rolling as it goes, so its
         // shadow swings, narrows and widens on its own: three slow paces and a tremble that comes with the wind.
         let spot = twigPlace.at * SIMD2(Self.wallWidth, Self.wallWidth * size.height / size.width)
         let u = mean * motion.gust(clock, at: spot, mean: mean)
-        let reach = DappledMotion.reach(u) * sway, flutter = DappledMotion.flutter(u) * min(sway, 1.5) * quick
+        let reach = DappledMotion.reach(u) * sway, flutter = DappledMotion.flutter(u) * sway * quick
         func sum(_ f: SIMD4<Double>, _ phase: SIMD4<Double>, _ amp: SIMD4<Double>) -> Double {
             (0..<4).reduce(0) { $0 + amp[$1] * sin(2 * .pi * f[$1] * clock + phase[$1]) }
         }
@@ -449,12 +527,53 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             let turn = sum(way.f, way.turn, SIMD4(0.75 * swing, 0.5 * swing, 0.3 * swing, tremble))
             let roll = min(max(1 + 2.2 * sum(way.f, way.roll, SIMD4(0.7 * swing, 0.5 * swing, 0.4 * swing, 1.2 * tremble)), 0.45), 1.25)
             a[k] = SIMD4(Float(leaf.node.x), Float(leaf.node.y), Float(leaf.angle - .pi / 2 + turn), Float(leaf.squash * leaf.side * roll))
-            b[k] = SIMD4(Float(leaf.side), Float(leaf.cell), Float(leaf.soft), 0)
+            b[k] = SIMD4(way.rank < leavesOut ? Float(leaf.side) : 0, Float(leaf.cell), Float(leaf.soft), 0) // (a side of 0 is no leaf)
         }
         leafA.matrixFloat4x4Value = matrix_float4x4(columns: (a[0], a[1], a[2], a[3]))
         leafB.matrixFloat4x4Value = matrix_float4x4(columns: (b[0], b[1], b[2], b[3]))
         leafC.matrixFloat4x4Value = matrix_float4x4(columns: (a[4], a[5], a[6], a[7]))
         leafD.matrixFloat4x4Value = matrix_float4x4(columns: (b[4], b[5], b[6], b[7]))
+
+        // Now and then, while direct light casts shadows and the air moves: a leaf comes down past the wall, half a
+        // metre a second with a falling leaf's swing, turning and rolling, its shadow soft for being well off the
+        // wall (every few seconds while the season's leaves fall, every minute or two otherwise); and, a few
+        // minutes apart, a bird crosses in about a second, a soft blot with a wingbeat.
+        var past = [SIMD4<Float>](repeating: .zero, count: 4)
+        let half = SIMD2(Self.wallWidth / 2, Self.wallWidth / 2 * size.height / size.width), sort = DappledTree.kinds[twig.kind]
+        let shadows = Self.knob(.passing) > 0.5 && lit.direct != .zero && sunny > 0.5 && sway > 0
+        if falling == nil, shadows, clock > nextFall, leavesOut > 0.05, sort.habit == .broadleaf || sort.habit == .fans {
+            let long = (sort.leaf.lowerBound + sort.leaf.upperBound) / 2 * 1.15
+            falling = (clock, SIMD2(.random(in: -half.x...half.x, using: &rng), half.y + 0.25), mean * .random(in: 0.03...0.1, using: &rng) * (motion.downwind.x < 0 ? -1 : 1),
+                       .random(in: 0..<2 * .pi, using: &rng), .random(in: 0.5...1.2, using: &rng) * (Bool.random(using: &rng) ? 1 : -1),
+                       .random(in: 2...4, using: &rng), sort.cells.randomElement(using: &rng)!, long * 256 / 240)
+        }
+        if let leaf = falling {
+            let t = clock - leaf.since, at = leaf.from + SIMD2(leaf.drift * t + 0.12 * sin(2 * .pi * 0.4 * t + leaf.swing), -0.45 * t)
+            if at.y < -half.y - 0.3 {
+                falling = nil
+                nextFall = clock + (leavesFall ? .random(in: 5...14, using: &rng) : .random(in: 50...140, using: &rng))
+            } else {
+                past[0] = SIMD4(Float(at.x), Float(at.y), Float(leaf.spin * t + leaf.swing), Float(leaf.side * (0.3 + 0.7 * abs(cos(leaf.roll * t)))))
+                past[1] = SIMD4(Float(leaf.side), Float(leaf.cell), 0.38, Float(0.9 * min(t / 0.4, 1)))
+            }
+        }
+        if flying == nil, shadows, quick > 0.5, clock > nextBird {
+            let side: Double = Bool.random(using: &rng) ? 1 : -1
+            flying = (clock, SIMD2(-side * (half.x + 0.3), .random(in: -half.y...half.y, using: &rng)),
+                      SIMD2(side * (half.x + 0.3), .random(in: -half.y...half.y, using: &rng)), .random(in: 0.7...1.1, using: &rng))
+        }
+        if let bird = flying {
+            let t = (clock - bird.since) / bird.takes
+            if t >= 1 {
+                flying = nil
+                nextBird = clock + .random(in: 150...420, using: &rng)
+            } else {
+                let at = bird.from + (bird.to - bird.from) * t + SIMD2(0, 0.15 * sin(.pi * t)), way = normalize(bird.to - bird.from)
+                past[2] = SIMD4(Float(at.x), Float(at.y), Float(0.13 * (0.5 + 0.5 * abs(sin(2 * .pi * 9 * (clock - bird.since))))), 0.6)
+                past[3] = SIMD4(Float(way.x), Float(way.y), 0, 0)
+            }
+        }
+        passing.matrixFloat4x4Value = matrix_float4x4(columns: (past[0], past[1], past[2], past[3]))
     }
 
     /// Smooth value noise over time, 0…1.
@@ -473,7 +592,8 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
 
     /// A surface's albedo, and its relief packed as slope across in red, slope up in green and height in blue, from
     /// greyscale HEICs (a colour HEIC's chroma subsampling ruins packed channels); and the albedo's mean in linear
-    /// light, which the tint is divided by.
+    /// light, which the tint is divided by. A surface with a tint has a grey albedo, which rides in the relief's
+    /// alpha: the two are then one texture.
     static func textures(_ surface: Surface) -> (albedo: SKTexture, relief: SKTexture, mean: Float) {
         let key = surface.albedo + "+" + surface.relief
         if let loaded, loaded.key == key, let albedo = loadedAlbedo, let relief = loadedRelief { return (albedo, relief, loaded.mean) }
@@ -512,24 +632,49 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             let plane = pixels(image(surface.relief + "-" + map), colour: false)
             for i in 0..<w * h { relief[i * 4 + channel] = plane[i] }
         }
-        let result = (albedo: texture(albedo), relief: texture(relief), mean: Float(sum / Double(w * h)))
+        let mean = Float(sum / Double(w * h))
+        let result: (albedo: SKTexture, relief: SKTexture, mean: Float)
+        if surface.colour != nil {
+            // A grey albedo rides in the relief's alpha: one texture of 16 MB where two were 32. Bottom row first,
+            // as SKTexture(data:) wants it (made through a CGImage it would lose its alpha).
+            var packed = [UInt8](repeating: 0, count: w * h * 4)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let (i, o) = ((y * w + x) * 4, ((h - 1 - y) * w + x) * 4)
+                    (packed[o], packed[o + 1], packed[o + 2], packed[o + 3]) = (relief[i], relief[i + 1], relief[i + 2], albedo[i])
+                }
+            }
+            let both = SKTexture(data: Data(packed), size: CGSize(width: w, height: h))
+            both.filteringMode = .linear
+            result = (both, both, mean)
+        } else {
+            result = (texture(albedo), texture(relief), mean)
+        }
         (loaded, loadedAlbedo, loadedRelief) = ((key, result.mean), result.albedo, result.relief)
         return result
     }
 
-    /// The leaves' atlas (ambientCG's scans, CC0), a little soft, so each leaf of the twig can have an edge as sharp
-    /// as its distance from the wall makes it: the shader takes the picture's middle grey as the leaf's edge, and
-    /// how fast it passes through it as how sharp.
+    /// The leaves' atlas (`DappledTree.atlas`: the scans and the drawn leaves, 4 cells by 8), a little soft, so each
+    /// leaf of the twig can have an edge as sharp as its distance from the wall makes it: the shader takes the
+    /// picture's middle grey as the leaf's edge, and how fast it passes through it as how sharp.
     private static var leaves: SKTexture {
         sharedTexture("dappled-leaves-soft") {
-            let n = DappledTree.texels
-            let context = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(),
+            let (w, h) = (1024, 2048)
+            var bytes = [UInt8](repeating: 0, count: w * h), soft = bytes
+            let context = CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
                                     bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-            if let atlas = NSImage(contentsOf: resource("dappled-leaves.png"))?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                context.draw(atlas, in: CGRect(x: 0, y: 0, width: n, height: n))
+            if let atlas = DappledTree.atlas() { context.draw(atlas, in: CGRect(x: 0, y: 0, width: w, height: h)) }
+            for _ in 0..<2 {
+                bytes.withUnsafeMutableBytes { from in
+                    soft.withUnsafeMutableBytes { to in
+                        var a = vImage_Buffer(data: from.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
+                        var b = vImage_Buffer(data: to.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
+                        vImageBoxConvolve_Planar8(&a, &b, nil, 0, 0, 7, 7, 0, vImage_Flags(kvImageEdgeExtend))
+                    }
+                }
+                swap(&bytes, &soft)
             }
-            var bytes = DappledTree.blurred(Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: n * n)), radius: 3, passes: 2)
-            let texture = SKTexture(cgImage: CGContext(data: &bytes, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+            let texture = SKTexture(cgImage: CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                                                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!.makeImage()!)
             texture.filteringMode = .linear
             return texture
@@ -537,20 +682,21 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     }
 
     /// The twig near the wall, a sprig of the tree's own kind: a gently bowed stem growing up from the middle of the
-    /// bottom edge of a square 0.75 m across, tapering, and its leaves, each placed by the shader so each can move as
-    /// a piece: maple's in two opposite pairs, oak's five crowding toward the tip, beech's alternate and smaller with
-    /// one at the tip. They're shade leaves, low in the tree and bigger than the crown's.
+    /// bottom edge of a square 0.9 m across, tapering, and its leaves, each placed by the shader so each can move as
+    /// a piece: maple's in two opposite pairs, oak's five crowding toward the tip, beech's and birch's alternate and
+    /// smaller with one at the tip, a Japanese maple's in three pairs, bamboo's a fan at the tip, a palm's the end of
+    /// a frond, a monstera's two big leaves. They're shade leaves, low in the tree and bigger than the crown's.
     struct Twig {
         /// A leaf: where its stem's end is, the way it points, the side of its square of the atlas in metres, how
         /// much narrower it shows for tilting out of the wall's plane, its cell of the atlas, and how soft its edge
         /// is (the nearer the wall, the sharper).
         struct Leaf { var node: SIMD2<Double>, angle: Double, side: Double, squash: Double, cell: Int, soft: Double }
-        static let span = 0.75
+        static let span = 0.9
         let kind: Int, stem: SKTexture, leaves: [Leaf]
 
         /// The stem's course (its base, the point it bows toward and its tip) and the leaves on it.
         static func lay(kind: Int, using rng: inout SplitMix) -> (stem: (base: CGPoint, bend: CGPoint, tip: CGPoint), leaves: [Leaf]) {
-            let length = [0.38, 0.33, 0.45][kind] * .random(in: 0.9...1.1, using: &rng), lean = Double.random(in: -0.25...0.25, using: &rng)
+            let length = [0.38, 0.33, 0.45, 0.44, 0.38, 0.36, 0.42, 0.3][kind] * .random(in: 0.9...1.1, using: &rng), lean = Double.random(in: -0.25...0.25, using: &rng)
             let base = CGPoint(x: span / 2, y: 0.01), tip = CGPoint(x: span / 2 + sin(lean) * length, y: 0.01 + cos(lean) * length)
             let bend = CGPoint(x: (base.x + tip.x) / 2 + .random(in: -0.08...0.08, using: &rng), y: (base.y + tip.y) / 2)
             // Where each leaf is along the stem, its turn toward the tip, and its length.
@@ -564,16 +710,31 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 for (t, turn) in [(0.4, 0.8), (0.62, -0.75), (0.8, 0.6), (0.92, -0.5), (1.0, 0.1)] {
                     placed.append((t, turn + .random(in: -0.15...0.15, using: &rng), .random(in: 0.17...0.21, using: &rng)))
                 }
-            default:
-                for (i, t) in [0.3, 0.48, 0.66, 0.84].enumerated() {
-                    placed.append((t, (i % 2 == 0 ? 1 : -1) * .random(in: 0.55...0.85, using: &rng), .random(in: 0.13...0.16, using: &rng)))
+            case 4:
+                for (t, turn) in [(0.45, 0.85), (0.72, 0.7), (1.0, 0.4)] {
+                    for side in [-1.0, 1.0] { placed.append((t, side * (turn + .random(in: -0.15...0.15, using: &rng)), .random(in: 0.09...0.12, using: &rng))) }
                 }
-                placed.append((1, .random(in: -0.2...0.2, using: &rng), 0.145))
+            case 5:
+                for (t, turn) in [(0.55, 0.7), (0.78, -0.65), (1.0, -0.9), (1.0, -0.45), (1.0, 0), (1.0, 0.45), (1.0, 0.9)] {
+                    placed.append((t, turn + .random(in: -0.12...0.12, using: &rng), .random(in: 0.16...0.22, using: &rng)))
+                }
+            case 6:
+                for (i, t) in [0.45, 0.62, 0.79, 0.96].enumerated() {
+                    for side in [-1.0, 1.0] { placed.append((t, side * (0.95 - 0.13 * Double(i)), .random(in: 0.2...0.26, using: &rng) * (1 - 0.1 * Double(i)))) }
+                }
+            case 7:
+                placed = [(0.6, .random(in: 0.35...0.55, using: &rng) * (Bool.random(using: &rng) ? 1 : -1), .random(in: 0.22...0.26, using: &rng)),
+                          (1, .random(in: -0.15...0.15, using: &rng), .random(in: 0.26...0.3, using: &rng))]
+            default: // beech, and birch smaller
+                for (i, t) in [0.3, 0.48, 0.66, 0.84].enumerated() {
+                    placed.append((t, (i % 2 == 0 ? 1 : -1) * .random(in: 0.55...0.85, using: &rng), .random(in: 0.13...0.16, using: &rng) * (kind == 3 ? 0.62 : 1)))
+                }
+                placed.append((1, .random(in: -0.2...0.2, using: &rng), kind == 3 ? 0.09 : 0.145))
             }
             let leaves = placed.map { t, turn, length in
                 let node = along((base, bend, tip), t)
                 return Leaf(node: SIMD2(node.at.x, node.at.y), angle: node.heading + turn, side: length * 256 / 240, squash: .random(in: 0.5...1, using: &rng),
-                            cell: DappledTree.cells[kind].randomElement(using: &rng)!, soft: .random(in: 0.07...0.4, using: &rng))
+                            cell: DappledTree.kinds[kind].cells.randomElement(using: &rng)!, soft: .random(in: 0.07...0.4, using: &rng))
             }
             return ((base, bend, tip), leaves)
         }
@@ -626,7 +787,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                             vec2 c = vec2((cl * d.x + sl * d.y) / a.w + 0.5, (cl * d.y - sl * d.x) / b.x + 0.03);
                             if (c.x > 0.02 && c.x < 0.98 && c.y > 0.02 && c.y < 0.98) {
                                 float row = floor(b.y * 0.25 + 0.01);
-                                float v = texture2D(u_leaves, (vec2(b.y - 4.0 * row, 3.0 - row) + c) * 0.25).r;
+                                float v = texture2D(u_leaves, (vec2(b.y - 4.0 * row, 7.0 - row) + c) * vec2(0.25, 0.125)).r;
                                 twig = max(twig, smoothstep(0.5 - b.z, 0.5 + b.z, v));
                             }
                         }
@@ -638,7 +799,8 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
 
             // The surface: albedo, and the slope of its grain for the light to rake across.
             vec2 st = fract(p / u_surface.xy);
-            vec3 albedo = pow(texture2D(u_albedo, st).rgb, vec3(2.2)) * u_wall;
+            vec4 paint = texture2D(u_albedo, st);   // a grey albedo rides in the relief's alpha
+            vec3 albedo = pow(u_surface.w > 0.5 ? vec3(paint.a) : paint.rgb, vec3(2.2)) * u_wall;
             vec4 rel = texture2D(u_relief, st);
             vec2 slope = rel.rg * 2.0 - 1.0;
             vec3 normal = vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.0)));
@@ -674,7 +836,10 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         \(moved(4, "m4"))
                 vec2 t0 = (s - u_shiftA.xy) / 3.0 + vec2(0.71, 0.29);
                 vec4 extra = texture2D(u_extra, fract(t0));
-                vec2 d0 = extra.b * m0 + (extra.a * 2.0 - 1.0) * m4;
+                // (each leaf also turns about its own node, by where this point is from it)
+                vec2 from = (texture2D(u_pins, fract(t0)).ba - 0.5) * 0.4;
+                float own = extra.a * 2.0 - 1.0;
+                vec2 d0 = extra.b * m0 + own * (0.5 * m4 + 30.0 * m4.x * vec2(-from.y, from.x));
                 float sprays = texture2D(u_canopy, fract(t0 - d0 / 3.0)).r;
                 // The crown's three depths, each moving on its own, so the gaps between them open and close. The
                 // further two's pinholes make round images of the light, a crisp disc each but faint (a pinhole
@@ -682,8 +847,12 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 float c1 = texture2D(u_canopy, fract((s - u_shiftA.zw - m1) / 3.0 + vec2(0.13, 0.61))).g;
                 vec2 t2 = fract((s - u_shiftB.xy - m2) / 3.0 + vec2(0.47, 0.83));
                 vec2 t3 = fract((s - u_shiftB.zw - m3) / 3.0 + vec2(0.89, 0.17));
-                float through2 = min(1.0 - texture2D(u_canopy, t2).b + 1.0 - exp(-1.2 * texture2D(u_pins, t2).r), 1.0);
-                float through3 = min(1.0 - texture2D(u_canopy, t3).a + 1.0 - exp(-2.6 * texture2D(u_pins, t3).g), 1.0);
+                // (The lift is for a pinhole alone, a few percent of sunlight: most at a tenth, and none where narrow gaps
+                // run together and pass a good share of it, as between a palm's leaflets or the leaves of a thin crown.)
+                float pin2 = texture2D(u_pins, t2).r * 0.5;
+                float pin3 = texture2D(u_pins, t3).g * 0.5;
+                float through2 = min(1.0 - texture2D(u_canopy, t2).b + 5.0 * pin2 * exp(-10.0 * pin2), 1.0);
+                float through3 = min(1.0 - texture2D(u_canopy, t3).a + 11.5 * pin3 * exp(-10.0 * pin3), 1.0);
                 float far = (1.0 - c1) * through2 * through3;
                 far = mix(far, 0.3 + 0.7 * far, u_wind.z);   // behind thin cloud the dapples blur into the shade
 
@@ -691,16 +860,38 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 vec2 local = p - u_twigPose.xy;
                 float ca = cos(u_twigPose.z);
                 float sa = sin(u_twigPose.z);
-                vec2 uv = vec2(ca * local.x + sa * local.y, -sa * local.x + ca * local.y) / 0.75 + vec2(0.5, 0.0);
+                vec2 uv = vec2(ca * local.x + sa * local.y, -sa * local.x + ca * local.y) / \(Twig.span) + vec2(0.5, 0.0);
                 float twig = 0.0;
                 if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-                    vec2 tl = uv * 0.75;
+                    vec2 tl = uv * \(Twig.span);
                     twig = texture2D(u_twig, uv).r;
         \((0..<8).map(leaf).joined(separator: "\n"))
                     twig *= u_twigPose.w;
                 }
 
-                float tree = far * (1.0 - sprays) * (1.0 - extra.r) * (1.0 - twig);
+                // Now and then a leaf falls past, turning, or a bird crosses: a soft blot with a wingbeat.
+                float past = 0.0;
+                if (u_passing[1].w > 0.0) {
+                    vec4 a = u_passing[0];
+                    vec4 b = u_passing[1];
+                    vec2 d = p - a.xy;
+                    float cl = cos(a.z);
+                    float sl = sin(a.z);
+                    vec2 c = vec2((cl * d.x + sl * d.y) / a.w + 0.5, (cl * d.y - sl * d.x) / b.x + 0.5);
+                    if (c.x > 0.02 && c.x < 0.98 && c.y > 0.02 && c.y < 0.98) {
+                        float row = floor(b.y * 0.25 + 0.01);
+                        past = b.w * smoothstep(0.5 - b.z, 0.5 + b.z, texture2D(u_leaves, (vec2(b.y - 4.0 * row, 7.0 - row) + c) * vec2(0.25, 0.125)).r);
+                    }
+                }
+                if (u_passing[2].w > 0.0) {
+                    vec4 bird = u_passing[2];
+                    vec2 d = p - bird.xy;
+                    float along = dot(d, u_passing[3].xy);
+                    float span = dot(d, vec2(-u_passing[3].y, u_passing[3].x));
+                    past = max(past, bird.w * max(exp(-(span * span / (bird.z * bird.z) + along * along / 0.0016)), exp(-dot(d, d) / 0.003)));
+                }
+
+                float tree = far * (1.0 - sprays) * (1.0 - extra.r) * (1.0 - twig) * (1.0 - past);
                 sunlit = (1.0 - u_wind.y * (1.0 - tree)) * relit;
             }
             // The crown also hides part of the sky: a soft shadow straight back from where the tree really is (a little low,
@@ -708,18 +899,45 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             vec2 cs = p - m2 * 0.6 + vec2(0.0, 0.2);   // looking 0.2 m up the tree puts its shadow 0.2 m low
             float hidden = smoothstep(0.1, 0.8, texture2D(u_extra, fract(cs / 3.0 + vec2(0.47, 0.83))).g + u_wind.w - 0.5);
             vec3 amb = u_amb * (1.0 - 0.5 * hidden * u_wind.x * u_wind.y);
-            if (u_surface.w > 0.0) {
-                // Through a window in the wall past the top of the screen, 1.2 m wide and 0.8 m tall in three by two panes,
-                // its sill 0.8 m up: follow the ray toward the light back to the wall, and see if it passes through a pane.
-                // The view is centred on the patch of light, wherever the Sun puts it.
-                vec3 d = u_dir.y > 0.02 ? u_dir : vec3(0.0, 0.8, 0.6);
-                float tc = 1.2 / d.z;                                // along the ray from mid-screen to the window's middle
-                float t = (tc * d.y - p.y) / d.y;
-                vec2 a = vec2(p.x + (t - tc) * d.x, t * d.z - 0.8); // across the window from its middle, and up from its sill
+            if (u_window.x > 0.5) {
+                // Through a window 1.2 m wide: follow the ray toward the light back to the window's wall, and see if it
+                // passes through. For a floor that wall is past the top of the screen, the window's sill 0.8 m up; for
+                // a wall, it is the wall to the side the light comes from, the window 1.5 m along it. The view is
+                // centred on the patch of light, wherever the Sun puts it.
+                vec3 d = u_dir;
+                float t = 0.0;
+                vec2 a = vec2(0.0);                                  // across the window from its middle, and up from its sill
+                float lit = 1.0;
+                if (u_window.y < 0.5) {
+                    if (d.y < 0.02) { d = vec3(0.0, 0.8, 0.6); lit = 0.0; }
+                    float tc = 1.2 / d.z;                            // along the ray from mid-screen to the window's middle
+                    t = (tc * d.y - p.y) / d.y;
+                    a = vec2(p.x + (t - tc) * d.x, t * d.z - 0.8);
+                } else {
+                    if (abs(d.x) < 0.05) { d = vec3(-0.7, 0.3, 0.65); lit = 0.0; }
+                    float tc = 1.5 / d.z;
+                    t = (tc * d.x - p.x) / d.x;
+                    a = vec2(t * d.z - 1.5, p.y + (t - tc) * d.y + 0.4);
+                }
                 float soft = 0.0047 * t * length(d) + 0.002;        // the Sun's half-width blurs the edges by the distance
                 float inside = smoothstep(-soft, soft, 0.6 - abs(a.x)) * smoothstep(-soft, soft, a.y) * smoothstep(-soft, soft, 0.8 - a.y);
-                vec2 m = abs(fract(vec2(a.x / 0.4 + 0.5, a.y / 0.4)) - 0.5) * 0.4;
-                sunlit *= inside * smoothstep(0.02 - soft, 0.02 + soft, min(m.x, m.y)) * step(0.02, u_dir.y);
+                if (u_window.x < 1.5) {
+                    // three panes by two, their bars 4 cm
+                    vec2 m = abs(fract(vec2(a.x / 0.4 + 0.5, a.y / 0.4)) - 0.5) * 0.4;
+                    inside *= smoothstep(0.02 - soft, 0.02 + soft, min(m.x, m.y));
+                } else if (u_window.x < 2.5) {
+                    // arched: 0.5 m to the spring of a half-round top, a bar up its middle and across the spring, two spokes
+                    vec2 b = vec2(a.x, a.y + 0.15);
+                    vec2 q = b - vec2(0.0, 0.5);
+                    float edge = b.y < 0.5 ? 0.6 - abs(b.x) : 0.6 - length(q);
+                    float bar = min(abs(b.x), abs(q.y));
+                    if (q.y > 0.0) { bar = min(bar, abs(abs(q.x) - q.y) * 0.7071); }
+                    inside = smoothstep(-soft, soft, edge) * smoothstep(-soft, soft, b.y) * smoothstep(0.02 - soft, 0.02 + soft, bar);
+                } else {
+                    // blinds: slats every 5 cm, a little under two thirds of the light between them
+                    inside *= smoothstep(0.009 - soft, 0.009 + soft, abs(fract(a.y / 0.05) - 0.5) * 0.05);
+                }
+                sunlit *= inside * lit;
                 // The room is lit by the sky through the window: dimmer and warmer than outdoors, brightest where the light
                 // comes in, which is all there is under cloud. The tree's shadow from the sky doesn't reach in here.
                 float glow = smoothstep(-0.25, 0.25, 0.6 - abs(a.x)) * smoothstep(-0.3, 0.2, a.y) * smoothstep(-0.3, 0.2, 0.8 - a.y);
