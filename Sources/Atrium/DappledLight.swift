@@ -133,6 +133,8 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// The tree's shade as it's drawn now, with the tree it was made of; the light `light()` last asked a shade
     /// for; and how far the shade has faded in since the first landed.
     private var shade: DappledShade.Made?, asked: DappledShade.Light?, presence = 0.0
+    /// Whether a shade has landed and is drawn (for the tests).
+    var dressed: Bool { shade != nil }
     private let motion: DappledMotion
     /// The twig near the wall, a sprig of the tree's own kind, and how each of its leaves moves: four paces (three
     /// of a swing and one of a tremble, Hz) with their phases as it turns about its node and as it rolls.
