@@ -233,3 +233,21 @@ import Testing
         }
     }
 }
+
+/// A floor's light still moves with the Sun: on a winter day at 40°N, where the Sun never climbs past 27°, the light
+/// through a window meets the floor more steeply at noon than at 7:45 or 4 by eight degrees or more (held to one
+/// height below 25°, as it was for a day, the window's patch and every shadow stood still from sunrise to sunset),
+/// and it is never so low that the floor goes unlit.
+@MainActor @Test func dappledLightFloorFollowsTheSun() {
+    func height(_ hour: Double) -> Double {
+        var up = 0.0
+        with(["latitude": 40.0, "longitude": -90.0, "dappled.date": "2026-11-28", "dappled.previewTime": 1.0, "dappled.previewHour": hour,
+              "dappled.weather": 1.0, "dappled.surface": 6.0, "dappled.window": 1.0]) {
+            up = asin(DappledLight(size: CGSize(width: 320, height: 200)).from.z) * 180 / .pi
+        }
+        return up
+    }
+    let (morning, noon, afternoon) = (height(7.75), height(12), height(16))
+    #expect(noon - morning > 8 && noon - afternoon > 8, "the light is \(morning)°, \(noon)° and \(afternoon)° up at 7:45, noon and 4")
+    #expect(morning > 20 && afternoon > 20 && noon < 50)
+}
