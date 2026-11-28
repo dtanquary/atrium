@@ -100,11 +100,15 @@ final class PixelCity: SKScene, BatteryPaced {
     private var pace = 1.0 // Settings' Launches, as of the last repaint: reading a setting costs too much to do every frame
     /// The ceiling on battery, set by the fastest thing on show, which should move no more than an art pixel a frame.
     /// The Spaceport: 15 fps between launches, where the crawler moves 5 art pixels a second, pelicans 7, and the smoke steps 15
-    /// times a second; 20 from the count to the end of the climb, and while a booster or the orbiter comes down, at
-    /// up to 20 art pixels a second. Foothills, the Long Bridge and Hillside Town: 15, for far-off traffic at 7.7 and
+    /// times a second; 20 from the engines' lighting to the end of the climb, and while a booster or the orbiter comes
+    /// down, at up to 20 art pixels a second. Foothills, the Long Bridge and Hillside Town: 15, for far-off traffic at 7.7 and
     /// the plane at 7. The Overlook: 20 while its pigeons wheel at up to 17, 15 once they roost. The Waterfront and
     /// the Airport have none: near cars at 22, aircraft at up to 36.
     private(set) var batteryRate: Int? { didSet { batteryRateChanged(from: oldValue) } }
+    /// The ceiling on any power, mains too: the Spaceport's 30 fps between launches, when nothing in the picture
+    /// changes more than 15 times a second (the smoke's steps), so 60 frames a second would draw each picture four
+    /// times over. None while an engine burns or anything flies, nor in any of Pixel City's cities.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
     private var following = false, polledAt = Date.distantPast // Settings' Follow real launches, likewise; and when the schedule was last asked
     private var flewLive = false // the last lift-off was a real launch's, for the board's LIVE
     private var liftoffAt: TimeInterval = -1000, trailFrom: SIMD2<Float>?, flew = Rocket.falcon9 // the last to lift off
@@ -166,7 +170,7 @@ final class PixelCity: SKScene, BatteryPaced {
 
     init(size: CGSize, spaceport: Bool) {
         self.spaceport = spaceport
-        batteryRate = spaceport ? 15 : nil
+        (batteryRate, mainsRate) = spaceport ? (15, 30) : (nil, nil)
         let pixel = max(2, (size.height / 240).rounded()) // points per art pixel
         w = Int((size.width / pixel).rounded(.up))
         h = Int((size.height / pixel).rounded(.up))
@@ -2013,8 +2017,11 @@ final class PixelCity: SKScene, BatteryPaced {
         if city == .spaceport {
             launch(dt)
             liven(dt)
-            let flying = [.count, .climb].contains(pad.phase) || boosters.contains { $0.phase == .fall || $0.phase == .burn }
-            batteryRate = flying || orbiter.phase == .glide || orbiter.phase == .roll ? 20 : 15
+            // From eight seconds before lift-off (the Shuttle's engines light at 6.6) to the end of the climb, and while
+            // anything is on its way down, things move every frame; the rest of the round steps 15 times a second at most.
+            let flying = (flightTime ?? -100) > -8 || boosters.contains { $0.phase == .fall || $0.phase == .burn }
+                || orbiter.phase == .glide || orbiter.phase == .roll
+            (batteryRate, mainsRate) = flying ? (20, nil) : (15, 30)
         }
         if planeDirection != 0 {
             planeX += planeDirection * 7 * dt
