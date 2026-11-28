@@ -261,3 +261,24 @@ func pixelSpaceportFliesAFleet(_ pick: Int, of fleet: [String]) throws {
     }
     #expect(story == (expected ? ["coast", "entry", "coast", "landing"] : ["coast", "landing"]), "\(story)")
 }
+
+/// A rocket of two stages with no strap-ons to shed drops its first stage near the top of the picture, 12.5 seconds
+/// into the climb at a Falcon's pace. Three seconds on, its upper stage burns its own fuel, and a Falcon's booster
+/// or Starship's, turned round, burns again to fly back. A minute after lift-off nothing of it is left in the sky.
+@MainActor @Test(arguments: [("falcon9", "kerosene kerosene"), ("saturn", "hydrogen"), ("starship", "methane methane"), ("titan", "hypergolic"),
+                             ("atlas", "kerosene"), ("newglenn", "hydrogen"), ("electron", "kerosene")])
+func pixelSpaceportStages(_ rocket: String, burning: String) throws {
+    let settings = only(rocket)
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    let scene = PixelCity(size: CGSize(width: 800, height: 500), spaceport: true)
+    let since = try liftOff(scene)
+    var parted: Int?, after = ""
+    for step in (since + 1)...(since + 600) {
+        scene.update(Double(step) / 10)
+        if parted == nil, scene.staged { parted = step }
+        if let parted, step == parted + 30 { after = scene.burning.joined(separator: " ") }
+    }
+    let at = try #require(parted, "\(rocket) never staged")
+    #expect((100...170).contains(at - since) && after == burning && !scene.staged, "\(rocket) staged \(Double(at - since) / 10) s in, then burned \(after)")
+}

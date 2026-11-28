@@ -2639,7 +2639,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// For the tests: whether the crowd on the bank is cheering, and whether a line of pelicans is crossing the lagoon.
     var bankLife: (cheering: Bool, pelicans: Bool) { (crowd.texture != nil && crowd.texture === crowdLooks.last, pelicanWay != 0) }
     /// For the tests: what each flame burning now burns, the core's first.
-    var burning: [String] { flames().map { "\($0.fuel)" } }
+    var burning: [String] { flames().filter { $0.length > 1 }.map { "\($0.fuel)" } }
     /// For the tests: whether Starship's ship is hanging in its tower's arms.
     var shipCaught: Bool { boosters.contains { $0.ship && $0.zone == 2 && $0.phase == .landed } }
 
@@ -2691,6 +2691,34 @@ final class PixelCity: SKScene, BatteryPaced {
 
     /// For the tests: whether shed solid boosters are in the sky.
     var shedding: Bool { !shed.isEmpty }
+
+    /// When a rocket that stages in view does so: seconds into its climb, at a Falcon's pace. Earlier than the
+    /// strap-ons fall away (14), so that there are four seconds left to see the upper stage light and pull away.
+    private static let stagingAt: Float = 12.5
+    /// Seconds since the rocket on its way up staged, at a Falcon's pace (negative before it does), if it's one that
+    /// stages in view (`Kit.stage`).
+    private var staging: Float? {
+        let kit = pad.rocket.kit
+        return kit.stage != nil && pad.phase == .climb ? pad.t * kit.pace - Self.stagingAt : nil
+    }
+    /// The first stage a rocket has dropped, if it has: where its foot is, how far over it has turned, and the size
+    /// it's drawn at. It coasts on up the rocket's path, slowing by 2 pixels a second each second for its first
+    /// three, and falls away to one side of it, so that the stage above is seen to pull clear (riding straight
+    /// behind, it read as one long rocket with a flame in its middle); it leaves by the top a few seconds after
+    /// (`.climb` lasts long enough for that). One that flies back turns end over end about its middle in two seconds,
+    /// to point its engines the way it's going, as a Falcon's does before its boostback burn, and falls away to the
+    /// left, the launch site's side; any other falls below the path, to the right, and tumbles slowly.
+    private var dropped: (x: Float, y: Float, angle: Float, scale: Float)? {
+        guard let s = staging, s >= 0, let stage = pad.rocket.kit.stage else { return nil }
+        let sep = Self.stagingAt, slowed = min(s, 3), speed = 1.3 * sep + 0.04875 * sep * sep
+        let z = height(sep) + speed * s - slowed * slowed - 2 * slowed * (s - slowed)
+        let at = path(z: z), above = path(z: z + 1), along = atan2(above.x - at.x, above.y - at.y), back = stage.back != nil
+        let half = Float(stage.lower.count) * at.scale / 2, turned = along + (back ? .pi * smoothstep(0.2, 2.2, s) : 0.25 * s)
+        let aside = (back ? -1 : 1) * (3 + 2 * slowed) * s * at.scale
+        return (at.x + cos(along) * aside + (sin(along) - sin(turned)) * half, at.y - sin(along) * aside + (cos(along) - cos(turned)) * half, turned, at.scale)
+    }
+    /// For the tests: whether a rocket's first stage has fallen away and is in the sky.
+    var staged: Bool { dropped != nil }
 
     /// How far the Shuttle has rolled about its tank, in radians: its roll programme, half a turn as it clears the
     /// tower (8 to 13 seconds into the climb at a Falcon's pace, done before its boosters fall away), so it flies
@@ -2761,7 +2789,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case .lower:
             if pad.t >= raising { (pad.phase, pad.t) = (.rollBack, 0) }
         case .climb:
-            if pad.t >= (kit.sheds == nil ? 21 : 25) / kit.pace { (pad.phase, pad.t) = (kit.caught ? .recover : .rollBack, 0) } // out of sight, and the strongback is down
+            if pad.t >= (kit.sheds == nil && kit.stage == nil ? 21 : 25) / kit.pace { (pad.phase, pad.t) = (kit.caught ? .recover : .rollBack, 0) } // out of sight, and the strongback is down
         case .recover:
             // Starship's crawler waits under the tower. Once its booster (or then its ship) has hung in the arms a
             // while they lower it onto the crawler, ten seconds' work, and it rides home.
@@ -3019,9 +3047,24 @@ final class PixelCity: SKScene, BatteryPaced {
             }
             if t > 0.5 { // the trail, laid from where the flame ended a moment ago to where it ends now
                 // That is back along the rocket's own axis, not straight below it: once it leans they aren't the same place.
-                let now = climb(t), next = climb(t + 0.2), way = SIMD2(next.x - now.x, next.y - now.y), smoke = kit.smoke * (shedding ? 0.5 : 1)
-                let back = -way / max((way * way).sum().squareRoot(), 0.001), end = SIMD2(now.x, now.y) + back * (kit.flame.length * 0.83 * now.scale)
-                if let from = trailFrom, end.y < Float(h) + 8 {
+                let now = climb(t), next = climb(t + 0.2), way = SIMD2(next.x - now.x, next.y - now.y)
+                let back = -way / max((way * way).sum().squareRoot(), 0.001)
+                var smoke = kit.smoke * (shedding ? 0.5 : 1), from = SIMD2(now.x, now.y), long = kit.flame.length, laid = true
+                if let stage = kit.stage, let s = staging {
+                    // A staged rocket lays nothing while no engine burns, which leaves the gap a real trail has there,
+                    // and then a thinner trail from its upper stage's shorter flame; as they part, a puff where they joined.
+                    laid = stage.coast == 0 || s < -0.3 || s > stage.coast + 0.2
+                    if s >= 0 { (from, long, smoke) = (from - back * (Float(stage.lower.count) * now.scale), long * 0.6, max(smoke * 0.5, 0.62)) }
+                    if s >= 0, s < kit.pace / 15 {
+                        for _ in 0..<4 {
+                            puff(from.x + .random(in: -1...1), from.y + .random(in: -1...1), .random(in: -3...3), .random(in: -3...3),
+                                 1.2 * now.scale + 0.8, 0.5, 3.5 * now.scale + 2, 6)
+                        }
+                    }
+                }
+                let end = from + back * (long * 0.83 * now.scale)
+                if !laid { trailFrom = nil }
+                if laid, let from = trailFrom, end.y < Float(h) + 8 {
                     let steps = max(1, Int(((end - from) * (end - from)).sum().squareRoot() / 1.5))
                     for i in 0..<steps {
                         let at = from + (end - from) * ((Float(i) + .random(in: 0..<1)) / Float(steps))
@@ -3032,7 +3075,7 @@ final class PixelCity: SKScene, BatteryPaced {
                              .random(in: 46...54) * (0.55 + 0.45 * now.scale)) // the far end goes first
                     }
                 }
-                trailFrom = end
+                if laid { trailFrom = end }
             }
         }
         for b in boosters where b.phase == .burn && b.z < 45 {
@@ -3190,6 +3233,22 @@ final class PixelCity: SKScene, BatteryPaced {
                         fires.append((at.x + qx * side * off, at.y + qy * side * off, angle, at.scale, kit.flame.length * lit, wide + 1, 0.6 * power, deck, strapped))
                     }
                 }
+            } else if let stage = kit.stage, let s = staging, s > -0.6 {
+                // Staging. The first stage's engines cut, unless the next lights first; the stages part; and after a
+                // coast the upper stage burns a smaller flame from higher up the drawing. Its entry is first, lit or
+                // not, since the rocket is drawn at its angle. Starship's ship lights before they part, its flame
+                // showing either side of the booster; and a stage that flies back lights again once it has turned.
+                let up = Float(stage.lower.count) * at.scale, (ax, ay) = (sin(angle), cos(angle))
+                let lit = stage.coast > 0 ? smoothstep(stage.coast, stage.coast + 0.5, s) : s >= 0 ? 1 : kit.caught ? smoothstep(-0.6, -0.2, s) : 0
+                let (long, wide) = s < 0 ? (12, Float(kit.art[0].count) + 3) : (kit.flame.length * 0.6, max(2, kit.flame.wide * 0.6))
+                fires.append((at.x + ax * up, at.y + ay * up, angle, at.scale, long * lit, wide, lit > 0 ? 0.7 * power : 0, deck, stage.fuel))
+                if s < 0 {
+                    let dying = stage.coast > 0 ? 1 - smoothstep(-0.5, -0.1, s) : 1
+                    fires.append((at.x, at.y, angle, at.scale, kit.flame.length * dying, kit.flame.wide, power * dying, deck, kit.fuel))
+                } else if let back = stage.back, s >= back, let low = dropped {
+                    let burn = smoothstep(back, back + 0.3, s) * (1 - smoothstep(back + 3.5, back + 4, s)) // a boostback burn of four seconds
+                    fires.append((low.x, low.y, low.angle, low.scale, 18 * burn, kit.caught ? 3 : 2, 0.5 * power * burn, deck, kit.fuel))
+                }
             } else {
                 fires.append((at.x, at.y, angle, at.scale, kit.flame.length * smoothstep(-2.6, -0.4, t), kit.flame.wide * (shedding ? 0.55 : 1), power, deck, kit.fuel))
             }
@@ -3258,6 +3317,7 @@ final class PixelCity: SKScene, BatteryPaced {
         var shown = [smokeSteps, flicker, pad.phase.rawValue, Int(hinge.x), Int(hinge.y), kit.standing ? 0 : Int(lean * 80), Int(crane.x), Int(crane.t * 2), crane.phase.rawValue, arms, Int(caught.y),
                      orbiter.phase.rawValue, Int(orbiter.x), Int(orbiter.y)]
         if let flying { shown += [Int(flying.x), Int(flying.y), Int(flying.scale * 60)] }
+        if let low = dropped { shown += [Int(low.x * 2), Int(low.y * 2), Int(low.angle * 24)] }
         for b in boosters { shown += [b.phase.rawValue, Int(b.z * 2), Int(lens(b.z).scale * 40)] }
         guard shown != launchShown else { return }
         launchShown = shown
@@ -3302,9 +3362,12 @@ final class PixelCity: SKScene, BatteryPaced {
             let jitter = 0.9 + 0.2 * Float((flicker &+ i &* 7) &* 2_654_435_761 % 7) / 6
             flame(into: &px, x: fire.x, y: fire.y, angle: fire.angle, scale: fire.scale, length: fire.length * jitter, wide: fire.wide, deck: fire.deck, fuel: fire.fuel)
         }
-        let shed = shed
+        let shed = shed, parted = dropped
+        if let parted, let stage = kit.stage, parted.y < Float(h) + 40 { // the first stage it has dropped
+            stamp(stage.lower, into: &px, x: parted.x, y: parted.y, angle: parted.angle, scale: parted.scale, paint: rocketPaint(flood: 0), soot: soot)
+        }
         if let flying, let fire = fires.first, flying.y < Float(h) + 40 {
-            let art = pad.rocket == .shuttle ? shuttleStack(roll: roll, boosters: shed.isEmpty) : (shed.isEmpty ? nil : kit.sheds?.core) ?? art
+            let art = pad.rocket == .shuttle ? shuttleStack(roll: roll, boosters: shed.isEmpty) : (shed.isEmpty ? nil : kit.sheds?.core) ?? (parted == nil ? nil : kit.stage?.upper) ?? art
             stamp(art, into: &px, x: flying.x, y: flying.y, angle: fire.angle, scale: flying.scale, paint: rocketPaint(flood: floodlit(SIMD2(flying.x, flying.y), by: site)), soot: soot, heat: 0.3 + 0.5 * night, by: shed.isEmpty ? kit.boosters ?? kit.fuel : kit.fuel)
         }
         if let parts = kit.sheds {
@@ -3524,35 +3587,50 @@ private enum Rocket: Int {
     /// Falcon Heavy's, which are the `Booster`s that land a minute later, as a New Glenn's does with its own picture.
     /// What its engines burn is its `fuel` (kerosene unless said); strap-ons that burn something else (`boosters`)
     /// each burn their own plume, with the core's flame between them, which for LVM3 lights only late in the climb.
+    /// One with no strap-ons to shed drops its first stage in view instead, if it has two (`stage`).
     struct Kit {
         let art: [[UInt8]], name: String, lands: Int, standing: Bool
         let flame: (length: Float, wide: Float), smoke: Float, steam: Float, pace: Float, cold: Bool, flag: Flag?
         var caught = false, lean: Float? = nil, sheds: (core: [[UInt8]], booster: [[UInt8]], count: Int)? = nil
         var fuel = Fuel.kerosene, boosters: Fuel? = nil, late = false
+        var stage: Stage? = nil
         /// How far it leans over as it climbs: `lean` if set, else half a Falcon's arc for anything over 60 rows tall.
         var arc: Float { lean ?? (art.count > 60 ? 0.5 : 1) }
     }
+    /// How a rocket stages near the top of the picture: its drawing with the first stage's rows blanked (`upper`, so
+    /// that it's painted from the same foot), those rows by themselves (`lower`), how long it coasts between the first
+    /// stage's engines cutting and the next lighting (none for one that lights first: the Titan's fire in the hole,
+    /// Starship's hot staging, and the Atlas, whose sustainer burns on as its booster engines fall away), what the
+    /// upper stage burns, and how soon after parting the first stage lights again to fly back, if it does (`back`:
+    /// such a stage turns end over end first; any other tumbles slowly).
+    struct Stage {
+        let upper: [[UInt8]], lower: [[UInt8]], coast: Float, fuel: Fuel, back: Float?
+        init(_ art: [[UInt8]], upper rows: Int, coast: Float, fuel: Fuel, back: Float? = nil) {
+            upper = art.enumerated().map { $0.offset < rows ? $0.element : Array(repeating: 255, count: $0.element.count) }
+            (lower, self.coast, self.fuel, self.back) = (Array(art[rows...]), coast, fuel, back)
+        }
+    }
     var kit: Kit { Self.kits[rawValue] }
     private static let kits = [
-        Kit(art: falconArt, name: "FALCON 9", lands: 1, standing: false, flame: (36, 3), smoke: 1, steam: 1, pace: 1, cold: true, flag: nil),
-        Kit(art: dragonArt, name: "FALCON 9", lands: 1, standing: false, flame: (36, 3), smoke: 1, steam: 1, pace: 1, cold: true, flag: nil),
+        Kit(art: falconArt, name: "FALCON 9", lands: 1, standing: false, flame: (36, 3), smoke: 1, steam: 1, pace: 1, cold: true, flag: nil, stage: Stage(falconArt, upper: 15, coast: 0.8, fuel: .kerosene, back: 2)),
+        Kit(art: dragonArt, name: "FALCON 9", lands: 1, standing: false, flame: (36, 3), smoke: 1, steam: 1, pace: 1, cold: true, flag: nil, stage: Stage(dragonArt, upper: 11, coast: 0.8, fuel: .kerosene, back: 2)),
         Kit(art: heavyArt, name: "F HEAVY", lands: 2, standing: false, flame: (36, 7), smoke: 1.25, steam: 1.15, pace: 1, cold: true, flag: nil,
             sheds: (bytes(falconRows.map { ".." + $0 + ".." }), bytes(heavySide), 2)), // its sides fall away in the climb, then come back as `Booster`s
         Kit(art: bytes(arianeRows), name: "ARIANE 5", lands: 0, standing: true, flame: (34, 6), smoke: 1.5, steam: 1, pace: 1.1, cold: true, flag: .france, sheds: strapOns(arianeRows, wide: 2), fuel: .hydrogen, boosters: .solid),
         Kit(art: shuttleStack(roll: 0), name: "SHUTTLE", lands: 0, standing: true, flame: (40, 7), smoke: 1.7, steam: 1.3, pace: 1.15, cold: true, flag: nil, sheds: (shuttleStack(roll: .pi, boosters: false), shuttleBoosterArt, 2), fuel: .hydrogen, boosters: .solid),
         Kit(art: bytes(slsRows), name: "SLS", lands: 0, standing: true, flame: (44, 9), smoke: 1.7, steam: 1.3, pace: 1.1, cold: true, flag: nil, sheds: strapOns(slsRows, wide: 3), fuel: .hydrogen, boosters: .solid),
-        Kit(art: saturnArt, name: "SATURN V", lands: 0, standing: true, flame: (52, 7), smoke: 1.3, steam: 1.3, pace: 0.82, cold: true, flag: nil),
-        Kit(art: titanArt, name: "TITAN II", lands: 0, standing: false, flame: (16, 3), smoke: 0.75, steam: 0.3, pace: 1.05, cold: false, flag: nil, fuel: .hypergolic),
-        Kit(art: atlasArt, name: "ATLAS", lands: 0, standing: false, flame: (20, 3), smoke: 0.85, steam: 0.35, pace: 1, cold: true, flag: nil),
+        Kit(art: saturnArt, name: "SATURN V", lands: 0, standing: true, flame: (52, 7), smoke: 1.3, steam: 1.3, pace: 0.82, cold: true, flag: nil, stage: Stage(saturnArt, upper: 45, coast: 0.5, fuel: .hydrogen)),
+        Kit(art: titanArt, name: "TITAN II", lands: 0, standing: false, flame: (16, 3), smoke: 0.75, steam: 0.3, pace: 1.05, cold: false, flag: nil, fuel: .hypergolic, stage: Stage(titanArt, upper: 12, coast: 0, fuel: .hypergolic)),
+        Kit(art: atlasArt, name: "ATLAS", lands: 0, standing: false, flame: (20, 3), smoke: 0.85, steam: 0.35, pace: 1, cold: true, flag: nil, stage: Stage(atlasArt, upper: 20, coast: 0, fuel: .kerosene)),
         Kit(art: redstoneArt, name: "REDSTONE", lands: 0, standing: false, flame: (14, 2), smoke: 0.8, steam: 0.3, pace: 0.95, cold: true, flag: nil, lean: 0.33),
         Kit(art: bytes(soyuzRows), name: "SOYUZ", lands: 0, standing: false, flame: (26, 5), smoke: 1, steam: 0.7, pace: 1.05, cold: true, flag: .russia, sheds: strapOns(soyuzRows, wide: 2, count: 4)),
         Kit(art: bytes(longMarchRows), name: "CZ-5", lands: 0, standing: true, flame: (34, 6), smoke: 1.2, steam: 1.1, pace: 1, cold: true, flag: .china, sheds: strapOns(longMarchRows, wide: 2, count: 4), fuel: .hydrogen, boosters: .kerosene),
         Kit(art: bytes(h3Rows), name: "H3", lands: 0, standing: true, flame: (34, 6), smoke: 1.4, steam: 1, pace: 1.1, cold: true, flag: .japan, sheds: strapOns(h3Rows, wide: 2), fuel: .hydrogen, boosters: .solid),
         Kit(art: bytes(lvm3Rows), name: "LVM3", lands: 0, standing: true, flame: (30, 6), smoke: 1.6, steam: 1, pace: 1.05, cold: false, flag: .india, sheds: strapOns(lvm3Rows, wide: 2), fuel: .hypergolic, boosters: .solid, late: true),
-        Kit(art: starshipArt, name: "STARSHIP", lands: 1, standing: true, flame: (56, 6), smoke: 0.9, steam: 1.5, pace: 0.9, cold: true, flag: nil, caught: true, fuel: .methane),
+        Kit(art: starshipArt, name: "STARSHIP", lands: 1, standing: true, flame: (56, 6), smoke: 0.9, steam: 1.5, pace: 0.9, cold: true, flag: nil, caught: true, fuel: .methane, stage: Stage(starshipArt, upper: 33, coast: 0, fuel: .methane, back: 0)),
         Kit(art: bytes(vulcanRows), name: "VULCAN", lands: 0, standing: true, flame: (36, 6), smoke: 1.5, steam: 1.1, pace: 1.05, cold: true, flag: nil, sheds: strapOns(vulcanRows, wide: 2, count: 4), fuel: .methane, boosters: .solid),
-        Kit(art: bytes(newGlennRows), name: "N GLENN", lands: 1, standing: false, flame: (52, 7), smoke: 0.7, steam: 1.4, pace: 0.9, cold: true, flag: nil, fuel: .methane),
-        Kit(art: electronArt, name: "ELECTRON", lands: 0, standing: false, flame: (12, 2), smoke: 0.7, steam: 0.3, pace: 1.1, cold: true, flag: nil),
+        Kit(art: bytes(newGlennRows), name: "N GLENN", lands: 1, standing: false, flame: (52, 7), smoke: 0.7, steam: 1.4, pace: 0.9, cold: true, flag: nil, fuel: .methane, stage: Stage(bytes(newGlennRows), upper: 27, coast: 0.6, fuel: .hydrogen)),
+        Kit(art: electronArt, name: "ELECTRON", lands: 0, standing: false, flame: (12, 2), smoke: 0.7, steam: 0.3, pace: 1.1, cold: true, flag: nil, stage: Stage(electronArt, upper: 6, coast: 0.6, fuel: .kerosene)),
         Kit(art: bytes(ariane6Rows), name: "ARIANE 6", lands: 0, standing: true, flame: (34, 6), smoke: 1.5, steam: 1, pace: 1.1, cold: true, flag: .france, sheds: strapOns(ariane6Rows, wide: 2, count: 4), fuel: .hydrogen, boosters: .solid),
     ]
 }
