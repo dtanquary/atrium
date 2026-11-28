@@ -203,7 +203,9 @@ private let small = CGSize(width: 320, height: 200)
 
 /// The airliner and the space station run at 15 fps on battery while they paint 15 times a second, as at Speed 1×,
 /// and at the battery's rate once a higher Speed has them painting more often. The Spaceport starts between launches,
-/// at 15. Pixel City's Waterfront has no cap, Foothills runs at 15, and the Overlook at 20 until its pigeons roost.
+/// at 15. Pixel City's Waterfront has no cap, Foothills runs at 15, and the Overlook at 20 until its pigeons roost;
+/// the Airport at 15 until an aircraft is at speed on the runway. On mains power each holds 30 fps where the battery's
+/// cap is 15 and 60 elsewhere.
 @MainActor @Test func pixelRates() {
     with(["seat.speed": 1]) {
         let plane = PixelWindowSeat(size: small)
@@ -213,13 +215,28 @@ private let small = CGSize(width: 320, height: 200)
     }
     with(["seat.speed": 1]) { #expect(PixelOrbit(size: small).batteryRate == 15) }
     #expect(PixelCity(size: small, spaceport: true).batteryRate == 15)
-    #expect(PixelCity(size: small, spaceport: false).batteryRate == nil)
+    do { // let go before the next city is picked: a scene still alive would lay that city out at this size, too small for Foothills
+        let waterfront = PixelCity(size: small, spaceport: false)
+        #expect(waterfront.batteryRate == nil && waterfront.mainsRate == 60)
+    }
     let city = CGSize(width: 800, height: 500) // Foothills' valley floor needs more than 100 rows
-    with(["city.place": 1]) { #expect(PixelCity(size: city, spaceport: false).batteryRate == 15) }
+    with(["city.place": 1]) {
+        let foothills = PixelCity(size: city, spaceport: false)
+        #expect(foothills.batteryRate == 15 && foothills.mainsRate == 30)
+    }
     with(["city.place": 4, "city.previewTime": 1, "city.previewHour": 12.8]) {
         let overlook = PixelCity(size: city, spaceport: false)
-        #expect(overlook.batteryRate == 20)
+        #expect(overlook.batteryRate == 20 && overlook.mainsRate == 60)
         UserDefaults.standard.set(22.0, forKey: "city.previewHour") // posts the change it repaints on
-        #expect(overlook.batteryRate == 15)
+        #expect(overlook.batteryRate == 15 && overlook.mainsRate == 30)
+    }
+    with(["city.place": 5, "city.previewTime": 1, "city.previewHour": 12, "city.wind": 0]) {
+        let airport = PixelCity(size: city, spaceport: false)
+        var rates = Set<[Int]>()
+        for step in 0..<300 { // half a minute: two stand parked, and one comes down the approach four seconds in
+            airport.update(Double(step) / 10)
+            rates.insert([airport.batteryRate ?? 0, airport.mainsRate ?? 0])
+        }
+        #expect(rates == [[15, 30], [0, 60]])
     }
 }
