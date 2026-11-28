@@ -1,0 +1,80 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Atrium
+
+/// Runs `body` with the defaults in `settings` set, then removes them.
+@MainActor private func with(_ settings: [String: Any], _ body: () throws -> Void) rethrows {
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    try body()
+}
+
+/// Every Dappled Light surface finds its scans, and its albedo isn't the blank stand-in for a missing one.
+@MainActor @Test func dappledLightSurfacesLoad() {
+    for surface in DappledLight.surfaces {
+        let maps = [surface.albedo, surface.relief + "-nx", surface.relief + "-ny"] + (surface.depth > 0 ? [surface.relief + "-height"] : [])
+        for map in maps { #expect(FileManager.default.fileExists(atPath: resource("dappled-\(map).heic").path), "\(surface.name): \(map)") }
+        let mean = DappledLight.textures(surface).mean
+        #expect(mean > 0.05 && abs(mean - 0.216) > 0.01, "\(surface.name): mean albedo \(mean)") // 0.216 is all 128s
+    }
+}
+
+/// Dappled Light's tree leaves gaps for the light: by the afternoon Sun's image, each depth of its crown hides some
+/// of the wall and not all of it, the further two have pinholes (without them there are no round images of the Sun,
+/// and no crescents in an eclipse), and the sprays' branches are there to stay still. More Leaf cover hides more.
+@Test func dappledLightTreeLeavesGaps() {
+    let tree = DappledTree(kind: 2, seed: 6), n = DappledTree.texels
+    func shade(_ cover: Double) -> (hidden: [Double], pins: [Double], wood: Double) {
+        let made = tree.shade(cover: cover, radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0])
+        func mean(_ data: Data, _ channel: Int) -> Double {
+            stride(from: channel, to: data.count, by: 4 * 7).reduce(0.0) { $0 + Double(data[$1]) } / Double(n * n / 7) / 255
+        }
+        return ((0..<4).map { mean(made.canopy, $0) }, (0..<2).map { mean(made.pins, $0) }, mean(made.extra, 0))
+    }
+    let (thin, standard, full) = (shade(0), shade(0.5), shade(1))
+    print("Dappled Light's tree hides \(standard.hidden) of the light by depth, its pinholes pass \(standard.pins.map { $0 / 4 }), its branches hide \(standard.wood)")
+    for depth in 0..<4 {
+        #expect(standard.hidden[depth] > 0.04 && standard.hidden[depth] < 0.7, "depth \(depth) hides \(standard.hidden[depth])")
+        #expect(thin.hidden[depth] < standard.hidden[depth] && standard.hidden[depth] < full.hidden[depth], "depth \(depth) by Leaf cover")
+    }
+    #expect(standard.pins.allSatisfy { $0 > 0.004 }, "pinholes: \(standard.pins)")
+    #expect(standard.wood > 0.002)
+}
+
+/// Dappled Light's twig, for every kind of tree and many rolls, has leaves and keeps them inside its square, at
+/// their widest too (a leaf past the edge would cast a shadow cut off straight).
+@Test func dappledLightTwigFits() {
+    for kind in DappledTree.kinds.indices {
+        for seed in 1...20 {
+            var rng = SplitMix(state: UInt64(seed))
+            let leaves = DappledLight.Twig.lay(kind: kind, using: &rng).leaves
+            #expect(leaves.count >= 4 && leaves.count <= 8, "kind \(kind), seed \(seed): \(leaves.count) leaves")
+            for leaf in leaves {
+                // its square of the atlas, from 3% below its stem's end, 1.25 times as wide at the most it rolls
+                let along = SIMD2(cos(leaf.angle), sin(leaf.angle)), across = SIMD2(-along.y, along.x) * (leaf.side / 2 * 1.25)
+                for corner in [leaf.node - along * (0.03 * leaf.side) - across, leaf.node - along * (0.03 * leaf.side) + across,
+                               leaf.node + along * (0.97 * leaf.side) - across, leaf.node + along * (0.97 * leaf.side) + across] {
+                    #expect(corner.x > 0 && corner.x < DappledLight.Twig.span && corner.y > 0 && corner.y < DappledLight.Twig.span,
+                            "kind \(kind), seed \(seed): a leaf reaches \(corner)")
+                }
+            }
+        }
+    }
+}
+
+/// A wall that faces the Sun leans back under a high one, so the light never slants more than 40° from square to it:
+/// at a midsummer midday at 40°N the Sun is 73° up, which raked an upright wall and drew every shadow out. A wall
+/// that faces a compass point stands upright, and takes the Sun as it comes.
+@MainActor @Test func dappledLightLeansBack() {
+    let midsummer: [String: Any] = ["dappled.previewTime": 1.0, "dappled.previewHour": 13.0, "dappled.date": "2026-06-21", "dappled.weather": 1.0,
+                                    "latitude": 40.0, "longitude": -90.0]
+    with(midsummer) {
+        let square = DappledLight(size: CGSize(width: 320, height: 200)).from.z
+        #expect(square > cos(40.5 * .pi / 180) && square < cos(39.5 * .pi / 180), "facing the Sun: the cosine of the slant is \(square)")
+    }
+    with(midsummer.merging(["dappled.facing": 1.0]) { $1 }) {
+        let south = DappledLight(size: CGSize(width: 320, height: 200)).from.z
+        #expect(south < 0.4, "facing south: the cosine of the slant is \(south)")
+    }
+}
