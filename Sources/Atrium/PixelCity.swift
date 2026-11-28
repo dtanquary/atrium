@@ -3156,7 +3156,7 @@ final class PixelCity: SKScene, BatteryPaced {
                         let blown = back * (Float.random(in: 1...5) * now.scale)
                         puff(at.x + .random(in: -0.7...0.7), at.y, blown.x + .random(in: -1.2...1.2), blown.y,
                              (1.4 * now.scale + 1) * smoke, 0.24 * smoke, (3.2 * now.scale + 2.3) * smoke * .random(in: 0.85...1.2),
-                             .random(in: 46...54) * (0.55 + 0.45 * now.scale)) // the far end goes first
+                             .random(in: 49...51) * (0.55 + 0.45 * now.scale)) // the far end goes first, and neighbours together
                     }
                 }
                 if laid { trailFrom = end }
