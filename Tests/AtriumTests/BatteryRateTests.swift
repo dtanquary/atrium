@@ -196,9 +196,9 @@ private let small = CGSize(width: 320, height: 200)
     }
 }
 
-/// Dappled Light runs at 10 fps on battery under an overcast sky, which casts no leaf shadows.
+/// Dappled Light runs at 20 fps on battery under an overcast sky too: a weak sun still casts the leaves' shadows.
 @MainActor @Test func dappledLightRateUnderCloud() {
-    with(["dappled.weather": 3]) { #expect(DappledLight(size: small).batteryRate == 10) }
+    with(["dappled.weather": 3]) { #expect(DappledLight(size: small).batteryRate == 20) }
 }
 
 /// The airliner and the space station run at 15 fps on battery while they paint 15 times a second, as at Speed 1×,
