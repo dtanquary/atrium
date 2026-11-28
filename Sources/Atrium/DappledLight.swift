@@ -86,6 +86,13 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// to keep it there. A wall stood upright meets a summer midday Sun (73° up at 40°N) at a rake that draws every
     /// shadow out into a smear, for the five hours either side of noon.
     private static let slant = 40.0
+    /// How high the Sun has to be, degrees, to take over from the night's light: just clear of the horizon. The two
+    /// change places over a quarter of a degree either side (a minute or two), the shade soft between them.
+    private static let daybreak = 1.15
+    /// The least the light that casts the shadows stands over the sky's light on the wall. The point of the
+    /// wallpaper is the dappled light, so it is never left too faint to see, however true that would be: a
+    /// streetlight under a bright twilight sky, a half Moon, the Sun's first red light.
+    private static let least = 2.5
 
     private let wall = SKSpriteNode()
     let trim = TrimNode()
@@ -162,8 +169,9 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     private var leafWays: [(f: SIMD4<Double>, turn: SIMD4<Double>, roll: SIMD4<Double>, rank: Double)] = []
     /// The share of the leaves the season has out (`light()`), and whether they are coming down.
     private(set) var leavesOut = 1.0, leavesFall = false
-    /// Whether the Sun is up at the moment shown (for the tests).
-    private(set) var lightUp = false
+    /// Whether the Sun is up at the moment shown, how high it is (degrees), and how far the light that casts the
+    /// shadows stands over the sky's on the wall (for the tests).
+    private(set) var lightUp = false, sunHeight = 0.0, contrast = 0.0
     /// The window Settings pick. (Before there was one for any surface, "Oak floor by a window" was the eighth surface.)
     private static var window: Int {
         if UserDefaults.standard.object(forKey: "dappled.window") == nil, UserDefaults.standard.double(forKey: "dappled.surface") > 6.5 { return 1 }
@@ -342,6 +350,20 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         return (out * cos(lean) + V(0, 0, 1) * sin(lean), V(-out.y, out.x, 0), V(0, 0, 1) * cos(lean) - out * sin(lean))
     }
 
+    /// The light as a surface that faces it takes it: from where it is round the sky, but no lower nor higher than
+    /// suits the surface, which turns to it as a wall leans back. A floor, between 25° and 50° up: the real Sun
+    /// skims a floor for an hour at each end of a winter day, lighting nothing (Dave's screenshot at sunrise,
+    /// 2026-11-28: "basically no dappled light at all"), and a high summer one squeezes a window's patch to a
+    /// strip. A wall indoors, between 8° and 45°, or the window's patch stands on end. A wall outdoors takes it
+    /// as it is (`wallFrame` leans it back), and so does any surface that faces a compass point.
+    private func aimed(_ light: V) -> V {
+        let level = SIMD2(light.x, light.y)
+        guard Self.knob(.facing).rounded() < 0.5, surface.floor || Self.window > 0, light.z > -0.02, length(level) > 1e-6 else { return light }
+        let range = surface.floor ? (25.0, 50.0) : (8.0, 45.0)
+        let high = min(max(asin(min(light.z, 1)) * 180 / .pi, range.0), range.1) * .pi / 180, flat = normalize(level) * cos(high)
+        return V(flat.x, flat.y, sin(high))
+    }
+
     /// The light falling from `from` (a unit vector in the wall's frame: right, up, out), in wall metres: how far the
     /// shadow of something `depth` metres out from the wall lands from it.
     private(set) var from = V(0, 0.5, 0.87)
@@ -357,10 +379,13 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let moon = normalize(toHorizon * moonSeen.direction)
         let air = Atmosphere.shared
         let altitude = asin(sun.z) * 180 / .pi
-        let isNight = altitude < -1.5
-        lightUp = altitude > 0
+        // What casts the shadows: the Sun from just clear of the horizon; before that the night's light, the Moon if
+        // it's asked for, up and more than a sliver, else the streetlight, which so stays on through twilight.
+        let isNight = altitude < Self.daybreak, window = Self.window
+        let byMoon = isNight && Self.knob(.night) < 0.5 && moon.z > 0.05 && (1 - dot(moon, sun)) / 2 > 0.1
+        (lightUp, sunHeight) = (altitude > 0, altitude)
         // Below the horizon neither light shows, so turning from the Sun to the Moon there can't be seen.
-        let wallFrame = self.wallFrame(facing: isNight && Self.knob(.night) < 0.5 ? moon : sun)
+        let wallFrame = self.wallFrame(facing: byMoon ? moon : sun)
         func onWall(_ v: V) -> V { V(dot(v, wallFrame.right), dot(v, wallFrame.up), dot(v, wallFrame.out)) }
 
         // Skylight on the wall: blue by day, fading through twilight to the glow of towns. Photos of leaf shadows on
@@ -374,7 +399,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         var toward = sun, radius = 0.2666 * .pi / 180 / (1 - 0.0167 * cos((357.53 + 0.98560028 * (jd - 2451545)) * .pi / 180))
         var strength = pow(air.sunlight(0.2, sun.z), V(repeating: 2)) // the low air is hazier than the model's, so twice the path
         var mask = SIMD4<Float>(0, 0, 0, 1)
-        var term = SIMD2<Float>(1, 0)
+        var term = SIMD2<Float>(1, 0), lamp = false
         if !isNight {
             // The Moon over the Sun, seen from here; or a partial eclipse to preview.
             let moonRadius = asin(1737.4 / moonSeen.km)
@@ -390,13 +415,15 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 sky *= 1 - 0.97 * covered
                 overcastSky *= 1 - 0.97 * covered
             }
-        } else if Self.knob(.night) > 0.5 {
-            // A streetlight up to the left, warm, on from a little after sunset.
-            toward = wallFrame.right * -0.55 + wallFrame.up * 0.35 + wallFrame.out * 0.76
-            toward = normalize(toward)
+        } else if !byMoon {
+            // A streetlight, warm: up to the left of a wall outdoors; through a window, from where its patch of
+            // light fills the screen as the Sun's does (45° up over a floor, in from the window's side of a wall).
+            let at: V = surface.floor ? V(-0.2, 0.7, 0.68) : window > 0 ? V(-0.72 * windowSide, 0.3, 0.6) : V(-0.55, 0.35, 0.76)
+            toward = normalize(wallFrame.right * at.x + wallFrame.up * at.y + wallFrame.out * at.z)
             radius = 0.008 // a 20 cm globe 12 m away
-            strength = V(1.0, 0.55, 0.2) * 0.002 * smoothstep(-1.5, -4, altitude) // sodium orange
+            strength = V(1.0, 0.55, 0.2) * 0.002 // sodium orange
             sky += strength * 0.06
+            lamp = true
         } else {
             // Moonlight: a 2.5-millionth of sunlight at full, falling off faster than the lit fraction, and each
             // gap's image is the Moon's phase.
@@ -411,11 +438,10 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             mask = SIMD4(0, 0, 0, Float(-dot(sun, moon)))
         }
 
-        let seen = onWall(toward)
+        let aim = lamp ? toward : aimed(toward), seen = onWall(aim)
         from = seen
         // The source is in front of the wall, above the horizon, and on the window's side.
-        let window = Self.window
-        let lights = seen.z > 0.02 && toward.z > -0.01 && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05))
+        let lights = seen.z > 0.02 && (lamp || toward.z > -0.01) && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05))
         // The window is as wide as its patch of light should be on the screen, and two thirds as tall: on a floor
         // the patch is the window's own width; on a wall it is that times the light's slant along the wall to the
         // side, tan 50° where the wall faces the Sun.
@@ -425,14 +451,19 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let fade = smoothstep(0.02, 0.12, cosine) // grazing light fades rather than stopping at an edge
         // Sunlight bounced off the ground and everything around warms the shade, most at golden hour when the sky is dim.
         if !isNight { sky += strength * 0.05 * pow(1 - max(sun.z, 0), 3) }
+        // Never too faint to see (`least`), and the night's light and the Sun change places through a soft moment.
+        let weights = V(0.2126, 0.7152, 0.0722), cast = dot(strength * cosine, weights), shade = dot(sky, weights)
+        if lights, cast > 0 { strength *= max(1, Self.least * shade / cast) }
+        strength *= isNight ? smoothstep(Self.daybreak, Self.daybreak - 0.25, altitude) : smoothstep(Self.daybreak, Self.daybreak + 0.25, altitude)
         lit = (lights ? strength * fade : .zero, sky, overcastSky, 1)
+        contrast = shade > 0 ? dot(lit.direct * cosine, weights) / shade : 0
         let shadowless = lit.direct == .zero || conditions.sunshine == .overcast
         (batteryRate, mainsRate) = (shadowless ? 10 : 20, shadowless ? 20 : nil)
 
         // The wall as the light sees it: across and up the plane square to the rays, where the tree's silhouette is
         // its own size and the light's image round, so on the wall both stretch with the slant; and each layer's
         // place there, which slides as the light moves, the far layers most.
-        let (e1, e2) = basis(toward)
+        let (e1, e2) = basis(aim)
         toLight.vectorFloat4Value = SIMD4<Float>([dot(wallFrame.right, e1), dot(wallFrame.up, e1), dot(wallFrame.right, e2), dot(wallFrame.up, e2)].map(Float.init))
         let slide = SIMD2(dot(wallFrame.out, e1), dot(wallFrame.out, e2))
         let depths = DappledTree.depths.map { $0 * (surface.floor || window > 0 ? Self.floorNear : 1) }, at = depths.map { slide * $0 }
@@ -451,13 +482,15 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         asked = DappledShade.Light(kind: Self.kind, leaves: DappledTree.share(Self.knob(.cover)) * leavesOut, radii: depths.map { min($0 / max(cosine, 0.25) * radius * texel, 22) },
                                    mask: mask, term: term)
         direction.vectorFloat3Value = SIMD3<Float>(seen)
-        frame2.vectorFloat4Value.w = Float(smoothstep(-3, -10, altitude) * (Self.knob(.night) > 0.5 ? 0.3 : 1)) // lamplight stays warm
+        frame2.vectorFloat4Value.w = Float(smoothstep(-3, -10, altitude) * (lamp ? 0.3 : 1)) // lamplight stays warm
 
         // The eye adapts: the wall's brightness follows the light only as its 0.18th power, and dims further at night.
         let cloudy = conditions.sunshine == .overcast
         let scene = (cloudy ? overcastSky : sky + lit.direct * cosine * 0.5)
         let luminance = max(dot(scene, V(0.2126, 0.7152, 0.0722)), 1e-9)
-        let streetlight = Self.knob(.night) > 0.5 ? 0.25 : 0 // lamplight is bright for its size, so the eye stays dimmer
+        // Lamplight is bright for its size, so the eye stays dimmer; but not on the charcoal wall, where that left
+        // the lamp's patch too dark to see.
+        let streetlight = lamp && !charcoal ? 0.25 : 0.0
         lit.exposure = 1.8 * pow(luminance / 0.33, -0.82) / 0.33 * (1 - (0.5 + streetlight) * smoothstep(-3, -10, altitude))
         // A charcoal wall would go black by night, so in Dark Mode the glow of the sky is five times as strong on it.
         if charcoal {
@@ -954,9 +987,9 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 }
                 sunlit *= inside * lit;
                 // The room is lit by the sky through the window: dimmer and warmer than outdoors, brightest where the light
-                // comes in, which is all there is under cloud. The tree's shadow from the sky doesn't reach in here.
+                // comes in, with the tree's soft shadow from the sky across it, which is all there is under cloud.
                 float glow = smoothstep(-0.25, 0.25, wide - abs(a.x)) * smoothstep(-0.3, 0.2, a.y) * smoothstep(-0.3, 0.2, tall - a.y);
-                amb = u_amb * vec3(1.0, 0.9, 0.78) * (0.25 + 0.9 * glow);
+                amb = u_amb * vec3(1.0, 0.9, 0.78) * (0.25 + 0.9 * glow * (1.0 - 0.5 * hidden * u_wind.x * u_wind.y));
             }
             vec3 light = amb + u_light * sunlit * max(dot(normal, u_dir), 0.0);
             vec3 col = sqrt(1.0 - exp(-albedo * light));

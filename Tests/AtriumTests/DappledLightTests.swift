@@ -204,3 +204,29 @@ import Testing
         }
     }
 }
+
+/// Dappled Light is never without its light: every ten minutes of a winter day and a midsummer one, on a plaster
+/// wall, on an oak floor through a window (where the Sun at the horizon used to light nothing for an hour at each end
+/// of the day) and on a wall indoors, by streetlight or moonlight at night, whatever casts the shadows stands well over
+/// the sky's light on the wall. But for the moment the night's light and the Sun change places, a quarter of a degree
+/// either side of the Sun's clearing the horizon.
+@MainActor @Test func dappledLightIsNeverWithoutItsLight() {
+    let looks: [(String, [String: Any])] = [("a plaster wall", [:]), ("a plaster wall by moonlight", ["dappled.night": 0.0]),
+                                            ("an oak floor through a window", ["dappled.surface": 6.0, "dappled.window": 1.0]),
+                                            ("a wall indoors", ["dappled.window": 2.0])]
+    for day in ["2026-11-28", "2026-06-21"] {
+        for (name, look) in looks {
+            let settings: [String: Any] = ["latitude": 40.0, "longitude": -90.0, "dappled.date": day, "dappled.previewTime": 1.0, "dappled.previewHour": 0.0,
+                                           "dappled.weather": 1.0, "dappled.seed": 6.0]
+            with(settings.merging(look) { $1 }) {
+                let scene = DappledLight(size: CGSize(width: 320, height: 200))
+                var faint: [String] = []
+                for step in 0..<144 {
+                    UserDefaults.standard.set(Double(step) / 6, forKey: "dappled.previewHour") // the scene follows the change
+                    if abs(scene.sunHeight - 1.15) > 0.3, scene.contrast < 2.4 { faint.append(String(format: "%.2f h: %.2f", Double(step) / 6, scene.contrast)) }
+                }
+                #expect(faint.isEmpty, "\(name) on \(day): \(faint.prefix(6))")
+            }
+        }
+    }
+}
