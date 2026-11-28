@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Metal
 import SpriteKit
 import Testing
 @testable import Atrium
@@ -164,4 +165,42 @@ import Testing
     #expect(leaves(["dappled.tree": 7.0, "dappled.season": 4.0]) == 1) // a palm
     #expect(leaves(["dappled.tree": 1.0, "dappled.season": 0.0]) == 1) // the real season, mid-July
     #expect(leaves(["dappled.tree": 1.0, "dappled.season": 0.0, "dappled.date": "2027-01-15"]) == 0)
+}
+
+/// Through a window, the patch of light spans the share of the screen's width that Window size asks: on an oak floor
+/// through blinds at midday, under a bare tree, three quarters of the columns of the picture have light in them as it
+/// comes, and half at 0.5.
+@MainActor @Test func dappledLightWindowFillsTheScreen() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
+    let size = CGSize(width: 600, height: 390), (w, h) = (1200, 780)
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]
+    descriptor.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: descriptor))
+    let midday: [String: Any] = ["latitude": 40.0, "longitude": -90.0, "dappled.date": "2026-09-26", "dappled.previewTime": 1.0, "dappled.previewHour": 13.5,
+                                 "dappled.weather": 1.0, "dappled.surface": 6.0, "dappled.window": 3.0, "dappled.tree": 1.0, "dappled.season": 4.0,
+                                 "dappled.twig": 0.0, "dappled.passing": 0.0, "dappled.seed": 6.0]
+    for (asked, settings) in [(0.75, midday), (0.5, midday.merging(["dappled.windowSize": 0.5]) { $1 })] {
+        try with(settings) {
+            let renderer = SKRenderer(device: device)
+            renderer.scene = DappledLight(size: size)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            let start = ProcessInfo.processInfo.systemUptime + 1
+            for frame in 0...3 {
+                renderer.update(atTime: start + Double(frame) / 30)
+                let buffer = try #require(queue.makeCommandBuffer())
+                renderer.render(withViewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: buffer, renderPassDescriptor: pass)
+                buffer.commit()
+                buffer.waitUntilCompleted()
+            }
+            var pixels = [UInt32](repeating: 0, count: w * h)
+            texture.getBytes(&pixels, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            let brightest = (0..<w).map { x in stride(from: 0, to: h, by: 3).map { Int(pixels[$0 * w + x] >> 8 & 255) }.max()! }
+            let middle = (brightest.max()! + brightest.min()!) / 2, lit = Double(brightest.filter { $0 > middle }.count) / Double(w)
+            #expect(abs(lit - asked) < 0.05, "Window size \(asked): \(lit) of the columns are lit")
+        }
+    }
 }
