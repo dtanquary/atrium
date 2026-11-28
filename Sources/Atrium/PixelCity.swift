@@ -15,7 +15,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private enum K: Int {
         case view, shuffle, shuffleMinutes, looking, flightsDay, flightsNight, wind, launches
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
-        case vulcan, newGlenn, electron, ariane6, live
+        case vulcan, newGlenn, electron, ariane6, live, fleet
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -32,28 +32,31 @@ final class PixelCity: SKScene, BatteryPaced {
         (.previewHour, Knob(key: "city.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
                             shownWhen: "city.previewTime")),
     ]
-    /// Pixel Spaceport's settings: how often it launches, a switch for each rocket, and a view and a time preview of its own.
+    /// Pixel Spaceport's settings: how often it launches, which rockets fly (a fleet from the menu, or a switch for each
+    /// rocket while the menu says Chosen below), and a view and a time preview of its own.
     nonisolated private static let launchKnobs: [(K, Knob)] = [
         (.launches, Knob(key: "spaceport.launches", label: "Launches", range: 0.25...3, standard: 1, section: "Launches", format: .times)),
         (.live, Knob(key: "spaceport.live", label: "Follow real launches", range: 0...1, standard: 0, section: "Launches", format: .toggle)),
-        (.falcon9, Knob(key: "spaceport.rocket.falcon9", label: "Falcon 9", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.falconHeavy, Knob(key: "spaceport.rocket.heavy", label: "Falcon Heavy", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.starship, Knob(key: "spaceport.rocket.starship", label: "Starship", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.newGlenn, Knob(key: "spaceport.rocket.newglenn", label: "New Glenn", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.vulcan, Knob(key: "spaceport.rocket.vulcan", label: "Vulcan", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.electron, Knob(key: "spaceport.rocket.electron", label: "Electron", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.sls, Knob(key: "spaceport.rocket.sls", label: "SLS", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.shuttle, Knob(key: "spaceport.rocket.shuttle", label: "Space Shuttle", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.saturnV, Knob(key: "spaceport.rocket.saturn", label: "Saturn V", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.ariane6, Knob(key: "spaceport.rocket.ariane6", label: "Ariane 6", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.ariane, Knob(key: "spaceport.rocket.ariane", label: "Ariane 5", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.titan, Knob(key: "spaceport.rocket.titan", label: "Gemini-Titan", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.atlas, Knob(key: "spaceport.rocket.atlas", label: "Mercury-Atlas", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.redstone, Knob(key: "spaceport.rocket.redstone", label: "Mercury-Redstone", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.soyuz, Knob(key: "spaceport.rocket.soyuz", label: "Soyuz", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.longMarch, Knob(key: "spaceport.rocket.longmarch", label: "Long March 5", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.h3, Knob(key: "spaceport.rocket.h3", label: "H3", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
-        (.lvm3, Knob(key: "spaceport.rocket.lvm3", label: "LVM3", range: 0...1, standard: 1, section: "Rockets", format: .toggle)),
+        (.fleet, Knob(key: "spaceport.fleet", label: "Fleet", range: 0...4, standard: 0, section: "Rockets",
+                      format: .choice(["Chosen below", "Everything", "Flying today", "Reusable", "The Space Race"]))),
+        (.falcon9, Knob(key: "spaceport.rocket.falcon9", label: "Falcon 9", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.falconHeavy, Knob(key: "spaceport.rocket.heavy", label: "Falcon Heavy", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.starship, Knob(key: "spaceport.rocket.starship", label: "Starship", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.newGlenn, Knob(key: "spaceport.rocket.newglenn", label: "New Glenn", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.vulcan, Knob(key: "spaceport.rocket.vulcan", label: "Vulcan", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.electron, Knob(key: "spaceport.rocket.electron", label: "Electron", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.sls, Knob(key: "spaceport.rocket.sls", label: "SLS", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.shuttle, Knob(key: "spaceport.rocket.shuttle", label: "Space Shuttle", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.saturnV, Knob(key: "spaceport.rocket.saturn", label: "Saturn V", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.ariane6, Knob(key: "spaceport.rocket.ariane6", label: "Ariane 6", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.ariane, Knob(key: "spaceport.rocket.ariane", label: "Ariane 5", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.titan, Knob(key: "spaceport.rocket.titan", label: "Gemini-Titan", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.atlas, Knob(key: "spaceport.rocket.atlas", label: "Mercury-Atlas", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.redstone, Knob(key: "spaceport.rocket.redstone", label: "Mercury-Redstone", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.soyuz, Knob(key: "spaceport.rocket.soyuz", label: "Soyuz", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.longMarch, Knob(key: "spaceport.rocket.longmarch", label: "Long March 5", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.h3, Knob(key: "spaceport.rocket.h3", label: "H3", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
+        (.lvm3, Knob(key: "spaceport.rocket.lvm3", label: "LVM3", range: 0...1, standard: 1, section: "Rockets", format: .toggle, shownWhen: "spaceport.fleet", shownAt: 0)),
         (.looking, Knob(key: "spaceport.looking", label: "Looking", range: 0...8, standard: 0, section: "View", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
         (.previewTime, Knob(key: "spaceport.previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview", format: .toggle)),
         (.previewHour, Knob(key: "spaceport.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
@@ -2565,8 +2568,19 @@ final class PixelCity: SKScene, BatteryPaced {
         (.titan, .titan), (.atlas, .atlas), (.redstone, .redstone), (.soyuz, .soyuz), (.longMarch, .longMarch), (.h3, .h3), (.lvm3, .lvm3),
         (.vulcan, .vulcan), (.newGlenn, .newGlenn), (.electron, .electron), (.ariane6, .ariane6),
     ]
+    /// The fleets Settings' Fleet menu offers in place of the switches, in the menu's order after Chosen below:
+    /// everything; what was flying in 2026; those whose boosters come back, so that every lift-off has its landing;
+    /// and the Space Race's, Mercury to Apollo and the Soyuz.
+    private static let fleets: [[Rocket]] = [
+        fleet.map(\.rocket),
+        [.falcon9, .heavy, .starship, .newGlenn, .vulcan, .electron, .sls, .ariane6, .soyuz, .longMarch, .h3, .lvm3],
+        [.falcon9, .heavy, .starship, .newGlenn],
+        [.redstone, .atlas, .titan, .saturnV, .soyuz],
+    ]
     // ponytail: with every rocket switched off it flies them all, so the pad is never left empty
     private static var rockets: [Rocket] {
+        let pick = Int(launchKnobs.first { $0.0 == .fleet }?.1.value ?? 0)
+        if fleets.indices.contains(pick - 1) { return fleets[pick - 1] }
         let on = fleet.filter { rocket in launchKnobs.first { $0.0 == rocket.knob }?.1.value ?? 1 > 0.5 }.map(\.rocket)
         return on.isEmpty ? fleet.map(\.rocket) : on
     }

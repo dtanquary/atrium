@@ -227,3 +227,19 @@ func pixelSpaceportBurnsEachRocketsFuel(of rocket: String, at seconds: Double, b
     #expect(rates[400] == [15, 30], "once it has gone: \(String(describing: rates[400]))")
     #expect(rates[700] == [20, nil], "as its booster comes down: \(String(describing: rates[700]))")
 }
+
+/// Settings' Fleet menu flies a set of rockets whatever the switches say: the Space Race's five and nothing else,
+/// and with Reusable, where every booster comes back, a landing or a catch after every lift-off.
+@MainActor @Test(arguments: [(4, ["REDSTONE", "ATLAS", "TITAN II", "SATURN V", "SOYUZ"]), (3, ["FALCON 9", "F HEAVY", "STARSHIP", "N GLENN"])])
+func pixelSpaceportFliesAFleet(_ pick: Int, of fleet: [String]) throws {
+    let settings: [String: Double] = ["spaceport.launches": 3, "spaceport.fleet": Double(pick), "spaceport.rocket.saturn": 0, "spaceport.rocket.falcon9": 0]
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    let scene = PixelCity(size: CGSize(width: 800, height: 500), spaceport: true)
+    var flown = Set<String>()
+    for step in 0..<9_000 {
+        scene.update(Double(step) / 10)
+        flown.insert(scene.rocketName)
+    }
+    #expect(flown.isSubset(of: fleet) && flown.count >= 3, "\(flown.sorted())")
+}
