@@ -93,6 +93,13 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// wallpaper is the dappled light, so it is never left too faint to see, however true that would be: a
     /// streetlight under a bright twilight sky, a half Moon, the Sun's first red light.
     private static let least = 2.5
+    /// How squarely the Sun (or the Moon) has to meet a wall to cast its shadows, as a cosine (6° off skimming it):
+    /// short of that, behind a wall that faces a compass point or only grazing it, the streetlight does, by day too,
+    /// and the two change places a little either side (Dave, 2026-11-28: "always some dapples").
+    private static let skim = 0.11
+    /// The least of the Sun's direct light that cloud lets through: under an overcast sky, and while a cloud is
+    /// over the Sun on a partly cloudy day, a weak sun still casts soft dapples (Dave, the same day).
+    private static let dimmest = 0.3
 
     private let wall = SKSpriteNode()
     let trim = TrimNode()
@@ -130,8 +137,8 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// clouds, and the exposure the eye has settled on.
     private var lit = (direct: V.zero, sky: V.zero, overcastSky: V.zero, exposure: 1.0)
     /// 20 fps on battery while direct light (the Sun's, the Moon's or the streetlight's) casts the leaves' shadows,
-    /// whose sway moves about 42 px a second in a light breeze; 10 with none, overcast or the source behind the wall
-    /// or set, when only the soft skylight's shade moves.
+    /// whose sway moves about 42 px a second in a light breeze; 10 with none, which is now only the moment the
+    /// night's light and the Sun change places.
     var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
     /// With no direct light only the sky's soft shade sways, a few centimetres over metres of blur: 20 fps shows
     /// it as well as any rate, on mains power too.
@@ -172,6 +179,9 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
     /// Whether the Sun is up at the moment shown, how high it is (degrees), and how far the light that casts the
     /// shadows stands over the sky's on the wall (for the tests).
     private(set) var lightUp = false, sunHeight = 0.0, contrast = 0.0
+    /// False for the moment two lights are changing places (the night's and the Sun's, or the streetlight's and a Sun
+    /// coming round onto the wall), when the light is let fall (for the tests).
+    private(set) var settled = true
     /// The window Settings pick. (Before there was one for any surface, "Oak floor by a window" was the eighth surface.)
     private static var window: Int {
         if UserDefaults.standard.object(forKey: "dappled.window") == nil, UserDefaults.standard.double(forKey: "dappled.surface") > 6.5 { return 1 }
@@ -350,17 +360,20 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         return (out * cos(lean) + V(0, 0, 1) * sin(lean), V(-out.y, out.x, 0), V(0, 0, 1) * cos(lean) - out * sin(lean))
     }
 
-    /// The light as a surface that faces it takes it: from where it is round the sky, but no lower nor higher than
-    /// suits the surface, which turns to it as a wall leans back. A floor, between 25° and 50° up: the real Sun
-    /// skims a floor for an hour at each end of a winter day, lighting nothing (Dave's screenshot at sunrise,
-    /// 2026-11-28: "basically no dappled light at all"), and a high summer one squeezes a window's patch to a
-    /// strip. A wall indoors, between 8° and 45°, or the window's patch stands on end. A wall outdoors takes it
-    /// as it is (`wallFrame` leans it back), and so does any surface that faces a compass point.
+    /// The light as a surface that faces it takes it: from where it is round the sky, its height squeezed into what
+    /// suits the surface, which turns to it as a wall leans back. A floor: 22° up with the light on the horizon,
+    /// 38° at a winter noon's 27°, 48° at a midsummer one's 73°. The real Sun skims a floor for an hour at each end
+    /// of a winter day, lighting nothing (Dave's screenshot at sunrise, 2026-11-28: "basically no dappled light at
+    /// all"), and a high summer one squeezes a window's patch to a strip. A wall indoors: 8° to 42°, or the
+    /// window's patch stands on end. Squeezed and not held between two heights: held, a winter Sun that never
+    /// clears the lower one left the patch and every shadow where they were from sunrise to sunset. A wall outdoors
+    /// takes the light as it is (`wallFrame` leans it back), and so does any surface that faces a compass point.
     private func aimed(_ light: V) -> V {
         let level = SIMD2(light.x, light.y)
         guard Self.knob(.facing).rounded() < 0.5, surface.floor || Self.window > 0, light.z > -0.02, length(level) > 1e-6 else { return light }
-        let range = surface.floor ? (25.0, 50.0) : (8.0, 45.0)
-        let high = min(max(asin(min(light.z, 1)) * 180 / .pi, range.0), range.1) * .pi / 180, flat = normalize(level) * cos(high)
+        let (low, more, ease) = surface.floor ? (22.0, 30.0, 35.0) : (8.0, 40.0, 40.0)
+        let up = max(asin(min(light.z, 1)) * 180 / .pi, 0)
+        let high = (low + more * (1 - exp(-up / ease))) * .pi / 180, flat = normalize(level) * cos(high)
         return V(flat.x, flat.y, sin(high))
     }
 
@@ -400,6 +413,16 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         var strength = pow(air.sunlight(0.2, sun.z), V(repeating: 2)) // the low air is hazier than the model's, so twice the path
         var mask = SIMD4<Float>(0, 0, 0, 1)
         var term = SIMD2<Float>(1, 0), lamp = false
+        /// The streetlight, warm: up to the left of a wall outdoors; through a window, from where its patch of light
+        /// fills the screen as the Sun's does (45° up over a floor, in from the window's side of a wall).
+        func streetlight() {
+            let at: V = surface.floor ? V(-0.2, 0.7, 0.68) : window > 0 ? V(-0.72 * windowSide, 0.3, 0.6) : V(-0.55, 0.35, 0.76)
+            toward = normalize(wallFrame.right * at.x + wallFrame.up * at.y + wallFrame.out * at.z)
+            radius = 0.008 // a 20 cm globe 12 m away
+            strength = V(1.0, 0.55, 0.2) * 0.002 // sodium orange
+            (mask, term, lamp) = (SIMD4(0, 0, 0, 1), SIMD2(1, 0), true)
+            sky += strength * 0.06
+        }
         if !isNight {
             // The Moon over the Sun, seen from here; or a partial eclipse to preview.
             let moonRadius = asin(1737.4 / moonSeen.km)
@@ -416,14 +439,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
                 overcastSky *= 1 - 0.97 * covered
             }
         } else if !byMoon {
-            // A streetlight, warm: up to the left of a wall outdoors; through a window, from where its patch of
-            // light fills the screen as the Sun's does (45° up over a floor, in from the window's side of a wall).
-            let at: V = surface.floor ? V(-0.2, 0.7, 0.68) : window > 0 ? V(-0.72 * windowSide, 0.3, 0.6) : V(-0.55, 0.35, 0.76)
-            toward = normalize(wallFrame.right * at.x + wallFrame.up * at.y + wallFrame.out * at.z)
-            radius = 0.008 // a 20 cm globe 12 m away
-            strength = V(1.0, 0.55, 0.2) * 0.002 // sodium orange
-            sky += strength * 0.06
-            lamp = true
+            streetlight()
         } else {
             // Moonlight: a 2.5-millionth of sunlight at full, falling off faster than the lit fraction, and each
             // gap's image is the Moon's phase.
@@ -438,10 +454,21 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
             mask = SIMD4(0, 0, 0, Float(-dot(sun, moon)))
         }
 
-        let aim = lamp ? toward : aimed(toward), seen = onWall(aim)
+        var aim = lamp ? toward : aimed(toward), seen = onWall(aim)
+        /// Whether the source is in front of the wall, above the horizon, and on the window's side.
+        func falls() -> Bool { seen.z > 0.02 && (lamp || toward.z > -0.01) && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05)) }
+        // Where the Sun or the Moon is behind the wall or only skims it, the streetlight casts the shadows (`skim`).
+        var turn = 1.0
+        if !lamp {
+            let square = falls() ? seen.z : 0
+            turn = square < Self.skim ? smoothstep(Self.skim, Self.skim - 0.02, square) : smoothstep(Self.skim, Self.skim + 0.02, square)
+            if square < Self.skim {
+                streetlight()
+                (aim, seen) = (toward, onWall(toward))
+            }
+        }
         from = seen
-        // The source is in front of the wall, above the horizon, and on the window's side.
-        let lights = seen.z > 0.02 && (lamp || toward.z > -0.01) && (window == 0 || (surface.floor ? seen.y > 0.02 : abs(seen.x) > 0.05))
+        let lights = falls()
         // The window is as wide as its patch of light should be on the screen, and two thirds as tall: on a floor
         // the patch is the window's own width; on a wall it is that times the light's slant along the wall to the
         // side, tan 50° where the wall faces the Sun.
@@ -450,14 +477,16 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let cosine = max(seen.z, 0)
         let fade = smoothstep(0.02, 0.12, cosine) // grazing light fades rather than stopping at an edge
         // Sunlight bounced off the ground and everything around warms the shade, most at golden hour when the sky is dim.
-        if !isNight { sky += strength * 0.05 * pow(1 - max(sun.z, 0), 3) }
+        if !isNight, !lamp { sky += strength * 0.05 * pow(1 - max(sun.z, 0), 3) }
         // Never too faint to see (`least`), and the night's light and the Sun change places through a soft moment.
         let weights = V(0.2126, 0.7152, 0.0722), cast = dot(strength * cosine, weights), shade = dot(sky, weights)
         if lights, cast > 0 { strength *= max(1, Self.least * shade / cast) }
-        strength *= isNight ? smoothstep(Self.daybreak, Self.daybreak - 0.25, altitude) : smoothstep(Self.daybreak, Self.daybreak + 0.25, altitude)
+        let cross = turn * (isNight ? smoothstep(Self.daybreak, Self.daybreak - 0.25, altitude) : smoothstep(Self.daybreak, Self.daybreak + 0.25, altitude))
+        strength *= cross
+        settled = cross > 0.999
         lit = (lights ? strength * fade : .zero, sky, overcastSky, 1)
         contrast = shade > 0 ? dot(lit.direct * cosine, weights) / shade : 0
-        let shadowless = lit.direct == .zero || conditions.sunshine == .overcast
+        let shadowless = lit.direct == .zero
         (batteryRate, mainsRate) = (shadowless ? 10 : 20, shadowless ? 20 : nil)
 
         // The wall as the light sees it: across and up the plane square to the rays, where the tree's silhouette is
@@ -486,7 +515,7 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
 
         // The eye adapts: the wall's brightness follows the light only as its 0.18th power, and dims further at night.
         let cloudy = conditions.sunshine == .overcast
-        let scene = (cloudy ? overcastSky : sky + lit.direct * cosine * 0.5)
+        let scene = (cloudy ? overcastSky + lit.direct * cosine * 0.5 * Self.dimmest : sky + lit.direct * cosine * 0.5)
         let luminance = max(dot(scene, V(0.2126, 0.7152, 0.0722)), 1e-9)
         // Lamplight is bright for its size, so the eye stays dimmer; but not on the charcoal wall, where that left
         // the lamp's patch too dark to see.
@@ -533,8 +562,8 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         let sunny: Double
         switch conditions.sunshine {
         case .clear: sunny = 1
-        case .overcast: sunny = 0
-        case .partlyCloudy: sunny = smoothstep(conditions.cloudCover / 100 - 0.12, conditions.cloudCover / 100 + 0.12, Self.slowNoise(clock / 70))
+        case .overcast: sunny = Self.dimmest
+        case .partlyCloudy: sunny = max(smoothstep(conditions.cloudCover / 100 - 0.12, conditions.cloudCover / 100 + 0.12, Self.slowNoise(clock / 70)), Self.dimmest)
         }
         let sky = lit.sky * sunny + lit.overcastSky * (1 - sunny)
         direct.vectorFloat3Value = SIMD3<Float>(lit.direct * sunny * lit.exposure)
