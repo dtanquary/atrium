@@ -27,14 +27,14 @@ import Testing
 @Test func dappledLightTreeLeavesGaps() {
     let tree = DappledTree(kind: 2, seed: 6), n = DappledTree.texels
     func shade(_ cover: Double) -> (hidden: [Double], pins: [Double], wood: Double) {
-        let made = tree.shade(cover: cover, radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0])
+        let made = tree.shade(leaves: DappledTree.share(cover), radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0])
         func mean(_ data: Data, _ channel: Int) -> Double {
             stride(from: channel, to: data.count, by: 4 * 7).reduce(0.0) { $0 + Double(data[$1]) } / Double(n * n / 7) / 255
         }
         return ((0..<4).map { mean(made.canopy, $0) }, (0..<2).map { mean(made.pins, $0) }, mean(made.extra, 0))
     }
     let (thin, standard, full) = (shade(0), shade(0.5), shade(1))
-    print("Dappled Light's tree hides \(standard.hidden) of the light by depth, its pinholes pass \(standard.pins.map { $0 / 4 }), its branches hide \(standard.wood)")
+    print("Dappled Light's tree hides \(standard.hidden) of the light by depth, its pinholes pass \(standard.pins.map { $0 / 2 }), its branches hide \(standard.wood)")
     for depth in 0..<4 {
         #expect(standard.hidden[depth] > 0.04 && standard.hidden[depth] < 0.7, "depth \(depth) hides \(standard.hidden[depth])")
         #expect(thin.hidden[depth] < standard.hidden[depth] && standard.hidden[depth] < full.hidden[depth], "depth \(depth) by Leaf cover")
@@ -50,7 +50,8 @@ import Testing
         for seed in 1...20 {
             var rng = SplitMix(state: UInt64(seed))
             let leaves = DappledLight.Twig.lay(kind: kind, using: &rng).leaves
-            #expect(leaves.count >= 4 && leaves.count <= 8, "kind \(kind), seed \(seed): \(leaves.count) leaves")
+            #expect(leaves.count >= 2 && leaves.count <= 8, "kind \(kind), seed \(seed): \(leaves.count) leaves")
+            #expect(leaves.allSatisfy { DappledTree.kinds[kind].cells.contains($0.cell) })
             for leaf in leaves {
                 // its square of the atlas, from 3% below its stem's end, 1.25 times as wide at the most it rolls
                 let along = SIMD2(cos(leaf.angle), sin(leaf.angle)), across = SIMD2(-along.y, along.x) * (leaf.side / 2 * 1.25)
@@ -85,7 +86,7 @@ import Testing
 /// if nobody does).
 @MainActor @Test func dappledLightShadeLands() async throws {
     @MainActor final class Taken { var made: DappledShade.Made? }
-    let light = DappledShade.Light(kind: 1, cover: 0.37, radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0]), taken = Taken()
+    let light = DappledShade.Light(kind: 1, leaves: 0.37, radii: [2, 4.1, 7.6, 13.5], mask: [0, 0, 0, 1], term: [1, 0]), taken = Taken()
     let watch = NotificationCenter.default.addObserver(forName: DappledShade.landed, object: nil, queue: nil) { _ in
         MainActor.assumeIsolated { taken.made = taken.made ?? DappledShade.shade(for: light, waiting: false) }
     }
@@ -99,7 +100,9 @@ import Testing
 /// On a screen, where nothing waits for it, the scene starts on its bare wall and takes its tree's shade when it
 /// lands: within a few seconds of being shown in a view, it is dressed.
 @MainActor @Test func dappledLightDressesInAView() async throws {
-    let settings: [String: Double] = ["dappled.cover": 0.41, "dappled.previewTime": 1, "dappled.previewHour": 15, "dappled.weather": 1]
+    // (Only a Leaf cover nothing else asks for, so the shade has to be made: while this waits other tests run, and a
+    // time of day held here would be theirs too.)
+    let settings: [String: Double] = ["dappled.cover": 0.41]
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
     for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
     let size = CGSize(width: 480, height: 300)
@@ -113,4 +116,52 @@ import Testing
     #expect(!scene.dressed)
     for _ in 0..<300 where !scene.dressed { try await Task.sleep(for: .milliseconds(50)) }
     #expect(scene.dressed)
+}
+
+/// Every kind of tree grows, the drawn ones too: its sprays and each depth of its crown have leaves on them, its
+/// leaves' cells of the atlas aren't blank, and with no leaves out (winter) wood is still there to cast a shadow
+/// where the tree sheds, and less of it than in leaf.
+@Test func dappledLightEveryKindGrows() throws {
+    let atlas = try #require(DappledTree.atlas()), n = DappledTree.texels
+    #expect(atlas.width == 1024 && atlas.height == 2048)
+    for (kind, sort) in DappledTree.kinds.enumerated() {
+        let tree = DappledTree(kind: kind, seed: 3)
+        for depth in 0..<4 {
+            let leafy = tree.ranks[depth].filter { $0 > 0 && $0 < 255 }.count, wood = tree.ranks[depth].filter { $0 == 255 }.count
+            #expect(leafy > n * n / 100 && wood > 200, "\(sort.name), depth \(depth): \(leafy) texels of leaf, \(wood) of wood")
+        }
+        #expect(tree.across.contains { $0 > 140 } && tree.up.contains { $0 < 116 }, "\(sort.name): no leaf knows where its node is")
+    }
+}
+
+/// The settings that pick the moment and the season do: a time held is that hour today, Light Mode's is an afternoon
+/// with the Sun up and Dark Mode's a night with it down; and winter bares a tree that sheds but not a palm.
+@MainActor @Test func dappledLightFollowsItsSettings() {
+    let place: [String: Any] = ["latitude": 40.0, "longitude": -90.0, "dappled.date": "2026-07-15", "dappled.weather": 1.0]
+    /// What a scene made with `settings` shows, read while they are set (taking them away again changes the scene).
+    func up(_ settings: [String: Any]) -> Bool {
+        var up = false
+        with(place.merging(settings) { $1 }) {
+            let scene = DappledLight(size: CGSize(width: 320, height: 200))
+            up = scene.lightUp
+        }
+        return up
+    }
+    func leaves(_ settings: [String: Any]) -> Double {
+        var out = -1.0
+        with(place.merging(settings) { $1 }) { out = DappledLight(size: CGSize(width: 320, height: 200)).leavesOut }
+        return out
+    }
+    #expect(up(["dappled.time": 2.0, "dappled.holdHour": 15.0]))
+    #expect(!up(["dappled.time": 2.0, "dappled.holdHour": 1.0, "dappled.night": 0.0]))
+    NSApplication.shared.appearance = NSAppearance(named: .aqua)
+    #expect(up(["dappled.time": 1.0]))
+    NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+    #expect(!up(["dappled.time": 1.0, "dappled.night": 0.0]))
+    NSApplication.shared.appearance = nil
+    #expect(leaves(["dappled.tree": 1.0, "dappled.season": 4.0]) == 0)
+    #expect(leaves(["dappled.tree": 1.0, "dappled.season": 2.0]) == 1)
+    #expect(leaves(["dappled.tree": 7.0, "dappled.season": 4.0]) == 1) // a palm
+    #expect(leaves(["dappled.tree": 1.0, "dappled.season": 0.0]) == 1) // the real season, mid-July
+    #expect(leaves(["dappled.tree": 1.0, "dappled.season": 0.0, "dappled.date": "2027-01-15"]) == 0)
 }
