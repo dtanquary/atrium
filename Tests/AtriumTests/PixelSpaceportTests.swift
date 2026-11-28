@@ -282,3 +282,22 @@ func pixelSpaceportStages(_ rocket: String, burning: String) throws {
     let at = try #require(parted, "\(rocket) never staged")
     #expect((100...170).contains(at - since) && after == burning && !scene.staged, "\(rocket) staged \(Double(at - since) / 10) s in, then burned \(after)")
 }
+
+/// By night a flame lights the sky and the lagoon: one light five seconds after a Falcon 9's lift-off at nine in the
+/// evening, none once it has gone, and one again as its booster burns on its way down. By day there is never one.
+@MainActor @Test(arguments: [(21.0, [1, 0, 1]), (12.8, [0, 0, 0])]) func pixelSpaceportLightsTheNight(at hour: Double, lights: [Int]) throws {
+    let settings = only("falcon9", ["spaceport.previewTime": 1, "spaceport.previewHour": hour])
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    let scene = PixelCity(size: CGSize(width: 800, height: 500), spaceport: true)
+    let since = try liftOff(scene)
+    var seen: [Int] = []
+    for step in (since + 1)...(since + 640) {
+        scene.update(Double(step) / 10)
+        if [50, 400, 640].contains(step - since) { // in the climb, once it has gone, and on the booster's entry burn
+            scene.didFinishUpdate()
+            seen.append(scene.nightLights)
+        }
+    }
+    #expect(seen == lights)
+}

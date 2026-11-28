@@ -124,6 +124,8 @@ final class PixelCity: SKScene, BatteryPaced {
     private var crowd = SKSpriteNode(), crowdLooks: [SKTexture] = [], cheered: TimeInterval = -100 // the people on the bank, and when they last cheered
     private var pelicans: [SKSpriteNode] = [], pelicanX: Float = 0, pelicanWay: Float = 0, nextPelicans: TimeInterval = 0 // a line of them over the lagoon
     private var orbiter = Orbiter() // the Shuttle's, when it glides home
+    // The light a flame throws by night, added to what is there: up the sky behind the towers, and down the lagoon.
+    private var glows: [SKSpriteNode] = [], glitters: [SKSpriteNode] = [], glitterLooks: [SKTexture] = []
     private var hazeColour = RGB.zero // the horizon's colour, which far-off things fade toward
     private let canvas = SKNode()
     private let sky = SKSpriteNode()      // sky, stars, Sun and Moon…
@@ -413,7 +415,7 @@ final class PixelCity: SKScene, BatteryPaced {
         canvas.addChild(plane)
         if waterRows > 0 { addWater() }
         if city == .airport { for flight in flights { canvas.addChild(flight.node) } } // in front of the water
-        if city == .spaceport { for node in [launchLayer, countdown, visitor, stars, crowd] + pelicans { canvas.addChild(node) } }
+        if city == .spaceport { for node in [launchLayer, countdown, visitor, stars, crowd] + pelicans + glows + glitters { canvas.addChild(node) } }
         if city == .bridge { // a freighter that crosses the bay in front of the bridge now and then
             ship.anchorPoint = CGPoint(x: 0.5, y: 0)
             ship.size = CGSize(width: freighter[0].count, height: freighter.count)
@@ -2392,7 +2394,89 @@ final class PixelCity: SKScene, BatteryPaced {
             return bird
         }
         (pelicanWay, nextPelicans) = (0, clock + .random(in: 20...90))
+        // A flame's light by night, one of each for the rocket on its way up and for each of two boosters coming
+        // down. The glow sits under the backdrop, so the far shore and the steelwork stand dark against it, and over
+        // the clouds, which take it; the glitter lies on the water above our bank, under the pelicans and the people.
+        let glow = glowLook(radius: 120)
+        glitterLooks = glitter(width: 40, rows: waterRows - 11)
+        func light(_ texture: SKTexture, z: CGFloat) -> SKSpriteNode {
+            let node = SKSpriteNode(texture: texture)
+            (node.size, node.zPosition, node.blendMode, node.colorBlendFactor, node.isHidden) = (texture.size(), z, .add, 1, true)
+            return node
+        }
+        (glows, glitters) = ((0..<3).map { _ in light(glow, z: 1.9) }, (0..<3).map { _ in light(glitterLooks[0], z: 2.6) })
+        for glitter in glitters { (glitter.anchorPoint, glitter.position.y) = (CGPoint(x: 0.5, y: 1), CGFloat(waterRows)) }
         return (padX + 11, padDeck + 74)
+    }
+
+    /// The glow a flame throws up the night sky, in white, to be tinted with the flame's colour and added to the sky:
+    /// round, fading out to its edge in eight steps, each dithered into the next as the sky's own bands are.
+    private func glowLook(radius: Int) -> SKTexture {
+        var px = Pixels(radius * 2, radius * 2)
+        for y in 0..<radius * 2 {
+            for x in 0..<radius * 2 {
+                let (dx, dy) = (Float(x - radius) + 0.5, Float(y - radius) + 0.5)
+                let fade = max(0, 1 - (dx * dx + dy * dy).squareRoot() / Float(radius))
+                px.plot(x, y, .one, (fade * fade * 8 + bayer(x, y) - 0.5).rounded(.down) / 8)
+            }
+        }
+        return px.texture()
+    }
+
+    /// The light a flame throws down the lagoon by night, in white: dashes on every other row under it, the path
+    /// they make widening toward us and thinning out to its edges. Three of them, to flicker between.
+    private func glitter(width: Int, rows: Int) -> [SKTexture] {
+        var rng = SeededRandom(state: 31)
+        return (0..<3).map { _ in
+            var px = Pixels(width, rows)
+            for y in stride(from: 0, to: rows, by: 2) {
+                let near = 1 - Float(y) / Float(rows), half = 2.5 + near * (Float(width) / 2 - 3) // 0 at the far shore, 1 nearest us
+                var x = 0
+                while x < width {
+                    let dash = Int.random(in: 1...3, using: &rng), off = abs(Float(x) + Float(dash) / 2 - Float(width) / 2) / half
+                    if off < 1, Float.random(in: 0..<1, using: &rng) < (1 - off) * (1 - off) * 0.9 {
+                        px.fill(x, y, dash, 1, .one, (0.35 + 0.65 * (1 - off)) * (1 - 0.5 * near))
+                    }
+                    x += dash + Int.random(in: 0...2, using: &rng)
+                }
+            }
+            return px.texture()
+        }
+    }
+
+    /// For the tests: how many flames' light shows in the sky and on the lagoon.
+    var nightLights: Int { zip(glows, glitters).filter { !$0.isHidden && !$1.isHidden }.count }
+
+    /// Shows the light the flames throw by night: for each rocket or booster burning, a glow up the sky round its
+    /// flame and a path of glitter down the lagoon under it, in the colour of what it burns, as strong as the flame
+    /// is big and the night dark, and flickering with it. Flames within a dozen pixels of each other (a rocket's
+    /// core and its strap-ons) share one, brighter. The glow moves four pixels at a time, so its dither stays put.
+    private func shine(_ fires: [(x: Float, y: Float, angle: Float, scale: Float, length: Float, wide: Float, power: Float, deck: Int, fuel: Fuel)], flicker: Int) {
+        var lights: [(x: Float, y: Float, strength: Float, colour: RGB)] = []
+        for fire in fires where fire.length > 1 && night > 0.05 {
+            let mid = 0.4 * fire.length * fire.scale, (x, y) = (fire.x - sin(fire.angle) * mid, fire.y - cos(fire.angle) * mid)
+            let strength = night * fire.fuel.glow.shine * min(1, fire.length * fire.wide / 90) * (0.45 + 0.55 * fire.scale)
+            if let near = lights.firstIndex(where: { abs($0.x - x) + abs($0.y - y) < 14 }) {
+                if strength > lights[near].strength { lights[near].colour = fire.fuel.glow.glare }
+                lights[near].strength = min(max(lights[near].strength, strength) + min(lights[near].strength, strength) * 0.5, 1.3)
+            } else {
+                lights.append((x, y, strength, fire.fuel.glow.glare))
+            }
+        }
+        let jitter = 0.92 + 0.16 * Float(flicker &* 2_654_435_761 % 5) / 4
+        for (i, glow) in glows.enumerated() {
+            let glitter = glitters[i]
+            guard i < lights.count else {
+                if !glow.isHidden { (glow.isHidden, glitter.isHidden) = (true, true) }
+                continue
+            }
+            let light = lights[i], colour = NSColor(red: CGFloat(light.colour.x), green: CGFloat(light.colour.y), blue: CGFloat(light.colour.z), alpha: 1)
+            glow.position = CGPoint(x: CGFloat((light.x / 4).rounded() * 4), y: CGFloat((light.y / 4).rounded() * 4))
+            (glow.color, glow.alpha, glow.isHidden) = (colour, CGFloat(min(light.strength * 0.7 * jitter, 1)), false)
+            glitter.position.x = CGFloat((light.x / 2).rounded() * 2)
+            (glitter.color, glitter.alpha, glitter.isHidden) = (colour, CGFloat(min(light.strength * 0.7 * jitter, 1)), false)
+            glitter.texture = glitterLooks[(flicker / 2 + i) % glitterLooks.count]
+        }
     }
 
     /// The Spaceport's fixed things: scrub along the far shore, a far-off assembly building, the hangar rockets
@@ -3134,6 +3218,12 @@ final class PixelCity: SKScene, BatteryPaced {
 
         let (tones, sunlit, twilight, shadow, side) = vapour()
         let fires = flames()
+        // By night a flame lights far more than the smoke beside it: from its middle, out to 70 to 190 pixels by its
+        // size, so the whole of a lift-off's cloud glows from above as the rocket climbs away, and dims as it goes.
+        let glares = fires.map { fire -> (x: Float, y: Float, reach: Float, most: Float) in
+            let size = min(1, fire.length * fire.wide / 90), mid = 0.4 * fire.length * fire.scale
+            return (fire.x - sin(fire.angle) * mid, fire.y - cos(fire.angle) * mid, 70 + 120 * size, fire.length > 1 ? 0.85 * night * fire.fuel.glow.shine * size : 0)
+        }
         let flood = night, floodlit: [Float] = [1, 0.9, 0.72] // the pad's floodlights are on all night, rocket or no rocket
         // The pad's floodlights, and the smaller lights round each landing zone, which light a landing's dust.
         let lamps: [(x: Float, y: Float, reach: Float, most: Float)] = [(site.x, site.y + 16, 40, 0.6)] + zones.map { (Float($0) + 0.5, Float(ground + 6), 30, 0.45) }
@@ -3153,9 +3243,13 @@ final class PixelCity: SKScene, BatteryPaced {
                         let toward = y + 2 < rows ? field[(y + 2) * w + tx] : 0, away = y >= 2 ? field[(y - 2) * w + ax] : 0
                         let tone = 1 + d > 1.22 * (1 + toward) ? 0 : 1 + d > 1.3 * (1 + away) ? 2 : 1
                         var c = lights[tone]
-                        for fire in fires {
+                        for (fire, glare) in zip(fires, glares) {
                             let dx = Float(x) - fire.x, dy = (Float(y + base) - fire.y) * 1.2
-                            let heat = (1 - (dx * dx + dy * dy).squareRoot() / 46) * fire.power
+                            var heat = (1 - (dx * dx + dy * dy).squareRoot() / 46) * fire.power
+                            if glare.most > 0 {
+                                let gx = Float(x) - glare.x, gy = Float(y + base) - glare.y, far = 1 - (gx * gx + gy * gy).squareRoot() / glare.reach
+                                if far > 0 { heat = max(heat, far * far * glare.most) }
+                            }
                             if heat > 0 { c = mix(c, fire.fuel.glow.smoke * (0.75 + 0.25 * c.sum() / 3), heat) }
                         }
                         if flood > 0 {
@@ -3321,6 +3415,7 @@ final class PixelCity: SKScene, BatteryPaced {
         for b in boosters { shown += [b.phase.rawValue, Int(b.z * 2), Int(lens(b.z).scale * 40)] }
         guard shown != launchShown else { return }
         launchShown = shown
+        shine(fires, flicker: flicker)
 
         var px = smoke
         for fire in fires where fire.length > 4 { // the glare round a flame
