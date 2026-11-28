@@ -11,6 +11,35 @@ import Testing
     return try body()
 }
 
+/// The Sun's path is framed: the end of its arc lands 12% in from either edge, the compass runs one way across the
+/// screen and reaches its edges at 130 degrees, and `bearing` undoes `across`. A polar summer has no arc, and without
+/// one (as for the Moon and the stars, or looking a way Settings picked) the compass is spread evenly.
+@MainActor @Test func pixelCityFramesTheSun() throws {
+    for (latitude, declination) in [(40.0, -23.4), (40, 0), (40, 23.4), (-34, 10), (60, -20), (1, 20)] {
+        let facing = latitude >= declination ? 180.0 : 0
+        let arc = try #require(PixelCity.sunArc(sinDeclination: sin(declination * .pi / 180), latitude: latitude, facing: facing))
+        #expect(abs(PixelCity.across(arc, arc: arc) - 0.38) < 1e-9 && abs(PixelCity.across(-arc, arc: arc) + 0.38) < 1e-9)
+        let spread = stride(from: -130.0, through: 130, by: 5).map { PixelCity.across($0, arc: arc) }
+        #expect(zip(spread, spread.dropFirst()).allSatisfy { $0 < $1 } && abs(spread[spread.count - 1] - 0.5) < 1e-9)
+        #expect(abs(PixelCity.bearing(PixelCity.across(77, arc: arc), arc: arc) - 77) < 1e-9)
+    }
+    // At 40 degrees north the midwinter Sun rises 59 degrees east of south and the midsummer one 121, held to 120.
+    #expect(abs(try #require(PixelCity.sunArc(sinDeclination: sin(-23.4 * .pi / 180), latitude: 40, facing: 180)) - 58.8) < 0.1)
+    #expect(PixelCity.sunArc(sinDeclination: sin(23.4 * .pi / 180), latitude: 40, facing: 180) == 120)
+    #expect(PixelCity.sunArc(sinDeclination: sin(23.4 * .pi / 180), latitude: 80, facing: 180) == nil)
+    #expect(PixelCity.across(65, arc: nil) == 0.25)
+}
+
+/// The Waterfront's skyline is open where the framed Sun comes up and goes down, on any shape of screen: nothing
+/// stands between 10% and 19% of the way across, nor between 81% and 90%, and downtown still stands in the middle.
+@MainActor @Test func pixelCityLeavesTheSunItsGaps() {
+    for size in [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
+        let scene = PixelCity(size: size), w = scene.columns
+        #expect(scene.tallest(in: w * 10 / 100...w * 19 / 100) == 0 && scene.tallest(in: w * 81 / 100...w * 90 / 100) == 0)
+        #expect(scene.tallest(in: w * 45 / 100...w * 60 / 100) > 60)
+    }
+}
+
 /// The Sun's light lies on the water where there is water and the Sun shows: on Hillside Town's sea at noon, and
 /// nowhere in Foothills, which has none.
 @MainActor @Test func pixelCityGlittersUnderTheSun() {

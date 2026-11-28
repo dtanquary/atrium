@@ -159,7 +159,9 @@ final class PixelCity: SKScene, BatteryPaced {
     // Light on the waterfront's walls: what the sky gives every wall, and what the Sun or Moon adds to one facing it.
     private var ambient = RGB.one, keyFront = RGB.zero, keyLeft = RGB.zero, keyRight = RGB.zero, keyTop = RGB.zero
     private var behind = RGB.zero // the horizon's colour at our backs, which glass fronts mirror
-    private let span = 260.0 // degrees of compass across the screen: wide, so sunrise and sunset stay in view all year
+    /// Half the compass the Sun crosses today, in degrees either side of `facing`, while we look toward the midday
+    /// Sun (`sunArc(sinDeclination:latitude:facing:)`). Nil looking any other way, and where it doesn't rise or set today.
+    private var sunArc: Double?
     private var facing = 180.0 // the compass bearing we look along
     private var sunAt = (elevation: 0.0, azimuth: 0.0)
     private var moonKey = (right: RGB.zero, left: RGB.zero, front: RGB.zero, top: RGB.zero)
@@ -252,11 +254,44 @@ final class PixelCity: SKScene, BatteryPaced {
         UserDefaults.standard.set(Double(others.randomElement()!.rawValue), forKey: Self.knobs[K.view.rawValue].key)
     }
 
-    /// The compass bearing we look along: toward the equator, where the Sun and Moon cross the sky, unless Settings
-    /// picks one. Looking the other way puts the Sun at our backs, so it lights the fronts of the buildings.
+    /// The compass bearing we look along: toward the midday Sun, where the Sun and Moon cross the sky, unless Settings
+    /// picks one. That's south from north of the tropics and north from south of them; between them it's whichever
+    /// side the Sun passes on today. Looking the other way puts the Sun at our backs, so it lights the buildings' fronts.
     private func heading(_ latitude: Double) -> Double {
         let pick = Int(knob(.looking))
-        return pick == 0 ? (latitude >= 0 ? 180 : 0) : Double(pick - 1) * 45
+        guard pick == 0 else { return Double(pick - 1) * 45 }
+        return latitude >= Sky.raDec(Sky.sun(Sky.julianDate(now))).dec ? 180 : 0
+    }
+
+    /// How far across the screen the Sun lands when it is `dx` degrees right of `facing`, as a share of the width from
+    /// the middle. The screen takes in 260 degrees of compass, and the Moon, the stars and the planets are spread
+    /// evenly across it (`place`). Looking toward the midday Sun, the Sun's own path is framed: it comes up 12% in from
+    /// one edge and goes down 12% in from the other all year, where the Waterfront keeps its skyline open. Spread
+    /// evenly, its winter arc of 120 degrees rose and set behind downtown and hid there most of the afternoon, and
+    /// its summer one of 240 ran edge to edge. Only the Sun, and the colours it gives the horizon: framing the night
+    /// sky as well squeezed half of a winter's stars into the outer eighths of the screen.
+    static func across(_ dx: Double, arc: Double?) -> Double {
+        guard let arc else { return dx / 260 }
+        let a = abs(dx)
+        return (dx < 0 ? -1 : 1) * (a <= arc ? 0.38 * a / arc : 0.38 + 0.12 * (a - arc) / (130 - arc))
+    }
+
+    /// The other way round: how many degrees right of `facing` the column this far from the middle looks, for the
+    /// Sun's light on the horizon.
+    static func bearing(_ u: Double, arc: Double?) -> Double {
+        guard let arc else { return u * 260 }
+        let a = abs(u)
+        return (u < 0 ? -1 : 1) * (a <= 0.38 ? a / 0.38 * arc : arc + (a - 0.38) / 0.12 * (130 - arc))
+    }
+
+    /// Half the compass the Sun crosses in a day, in degrees either side of the way we look, for `across`: from where
+    /// it rises to where it sets, given the sine of its declination. At the horizon the cosine of its azimuth is that
+    /// over the cosine of the latitude. Nil where it doesn't rise or set today; held between 55 and 120 degrees, so a
+    /// polar winter's sliver of an arc isn't stretched across the whole screen.
+    static func sunArc(sinDeclination: Double, latitude: Double, facing: Double) -> Double? {
+        let rising = sinDeclination / cos(latitude * .pi / 180)
+        guard abs(rising) < 1 else { return nil }
+        return min(max(abs((acos(rising) * 180 / .pi - facing + 540).truncatingRemainder(dividingBy: 360) - 180), 55), 120)
     }
 
     /// Now, or today at the preview hour while previewing.
@@ -495,6 +530,14 @@ final class PixelCity: SKScene, BatteryPaced {
                                     far: false, floor: kind == .brick ? 6 : kind == .slab ? 5 : 4, pitch: kind == .brick ? 5 : 3,
                                     roof: Roof.allCases.dropLast().randomElement(using: &rng)!, seed: rng.next(), kind: kind))
             x += width + [0, 0, 0, 3].randomElement(using: &rng)!
+        }
+
+        // The skyline stays open where the Sun rises and sets, 12% in from either edge all year (`across`), and for
+        // the tenth of the screen it crosses in its lowest ten degrees: parks in the near row and nothing standing
+        // behind them in the far one, so it comes up and goes down over the trees and the far shore.
+        for gap in [w * 10 / 100...w * 19 / 100, w * 81 / 100...w * 90 / 100] {
+            for b in skyline where b.x <= gap.upperBound && b.x + b.width > gap.lowerBound && !b.far { parks.append((b.x, b.width)) }
+            skyline.removeAll { $0.x <= gap.upperBound && $0.x + $0.width > gap.lowerBound }
         }
 
         // The landmark: a stone tower right of centre, well above the rest, with the beacon on its spire.
@@ -966,13 +1009,13 @@ final class PixelCity: SKScene, BatteryPaced {
         if spaceport { (pace, following) = (knob(.launches), knob(.live) > 0.5) } // a change in Settings repaints, so it still shows at once
         let now = now
         let spot = Location.shared.coordinate
-        let sun = skyPosition(now, latitude: spot.latitude, longitude: spot.longitude)
-        // The Moon and the stars where they really are (`Sky`), and how much of the Moon is lit.
+        // The Sun, the Moon and the stars where they really are (`Sky`), and how much of the Moon is lit.
         let jd = Sky.julianDate(now), turn = Sky.horizonMatrix(jd: jd, latitude: spot.latitude, longitude: spot.longitude)
         func seen(_ v: Sky.Vector) -> (elevation: Double, azimuth: Double) {
             let up = turn * v // east, north, up
             return (asin(min(max(up.z, -1), 1)) * 180 / .pi, (atan2(up.x, up.y) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360))
         }
+        let toSun = Sky.sun(jd), sun = seen(toSun)
         let moon = seen(Sky.moon(jd, latitude: spot.latitude, longitude: spot.longitude).direction), moonLit = Sky.moonPhase(jd).lit
         let parts = Calendar.current.dateComponents([.hour, .minute], from: now)
         hour = Double(parts.hour ?? 12) + Double(parts.minute ?? 0) / 60
@@ -983,22 +1026,26 @@ final class PixelCity: SKScene, BatteryPaced {
         // over the Earth's shadow.
         let facing = heading(spot.latitude), low = smoothstep(-10, -2, el) * smoothstep(12, 3, el)
         self.facing = facing // for `place`, which a repaint asks hundreds of times
+        // The Sun's path today, which `across` frames the view by.
+        sunArc = Int(knob(.looking)) == 0 ? Self.sunArc(sinDeclination: toSun.z, latitude: spot.latitude, facing: facing) : nil
         let lilac = mix(top, rgb(226, 156, 176), 0.5)
         func horizonToward(_ azimuth: Double) -> RGB {
             mix(sunward, lilac, Float(1 - cos((azimuth - sun.azimuth) * .pi / 180)) / 2 * low * 0.85)
         }
-        let horizons = (0..<w).map { horizonToward(facing + (Double($0) / Double(w) - 0.5) * span) }
+        let horizons = (0..<w).map { horizonToward(facing + Self.bearing(Double($0) / Double(w) - 0.5, arc: sunArc)) }
         let horizon = horizons[w / 2]
         behind = horizonToward(facing + 180)
         var px = Pixels(w, h)
 
         // Sky: banded and dithered like old pixel art, glowing around a low sun.
         let band: Float = 0.4 // how much of each band is dithered into the next
-        let sunSpot = place(sun)
+        let sunSpot = place(sun, framed: true)
         // A high Sun has a small round halo, two flat rings dithered only on their last pixel, in place of the low
         // Sun's wide oval: that oval's last ring, 0.4 of dither across a flat gradient, was a patch of loose dots.
-        let high = smoothstep(12, 22, el), rings = (6 + 3.5 * high, 6 + 7 * high)
-        let glow = smoothstep(-10, 0, el) * (1 - smoothstep(6, 20, el)) * 0.7 + 0.15 * smoothstep(0, 10, el) * (1 - high)
+        // The oval is gone by 12 degrees up and the halo comes in from 7: higher than that the oval was one pale flat
+        // ring 100 pixels across, which showed as a dotted dome beside whatever building the Sun stood behind.
+        let high = smoothstep(7, 16, el), rings = (6 + 3.5 * high, 6 + 7 * high)
+        let glow = (smoothstep(-10, 0, el) * 0.7 + 0.15 * smoothstep(0, 10, el)) * (1 - smoothstep(5, 12, el))
         let fringe = 0.4 * smoothstep(0.15, 0.5, glow) // the oval's dither, narrower as it fades, so its last ring stays solid
         let glowColour = mix(rgb(255, 128, 64), rgb(255, 214, 150), smoothstep(-2, 10, el))
         let reach = mix(1, 0.35, smoothstep(4, 20, el)) // a low sun lights a wide band of sky, a high one a small halo
@@ -1208,10 +1255,11 @@ final class PixelCity: SKScene, BatteryPaced {
     }
 
     /// Where a sky position lands on the canvas, looking along `facing` (toward the equator, east is on the left up north).
-    /// Stars go up from the sky's lowest row (`over`), and whatever stands in front of them hides them.
-    private func place(_ p: (elevation: Double, azimuth: Double), over floor: Int? = nil) -> (x: Int, y: Int) {
+    /// Stars go up from the sky's lowest row (`over`), and whatever stands in front of them hides them. The Sun is
+    /// `framed` (`across`); the Moon, the stars and the planets are spread evenly.
+    private func place(_ p: (elevation: Double, azimuth: Double), over floor: Int? = nil, framed: Bool = false) -> (x: Int, y: Int) {
         let dx = (p.azimuth - facing + 540).truncatingRemainder(dividingBy: 360) - 180
-        let x = Int(Double(w) * (0.5 + dx / span))
+        let x = Int(Double(w) * (0.5 + Self.across(dx, arc: framed ? sunArc : nil)))
         // A low Sun or Moon gets more room than a high one, and they drop out of sight as soon as they set: behind the
         // skyline at that spot (`crest`), which they clear by the time they are 15 degrees up.
         let horizon = floor.map(Float.init) ?? mix(Float(crest[min(max(x, 0), w - 1)]), Float(crest.max() ?? ground), smoothstep(0, 15, Float(p.elevation)))
@@ -4220,19 +4268,4 @@ struct SeededRandom: RandomNumberGenerator {
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
     }
-}
-
-/// Elevation and azimuth (degrees, azimuth clockwise from north) of the sun. Low precision (~1°), fine for pixels.
-private func skyPosition(_ date: Date, latitude: Double, longitude: Double) -> (elevation: Double, azimuth: Double) {
-    let rad = Double.pi / 180
-    let d = (date.timeIntervalSince1970 - 946_728_000) / 86_400 // days since J2000
-    let g = (357.529 + 0.98560028 * d) * rad
-    let l = (280.459 + 0.98564736 * d + 1.915 * sin(g) + 0.020 * sin(2 * g)) * rad
-    let e = 23.439 * rad
-    let ra = atan2(cos(e) * sin(l), cos(l)), dec = asin(sin(e) * sin(l))
-    let hourAngle = (280.46061837 + 360.98564736629 * d + longitude) * rad - ra
-    let lat = latitude * rad
-    let el = asin(sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(hourAngle))
-    let az = atan2(-sin(hourAngle), tan(dec) * cos(lat) - sin(lat) * cos(hourAngle))
-    return (el / rad, (az / rad + 360).truncatingRemainder(dividingBy: 360))
 }
