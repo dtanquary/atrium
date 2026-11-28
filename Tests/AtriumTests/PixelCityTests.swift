@@ -4,6 +4,20 @@ import Testing
 
 // Pixel City's tests: `SNAPSHOT_SCENE="Pixel City" ./test.sh PixelCity` runs them with its render.
 
+/// Runs `body` with these settings, and puts them back.
+@MainActor private func with<T>(_ settings: [String: Double], _ body: () throws -> T) rethrows -> T {
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    return try body()
+}
+
+/// The Sun's light lies on the water where there is water and the Sun shows: on Hillside Town's sea at noon, and
+/// nowhere in Foothills, which has none.
+@MainActor @Test func pixelCityGlittersUnderTheSun() {
+    with(["city.place": 3, "city.previewTime": 1, "city.previewHour": 12]) { #expect(PixelCity(size: CGSize(width: 800, height: 500)).lightOnWater > 0.2) }
+    with(["city.place": 1, "city.previewTime": 1, "city.previewHour": 12]) { #expect(PixelCity(size: CGSize(width: 800, height: 500)).lightOnWater == 0) }
+}
+
 /// Pixel City lays itself out again when Settings picks another city: every one must build, and going back to the
 /// first must leave nothing of the others behind.
 @MainActor @Test func pixelCitySwitchesCity() {
