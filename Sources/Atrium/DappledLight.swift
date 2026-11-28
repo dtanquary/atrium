@@ -360,17 +360,20 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         return (out * cos(lean) + V(0, 0, 1) * sin(lean), V(-out.y, out.x, 0), V(0, 0, 1) * cos(lean) - out * sin(lean))
     }
 
-    /// The light as a surface that faces it takes it: from where it is round the sky, but no lower nor higher than
-    /// suits the surface, which turns to it as a wall leans back. A floor, between 25° and 50° up: the real Sun
-    /// skims a floor for an hour at each end of a winter day, lighting nothing (Dave's screenshot at sunrise,
-    /// 2026-11-28: "basically no dappled light at all"), and a high summer one squeezes a window's patch to a
-    /// strip. A wall indoors, between 8° and 45°, or the window's patch stands on end. A wall outdoors takes it
-    /// as it is (`wallFrame` leans it back), and so does any surface that faces a compass point.
+    /// The light as a surface that faces it takes it: from where it is round the sky, its height squeezed into what
+    /// suits the surface, which turns to it as a wall leans back. A floor: 22° up with the light on the horizon,
+    /// 38° at a winter noon's 27°, 48° at a midsummer one's 73°. The real Sun skims a floor for an hour at each end
+    /// of a winter day, lighting nothing (Dave's screenshot at sunrise, 2026-11-28: "basically no dappled light at
+    /// all"), and a high summer one squeezes a window's patch to a strip. A wall indoors: 8° to 42°, or the
+    /// window's patch stands on end. Squeezed and not held between two heights: held, a winter Sun that never
+    /// clears the lower one left the patch and every shadow where they were from sunrise to sunset. A wall outdoors
+    /// takes the light as it is (`wallFrame` leans it back), and so does any surface that faces a compass point.
     private func aimed(_ light: V) -> V {
         let level = SIMD2(light.x, light.y)
         guard Self.knob(.facing).rounded() < 0.5, surface.floor || Self.window > 0, light.z > -0.02, length(level) > 1e-6 else { return light }
-        let range = surface.floor ? (25.0, 50.0) : (8.0, 45.0)
-        let high = min(max(asin(min(light.z, 1)) * 180 / .pi, range.0), range.1) * .pi / 180, flat = normalize(level) * cos(high)
+        let (low, more, ease) = surface.floor ? (22.0, 30.0, 35.0) : (8.0, 40.0, 40.0)
+        let up = max(asin(min(light.z, 1)) * 180 / .pi, 0)
+        let high = (low + more * (1 - exp(-up / ease))) * .pi / 180, flat = normalize(level) * cos(high)
         return V(flat.x, flat.y, sin(high))
     }
 
