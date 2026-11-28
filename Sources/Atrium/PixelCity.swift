@@ -3194,17 +3194,26 @@ final class PixelCity: SKScene, BatteryPaced {
                 fires.append((at.x, at.y, angle, at.scale, kit.flame.length * smoothstep(-2.6, -0.4, t), kit.flame.wide * (shedding ? 0.55 : 1), power, deck, kit.fuel))
             }
         }
-        for b in boosters where b.phase == .burn {
+        for b in boosters where b.phase == .burn || entering(b) {
             if b.zone == 2 { // Starship's booster, or its ship
                 let at = pose(caught: b)
                 fires.append((at.x, at.y + (b.ship ? 0 : at.scale), at.angle, at.scale, b.ship ? 20 : 26, b.ship ? 3 : 4, 0.9 * k, ground, .methane))
                 continue
             }
-            let (rows, scale) = lens(b.z)
-            fires.append((Float(zones[b.zone]) + 0.5, Float(ground + 1) + rows + scale, 0, scale, 18, 2, 0.9 * k, ground, b.of.kit.fuel))
+            // The entry burn, on three engines, is longer and wider than the landing burn on one, and dies away as it ends.
+            let (rows, scale) = lens(b.z), entry = b.phase == .fall
+            fires.append((Float(zones[b.zone]) + 0.5, Float(ground + 1) + rows + scale, 0, scale, entry ? 26 * smoothstep(240, 252, b.z) : 18, entry ? 3 : 2,
+                          (entry ? 0.6 : 0.9) * k, ground, b.of.kit.fuel))
         }
         return fires
     }
+
+    /// Whether a booster on its way back to a landing zone is on its entry burn: as it comes into view at the top, a
+    /// Falcon's or a New Glenn's burns for the first 90 pixels of its fall, about two and a half seconds, to slow
+    /// itself into the air, then coasts down to its landing burn. (Starship's booster makes no such burn.)
+    private func entering(_ b: Booster) -> Bool { b.phase == .fall && b.zone < 2 && b.z > 240 }
+    /// For the tests: whether a booster is on its entry burn.
+    var entryBurn: Bool { boosters.contains(where: entering) }
 
     /// Paints the Spaceport's moving things into their layer, when any of them has moved a pixel: the smoke, the
     /// glare round each flame, the strongback, the rocket and its flame, the boosters and the crane, each in the
@@ -3319,7 +3328,7 @@ final class PixelCity: SKScene, BatteryPaced {
             let zone = SIMD2(Float(zones[b.zone]) + 0.5, Float(ground + 1)) // its lights, weaker than the pad's floodlights
             let legs = flying ? b.z < 26 : !(held && crane.phase == .carry)
             let (landed, falling) = b.of == .newGlenn ? (glennLandedArt, glennFallingArt) : (landedArt, fallingArt)
-            stamp(legs ? landed : falling, into: &px, x: x, y: y, scale: scale, paint: rocketPaint(flood: 0.6 * floodlit([x, y], by: zone)), soot: 18, heat: b.phase == .burn ? 0.85 : 0, by: b.of.kit.fuel)
+            stamp(legs ? landed : falling, into: &px, x: x, y: y, scale: scale, paint: rocketPaint(flood: 0.6 * floodlit([x, y], by: zone)), soot: 18, heat: b.phase == .burn || entering(b) ? 0.85 : 0, by: b.of.kit.fuel)
         }
         if orbiter.phase != .away {
             // The orbiter: the Shuttle's own drawing of it, laid on its belly, nose to the left; nose down in the

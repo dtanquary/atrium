@@ -243,3 +243,21 @@ func pixelSpaceportFliesAFleet(_ pick: Int, of fleet: [String]) throws {
     }
     #expect(flown.isSubset(of: fleet) && flown.count >= 3, "\(flown.sorted())")
 }
+
+/// A Falcon's booster comes back into view on its entry burn, coasts with its engines out, and lights again for the
+/// landing; Starship's booster, which makes no entry burn, never shows one.
+@MainActor @Test(arguments: [("falcon9", true), ("starship", false)]) func pixelSpaceportBurnsOnEntry(of rocket: String, expected: Bool) throws {
+    let settings = only(rocket)
+    defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
+    let scene = PixelCity(size: CGSize(width: 800, height: 500), spaceport: true)
+    let since = try liftOff(scene)
+    var story: [String] = [] // what burns, each time it changes, from a minute after lift-off until something has come down
+    for step in (since + 1)...(since + 1_000) {
+        scene.update(Double(step) / 10)
+        guard step > since + 600, scene.movements == 1 else { continue } // a landing or a catch is the second movement
+        let now = scene.entryBurn ? "entry" : scene.burning.isEmpty ? "coast" : "landing"
+        if story.last != now { story.append(now) }
+    }
+    #expect(story == (expected ? ["coast", "entry", "coast", "landing"] : ["coast", "landing"]), "\(story)")
+}
