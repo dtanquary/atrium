@@ -68,6 +68,34 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
             }
         }
     }
+    // On a wide screen and a tall one, where the canvas is another shape: fog, rain and snow in every city.
+    for size in [CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
+        for place in 0...5 {
+            for pick in 3...5 {
+                with(noon.merging(["unfinished": 1, "city.place": Double(place), "city.wind": 0, "city.weather": Double(pick)]) { $1 }) {
+                    #expect(PixelCity(size: size).elements == PixelCity.Elements.picks[pick - 2])
+                }
+            }
+        }
+    }
+}
+
+/// Switched back to Clear skies while it runs, the city is as it was: no rain, its eleven clouds, its own ceiling
+/// on battery, as many sprites on the canvas, and the pictures a scene paints that never had weather.
+@MainActor @Test func pixelCityWeatherGoesWhenSwitchedOff() {
+    let settings = noon.merging(["unfinished": 1, "city.place": 1]) { $1 }
+    let (plain, sprites) = with(settings.merging(["city.previewHour": 12.75]) { $1 }) {
+        let scene = PixelCity(size: screen)
+        return (paintings(scene), scene.children.first?.children.count)
+    }
+    with(settings.merging(["city.weather": 4]) { $1 }) {
+        let scene = PixelCity(size: screen)
+        #expect(scene.rainFalling && scene.cloudsShowing == 23 && scene.batteryRate == nil)
+        UserDefaults.standard.set(0.0, forKey: "city.weather")
+        UserDefaults.standard.set(12.75, forKey: "city.previewHour") // a setting the scene repaints on, whenever its list of them was made
+        #expect(scene.elements == nil && !scene.rainFalling && scene.cloudsShowing == 11 && scene.batteryRate == 15)
+        #expect(scene.children.first?.children.count == sprites && paintings(scene) == plain)
+    }
 }
 
 /// Rain falls 80 and 120 pixels a second, which 15 frames a second can't show: while it rains the battery's
