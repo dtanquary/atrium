@@ -40,7 +40,26 @@ Hooks in `redraw`, `update`, `drawTower`, `drawHouse` and `drawBlock`.
 
 **Still open:** how often is right (one turn every five seconds is a guess that looked calm in frames); whether the small hours should have fewer.
 
+## A clock on the landmark
+A dial eleven pixels across on the Waterfront's landmark, showing the hour the city is painted for: the real time, or the previewed hour while a time of day is previewed.
+
+- **Where** (`drawClock`): the highest tier of the tower whose front is at least 13 pixels wide and 15 tall, on a plain stage of the tower's stone the width of that front, its top two rows under the tier's top. On a 16:10 screen that is the top tier, under the crown and the spire. Windows showed either side of the dial like ears until the stage was given the whole width.
+- **The dial:** pale by day in the front's light with a dark rim, lit from within after dark (a warm cream, a little under the brightest windows). Two dark hands from the middle (`hands`): the minute hand four pixels long, the hour hand a little over two. No figures or ticks: at this size they were clutter.
+- **Does it read:** as a clock, at once, by day and by night, on 1512 × 982, 3440 × 1440 and 1080 × 1920. The time reads to about five minutes: the minute hand's end has some 24 places round the dial. Near the hours where the hands lie together (1:05, 8:40) they merge into one thick hand.
+- **Moving the hands:** the clock is painted with the city, in the repaint that already runs every 30 s, so it costs no repaint of its own and is never more than 30 s behind. A hand moves a pixel about every two and a half minutes, so nothing finer would show. The water mirrors it.
+- **Which cities:** the Waterfront only. Its landmark is the one near enough: 16 to 30 pixels wide. The landmarks of Foothills, the Long Bridge, the Overlook and the Airport are far-off towers 8 to 16 pixels wide whose top tier is 4 to 10: a dial that fits is a dot. Hillside Town's bell tower is 7 wide, 5 of it front; the Airport's control tower and the bridge's towers are no place for one.
+
+**Settings:** **Clock on the landmark** (`city.clock`, section Details, a switch): 1 on, the standard value; 0 the landmark as it was. The row shows only while City is Waterfront (`shownWhen: "city.place", shownAt: 0`).
+
+**Cost:** nothing that shows. The repaint at 13:00 on the Waterfront, the median of 21, two runs each: 2.96–3.01 ms without it and 2.95–3.10 with it. It paints about 300 pixels.
+
+**Checking it:** `pixelCityClockTellsTheTime` (the hands at three o'clock and at half past nine, and every pixel of them inside the dial at every hour) and `pixelCityClockIsOnTheLandmark` (painted on the Waterfront on five shapes of screen, nothing in the other cities, nothing without the `unfinished` switch). Looked at on 2026-11-28 at 2:30, 7:45, 10:10, 13:10, 18:20, 20:40 and 23:55, cropped and enlarged. To see it: `SNAPSHOT_DEFAULTS="unfinished=1,city.previewTime=1,city.previewHour=10.17"`.
+
+**Shortcuts:** the hands show the time of the last repaint, up to 30 s old; it follows the Mac's clock and time zone, as the windows do.
+
+**Still open:** a clock for another city would need a landmark built for one (the research's Old Town, a clock tower); a 13-pixel dial where the tier allows.
 
 
 ## The build so far
 1. Windows one at a time.
+2. The clock on the landmark.

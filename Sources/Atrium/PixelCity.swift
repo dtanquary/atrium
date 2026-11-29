@@ -17,7 +17,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
         case vulcan, newGlenn, electron, ariane6, live, fleet
         case traffic
-        case neon
+        case neon, clock
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -29,6 +29,8 @@ final class PixelCity: SKScene, BatteryPaced {
         (.looking, Knob(key: "city.looking", label: "Looking", range: 0...8, standard: 0, section: "City", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
         (.traffic, Knob(key: "city.traffic", label: "Traffic", range: 0.25...3, standard: 1, section: "City", format: .times)),
         (.neon, Knob(key: "city.neon", label: "Neon signs", range: 0...2, standard: 1, section: "Details", format: .choice(["Off", "Warm", "Magenta and cyan"]))),
+        (.clock, Knob(key: "city.clock", label: "Clock on the landmark", range: 0...1, standard: 1, section: "Details", format: .toggle,
+                      shownWhen: "city.place", shownAt: 0)),
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
@@ -71,7 +73,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
     /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = [.neon]
+    nonisolated private static let unfinished: Set<K> = [.neon, .clock]
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
     /// rows (`knobs`) takes it once, as it is at launch.
     nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
@@ -1245,6 +1247,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 neonSigns(building, into: &px, zenith: top, horizon: horizons[min(max(building.x + building.width / 2, 0), w - 1)])
             }
         }
+        drawClock(into: &px)
         drawParks(into: &px)
         switch city {
         case .waterfront:
@@ -2469,7 +2472,7 @@ final class PixelCity: SKScene, BatteryPaced {
         }
     }
 
-    // MARK: - Windows one at a time
+    // MARK: - Windows one at a time, and the landmark's clock
     // Small life from the doc's Ideas (docs/pixel-city/life.md). Lights used to change only at a repaint, a run of
     // neighbours at a time and every thirty seconds: now single windows change too, each at a moment of its own.
 
@@ -2571,6 +2574,41 @@ final class PixelCity: SKScene, BatteryPaced {
             canvas.addChild(change.node)
             if !change.node.isHidden { windowsOut += 1 }
         }
+    }
+
+    /// The clock on the Waterfront's landmark, showing the hour the city is painted for: a pale dial eleven pixels
+    /// across on the highest tier of the tower with room for it, lit from within after dark, with a hand for the
+    /// hour and a longer one for the minute. It is painted with the city, every thirty seconds, so it is never more
+    /// than that behind, and the water mirrors it. The other cities' landmarks are miles off, a few pixels wide.
+    private func drawClock(into px: inout Pixels) {
+        guard city == .waterfront, knob(.clock) > 0.5, let b = skyline.first(where: { !$0.far && $0.kind == .deco && $0.roof == .antenna }) else { return }
+        let off = Float(b.x + b.width / 2) / Float(w) - 0.5, tiers: [Float] = b.width >= 21 ? [0.58, 0.26, 0.16] : b.width >= 15 ? [0.68, 0.32] : [1]
+        var (x, y, width) = (b.x, ground, b.width), face: (x: Int, y: Int, left: Int, wide: Int)?
+        for (i, part) in tiers.enumerated() { // as `drawTower` steps them, with the same sliver of side wall
+            let height = i == tiers.count - 1 ? ground + b.height - y : Int(Float(b.height) * part), side = min(1 + Int(abs(off) * 9), 5, width / 3)
+            if width - side >= 13, height >= 15 { face = ((off < 0 ? x : x + side) + (width - side) / 2, y + height - 8, off < 0 ? x : x + side, width - side) }
+            (x, y, width) = (x + 3, y + height, width - 6)
+        }
+        guard let face else { return }
+        let glow = min(1, night * 1.6)
+        let dial = mix(lit(rgb(238, 230, 208), keyFront), rgb(250, 222, 158), glow), rim = mix(lit(rgb(104, 92, 78), keyFront), rgb(58, 44, 34), glow)
+        let ink = mix(lit(rgb(48, 42, 42), keyFront), rgb(40, 28, 22), glow)
+        px.fill(face.left, face.y - 6, face.wide, 13, lit(b.colour, keyFront)) // a plain stage of the tower's stone: windows showed either side of the dial like ears
+        for dy in -5...5 {
+            for dx in -5...5 where dx * dx + dy * dy <= 30 { px.plot(face.x + dx, face.y + dy, dx * dx + dy * dy > 20 ? rim : dial) }
+        }
+        for at in Self.hands(at: hour) { px.plot(face.x + at.x, face.y + at.y, ink) }
+    }
+
+    /// The pixels of a clock's two hands at this hour of the day, from the middle of its dial with y upward: the
+    /// minute hand four pixels long, the hour hand a little over two.
+    static func hands(at hour: Double) -> [(x: Int, y: Int)] {
+        var pixels: [(x: Int, y: Int)] = []
+        for (turn, length) in [(hour.truncatingRemainder(dividingBy: 1), 4.0), (hour / 12, 2.3)] {
+            let across = sin(turn * 2 * .pi), up = cos(turn * 2 * .pi)
+            for i in 0...Int(length * 2) { pixels.append((Int((across * Double(i) / 2).rounded()), Int((up * Double(i) / 2).rounded()))) }
+        }
+        return pixels
     }
 
     // MARK: - Motion (every frame)

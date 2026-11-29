@@ -2,7 +2,7 @@ import SpriteKit
 import Testing
 @testable import Atrium
 
-// Pixel City's small life (docs/pixel-city/life.md): windows that change one at a time. `./test.sh PixelCity` runs these
+// Pixel City's small life (docs/pixel-city/life.md): windows that change one at a time and the clock on the landmark. `./test.sh PixelCity` runs these
 // with the rest of Pixel City's.
 
 /// Runs `body` with these settings, and puts them back. The list of Settings' rows is read first, as the app reads
@@ -70,4 +70,33 @@ private let screen = CGSize(width: 1512, height: 982)
         let scene = PixelCity(size: screen, spaceport: true)
         #expect(scene.windowsOut == 0 && scene.windowsChanging.isEmpty)
     }
+}
+
+/// The clock's hands: at three the minute hand stands straight up and the hour hand lies to the right, at half
+/// past nine the minute hand hangs straight down and the hour hand points left, and every pixel is inside the dial.
+@MainActor @Test func pixelCityClockTellsTheTime() {
+    let three = PixelCity.hands(at: 3), halfPastNine = PixelCity.hands(at: 21.5)
+    #expect(three.contains { $0 == (0, 4) } && three.contains { $0 == (2, 0) } && !three.contains { $0.x < 0 || $0.y < 0 })
+    #expect(halfPastNine.contains { $0 == (0, -4) } && halfPastNine.contains { $0.x == -2 } && !halfPastNine.contains { $0.x > 0 })
+    for hour in stride(from: 0.0, to: 24, by: 0.05) { #expect(PixelCity.hands(at: hour).allSatisfy { $0.x * $0.x + $0.y * $0.y <= 20 }) }
+}
+
+/// The clock is the Waterfront's, whose landmark is near enough to carry one: its switch paints it there, on any
+/// shape of screen, and nothing in the other cities. Hidden while it is built: without the `unfinished` switch a
+/// stored 1 paints nothing.
+@MainActor @Test func pixelCityClockIsOnTheLandmark() {
+    for size in [screen, CGSize(width: 1920, height: 1080), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920), CGSize(width: 1280, height: 800)] {
+        let looks = [0.0, 1].map { clock in
+            with(["unfinished": 1, "city.neon": 0, "city.clock": clock, "city.previewTime": 1, "city.previewHour": 13]) { painted(PixelCity(size: size)) }
+        }
+        #expect(looks[0][1] != looks[1][1] && looks[0][0] == looks[1][0])
+    }
+    for place in [1.0, 2, 3, 4, 5] {
+        let looks = [0.0, 1].map { clock in
+            with(["unfinished": 1, "city.neon": 0, "city.clock": clock, "city.place": place, "city.previewTime": 1, "city.previewHour": 13, "city.wind": 0]) { painted(PixelCity(size: screen)) }
+        }
+        #expect(looks[0] == looks[1])
+    }
+    let hidden = [0.0, 1].map { clock in with(["city.clock": clock, "city.previewTime": 1, "city.previewHour": 13]) { painted(PixelCity(size: screen)) } }
+    #expect(hidden[0] == hidden[1])
 }
