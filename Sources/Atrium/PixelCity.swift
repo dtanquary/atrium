@@ -64,11 +64,21 @@ final class PixelCity: SKScene, BatteryPaced {
         (.previewHour, Knob(key: "spaceport.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
                             shownWhen: "spaceport.previewTime")),
     ]
-    nonisolated static let knobs = cityKnobs.map(\.1), spaceportKnobs = launchKnobs.map(\.1)
+    nonisolated static let knobs = cityKnobs.filter { offersUnfinished || !unfinished.contains($0.0) }.map(\.1), spaceportKnobs = launchKnobs.map(\.1)
+    /// Settings that aren't ready to be seen, the looks Dave picked on 2026-11-28 while they are built: each reads 0,
+    /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
+    /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
+    /// is taking it out of this set.
+    nonisolated private static let unfinished: Set<K> = []
+    /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
+    /// rows (`knobs`) takes it once, as it is at launch.
+    nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
     /// Which wallpaper this scene is: Pixel City, with its menu of cities, or Pixel Spaceport, which is always the launch site.
     private let spaceport: Bool
     private var mine: [Knob] { spaceport ? Self.spaceportKnobs : Self.knobs }
-    private func knob(_ k: K) -> Double { (spaceport ? Self.launchKnobs : Self.cityKnobs).first { $0.0 == k }?.1.value ?? 0 }
+    private func knob(_ k: K) -> Double {
+        Self.unfinished.contains(k) && !Self.offersUnfinished ? 0 : (spaceport ? Self.launchKnobs : Self.cityKnobs).first { $0.0 == k }?.1.value ?? 0
+    }
     private var settings: [Double] = []
     private var retired = false // it has handed over to a scene of another city, and is fading out
     private static var easing = false // the city is changing by itself, so take the fade slowly
