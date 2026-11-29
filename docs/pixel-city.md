@@ -259,6 +259,10 @@ Release build, 2x, 1512×982, measured 2026-10-04 with every city in place:
   - **And more, as seen fit:** "go ahead too and optionally implement some of your extra items that you see fit, like windows that change one at a time, a landmark clock showing real time etc". Taken from Ideas: windows switching one at a time, a clock on the landmark showing the real time, and a wake behind the ferry and the freighter.
   - **Pixel Spaceport stays as it is:** none of this was asked for it, so its picture must not move.
 
+## The looks of 2026-11-28, as built
+Each is hidden as unfinished until Dave says (see his choice above), and has a doc of its own with its settings, cost and how to check it:
+- **Seasons** (`docs/pixel-city/seasons.md`, merged 2026-11-28, 0.140.2): Follow the seasons (`city.seasons`, on), and Preview a day of the year with its Day (`city.previewDay`, `city.day`), which moves the whole date, the Sun, Moon and stars with it. Trees by `Phenology`'s dates for the latitude; street trees along the Waterfront's far pavement, with lights in the bare ones through December; Foothills' snow line, fields and broadleaves; the Airport's grass and tree line. Hillside Town, the Overlook and the Long Bridge show none.
+
 ## Mock-ups, round 1 (2026-11-28)
 Four looks Dave ticked in the review's questions. Each was mocked up by an agent with trial code on a branch of its own (`mock-weather`, `mock-seasons`, `mock-neon`: never to be merged), rendered by the engine in the scene's own light, so a tile shows what the app can draw. The sheets and each agent's report are in `docs/pixel-city/mockups-2026-11-28/`; tile A of every sheet is the wallpaper as it was that morning, before the review's own changes. They went to Dave on the review's page with the recommendations below; his choice, the same evening, is in Dave's feedback above. A look he picks is a variant: the `new-wallpaper` skill says how it is recorded, hidden and built.
 
