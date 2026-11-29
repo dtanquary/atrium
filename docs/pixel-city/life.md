@@ -49,7 +49,7 @@ A dial eleven pixels across on the Waterfront's landmark, showing the hour the c
 - **Moving the hands:** the clock is painted with the city, in the repaint that already runs every 30 s, so it costs no repaint of its own and is never more than 30 s behind. A hand moves a pixel about every two and a half minutes, so nothing finer would show. The water mirrors it.
 - **Which cities:** the Waterfront only. Its landmark is the one near enough: 16 to 30 pixels wide. The landmarks of Foothills, the Long Bridge, the Overlook and the Airport are far-off towers 8 to 16 pixels wide whose top tier is 4 to 10: a dial that fits is a dot. Hillside Town's bell tower is 7 wide, 5 of it front; the Airport's control tower and the bridge's towers are no place for one.
 
-**Settings:** **Clock on the landmark** (`city.clock`, section Details, a switch): 1 on, the standard value; 0 the landmark as it was. The row shows only while City is Waterfront (`shownWhen: "city.place", shownAt: 0`).
+**Settings:** **Clock on the landmark** (`city.clock`, section Details, a switch): 1 on, the standard value; 0 the landmark as it was. The row shows only while City is Waterfront (`shownWhen: "city.place", shownAt: 0`). Seen in a screenshot of the page with City at Waterfront, and gone with it at Overlook (`SNAPSHOT_DEFAULTS="unfinished=1,city.place=0" SETTINGS_SHOT="Pixel City" ./test.sh --filter settingsWindow`).
 
 **Cost:** nothing that shows. The repaint at 13:00 on the Waterfront, the median of 21, two runs each: 2.96–3.01 ms without it and 2.95–3.10 with it. It paints about 300 pixels.
 
