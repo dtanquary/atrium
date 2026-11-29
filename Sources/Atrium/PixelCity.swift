@@ -979,7 +979,9 @@ final class PixelCity: SKScene, BatteryPaced {
             reflect(i, from: 0, foot: foot, size: strip.size())
         }
         if city == .bridge { reflect(things - 1, from: 0, foot: Float(footings), size: steelwork.size) } // from its own waterline, like a boat
-        node.shader = SKShader(source: Self.waterShader(things: things), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + [
+        let wake = Self.offersUnfinished && (city == .bridge || city == .waterfront) // unhide: a wake behind the ferry and the freighter
+        foam = wake ? SKUniform(name: "u_foam", vectorFloat3: .zero) : nil
+        node.shader = SKShader(source: Self.waterShader(things: things, wake: wake), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + (foam.map { [$0] } ?? []) + [
             SKUniform(name: "u_canvas", vectorFloat2: [Float(w), Float(h)]),
             // The water's size; the line it mirrors about; and the rows of wall and then of street, which lies flat and
             // out of sight, above that.
@@ -1025,7 +1027,20 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The water's shader, which mirrors the sky and the city and this many moving things. Those aren't in the
     /// city's painting, so each is mirrored from its own picture (`u_thing`), placed by `u_place`: the column it
     /// starts from, the water row its foot is mirrored at, and its size, the width negative when it faces left.
-    private static func waterShader(things: Int) -> String {
+    private static func waterShader(things: Int, wake: Bool) -> String {
+        // The wake of the ferry or the freighter, which is the first thing mirrored: dashes of paler water along its
+        // waterline and the row under it, solid at the stern, fewer and fainter astern, and gone within two thirds of
+        // its length. They stay where they are on the water, so they thin out as it draws away. Written into the
+        // source only where there is a ship: a branch on a uniform can move pixels where it never runs.
+        // Without one the source is what it was, to the byte.
+        let wake = !wake ? "" : """
+
+            float astern = (u_place0.x - p.x - shift - 0.5) * sign(u_place0.z);
+            float under = u_place0.y - p.y;
+            float trail = step(-3.0, astern) * step(-0.5, under) * step(under, 1.5) * max(0.0, 1.0 - max(astern, 0.0) / (abs(u_place0.z) * (0.66 - 0.3 * under)));
+            float foam = step(0.85 - trail, fract(sin(floor((p.x + shift) / 2.0) * 12.9898 + p.y * 78.233) * 43758.5453));
+            c = mix(c, u_foam, foam * ceil(trail * 3.0) * 0.2); // three flat steps, as pixel art fades
+        """
         let things = (0..<things).reversed().map { i in // the traffic's strip first, so what stands in front of it covers it
             "vec2 q\(i) = vec2((p.x + shift + 0.5 - u_place\(i).x) / u_place\(i).z, (floor((u_place\(i).y - 1.0 - p.y) * squash) + 0.5) / u_place\(i).w);"
                 + " vec4 t\(i) = texture2D(u_thing\(i), q\(i)) * step(0.0, q\(i).x) * step(q\(i).x, 1.0) * step(0.0, q\(i).y) * step(q\(i).y, 1.0);"
@@ -1058,7 +1073,7 @@ final class PixelCity: SKScene, BatteryPaced {
             vec3 c = texture2D(u_sky, uv + beside).rgb * (1.0 - city.a) + city.rgb;
             \(things)
             float bright = smoothstep(0.75, 1.0, max(c.r, max(c.g, c.b))); // the Sun, the Moon and lamps keep their shine
-            c = mix(c, u_deep, (0.3 + 0.4 * near) * (1.0 - 0.7 * bright)) * (0.94 - 0.2 * near * (1.0 - bright));
+            c = mix(c, u_deep, (0.3 + 0.4 * near) * (1.0 - 0.7 * bright)) * (0.94 - 0.2 * near * (1.0 - bright));\(wake)
             // Glints: short dashes of sky on every other row, drifting.
             float cell = floor((p.x + floor(u_now * (0.6 + near))) / 5.0);
             float chance = fract(sin(cell * 12.9898 + d * 78.233) * 43758.5453);
@@ -1315,6 +1330,7 @@ final class PixelCity: SKScene, BatteryPaced {
         }
         neonPavement(into: &px)
         if !changes.isEmpty { showWindows(over: px) }
+        foam?.vectorFloat3Value = pointwiseMin(RGB(0.93, 0.95, 0.97) * (ambient + keyTop * 0.35), .one) // a wake, in the light it lies in
         backdrop.texture = px.texture()
         mirrored.first?.textureValue = sky.texture
         mirrored.last?.textureValue = backdrop.texture
@@ -2488,6 +2504,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// when the scene's clock reaches `at`. `was` is the painting at two of its corners as its building was painted.
     private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>])] = []
     private var nextChange = 0
+    private var foam: SKUniform? // the colour of a ship's wake, where the water draws one
     private(set) var windowsOut = 0 // how many windows are out of step with their run just now, for the tests
     /// And those that change before the next repaint: where, and in how many seconds.
     var windowsChanging: [(x: Int, y: Int, after: TimeInterval)] { changes.map { (Int($0.node.position.x), Int($0.node.position.y), $0.at - clock) } }

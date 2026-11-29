@@ -59,7 +59,26 @@ A dial eleven pixels across on the Waterfront's landmark, showing the hour the c
 
 **Still open:** a clock for another city would need a landmark built for one (the research's Old Town, a clock tower); a 13-pixel dial where the tier allows.
 
+## A wake behind the ferry and the freighter
+A few pixels of paler water along the waterline behind the Waterfront's ferry and the Long Bridge's freighter, which thin out and fade as the ship draws away.
+
+- **In the water's shader** (`waterShader(things:wake:)`), since the ship is the first thing it mirrors and it already knows where its stern is (`u_place0`). On the ship's waterline and the row under it, from three pixels inside the stern (the hull's last rows are cut back) to two thirds of the ship's length astern on the waterline and a third on the row under: dashes two pixels long that are solid at the stern and fewer astern, in three flat steps of paleness. The dashes belong to the water, not the ship: which are there goes by the column, so as the ship moves on the foam it leaves stays where it is and breaks up. They slide with the ripples as the mirror image does.
+- **Its colour** (`u_foam`, set at each repaint): white in the light it lies in, as the Overlook's steam is: bright by day, warm at dusk, a dim blue-grey by night, when it is a faint paler line.
+- **Written into the source only where there is a ship,** and only with the switch: without it the shader's source is the one it was, to the byte (a test compares them), and has no extra uniform.
+- **Frame rates:** it moves with the ship, a pixel at a time, at 4.5 and 2.2 pixels a second. Nothing new.
+- **Does it look right:** yes. The first try faded smoothly, a gradient in a picture of flat tones, and was looked at enlarged behind the ferry at 13:00 and 21:00 (where it is barely there, as a wake at night is) and behind the freighter at 13:00; it now fades in steps, looked at behind the ferry at 13:00 in three frames a second apart.
+
+**Settings:** none. Behind `Self.offersUnfinished` in `addWater`.
+
+**Cost:** a few lines of arithmetic for each pixel of water. In a quiet run the Waterfront's GPU time was 0.170–0.180 ms a frame without and 0.181–0.183 with (two runs each, with the signs and windows on too); under the other builders' load the difference is lost in the noise (the Long Bridge 0.35–0.38 without, 0.26–0.41 with).
+
+**Checking it:** `pixelCityShipsLeaveAWake` (the shader has the wake with the switch on the Waterfront and the Long Bridge, is what it was without it, and is untouched in Hillside Town, at the Airport and at Pixel Spaceport). To see it: the ferry is out 95 s into a render (`SNAPSHOT_DEFAULTS="unfinished=1,city.previewTime=1,city.previewHour=13" SNAPSHOT_SECONDS=95`), the freighter 135 s (`city.place=2`).
+
+**Shortcuts:** no bow wave; the wake is the same length whatever the ship's speed; Hillside Town's moored boats and the Spaceport have none.
+
+**Still open:** whether it should be stronger by day; it is easy to miss against the city's mirror image.
 
 ## The build so far
 1. Windows one at a time.
 2. The clock on the landmark.
+3. The wake.

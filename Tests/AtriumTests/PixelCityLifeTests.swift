@@ -2,7 +2,8 @@ import SpriteKit
 import Testing
 @testable import Atrium
 
-// Pixel City's small life (docs/pixel-city/life.md): windows that change one at a time and the clock on the landmark. `./test.sh PixelCity` runs these
+// Pixel City's small life (docs/pixel-city/life.md): windows that change one at a time, the clock on the landmark and
+// the wake behind the ferry and the freighter. `./test.sh PixelCity` runs these
 // with the rest of Pixel City's.
 
 /// Runs `body` with these settings, and puts them back. The list of Settings' rows is read first, as the app reads
@@ -17,6 +18,11 @@ import Testing
 /// What a repaint painted: the sky's picture and the city's, as bytes.
 @MainActor private func painted(_ scene: PixelCity) -> [Data?] {
     scene.children[0].children.prefix(2).map { ($0 as? SKSpriteNode)?.texture?.cgImage().dataProvider?.data as Data? }
+}
+
+/// The source of the water's shader, if the city has water.
+@MainActor private func water(_ scene: PixelCity) -> String? {
+    scene.children[0].children.compactMap { ($0 as? SKSpriteNode)?.shader?.source }.first
 }
 
 private let screen = CGSize(width: 1512, height: 982)
@@ -99,4 +105,16 @@ private let screen = CGSize(width: 1512, height: 982)
     }
     let hidden = [0.0, 1].map { clock in with(["city.clock": clock, "city.previewTime": 1, "city.previewHour": 13]) { painted(PixelCity(size: screen)) } }
     #expect(hidden[0] == hidden[1])
+}
+
+/// The ferry and the freighter draw a wake in the water's shader, with the switch that shows what is unfinished:
+/// without it the shader is the one it was, and no other city's water has one.
+@MainActor @Test func pixelCityShipsLeaveAWake() throws {
+    for (place, ship) in [(0.0, true), (2, true), (3, false), (5, false)] {
+        let plain = try #require(with(["city.place": place, "city.wind": 0]) { water(PixelCity(size: screen)) })
+        let shown = try #require(with(["unfinished": 1, "city.place": place, "city.wind": 0]) { water(PixelCity(size: screen)) })
+        #expect(!plain.contains("u_foam") && shown.contains("u_foam") == ship && (shown == plain) == !ship)
+    }
+    let spaceport = try #require(water(PixelCity(size: screen, spaceport: true)))
+    #expect(try #require(with(["unfinished": 1]) { water(PixelCity(size: screen, spaceport: true)) }) == spaceport)
 }
