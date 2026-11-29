@@ -185,9 +185,11 @@ A spiral galaxy turning slowly, after one of twelve real ones (the Whirlpool, An
 
 | <img src="docs/images/galaxy.webp" alt="Galaxy, Whirlpool, turning" width="1600"> | ![Galaxy, Andromeda](docs/images/galaxy-andromeda.jpg) |
 |---|---|
-| The Whirlpool (M51) and its companion, in colors sampled from Hubble's portrait, turning at 4× speed | Andromeda, steeply tilted, with M32 and M110 beside it |
+| The Whirlpool (M51) and its companion, in colors sampled from Hubble's portrait | Andromeda, steeply tilted, with M32 and M110 beside it |
 | ![Galaxy, Great Barred](docs/images/galaxy-barred.jpg) | ![Galaxy, Milky Way](docs/images/galaxy-milky-way.jpg) |
 | NGC 1300, the Great Barred Spiral, with dust lanes along its bar | The Milky Way, seen face-on |
+| ![Galaxy, Sombrero](docs/images/galaxy-sombrero.jpg) | ![Galaxy, Needle](docs/images/galaxy-needle.jpg) |
+| The Sombrero (M104), a ring of dust round its huge bulge | The Needle (NGC 4565), edge-on, a dust lane down its thin disc |
 
 #### Black Hole
 A black hole and the disc of glowing gas turning around it, seen nearly edge on in front of the real Milky Way, all of it bent by the hole's gravity. The far side of the disc lifts into an arch over the black shadow and its underside shows as a ring below, the side turning toward you is the brighter one, and the stars behind slide and double around the edge. None of that is painted: every pixel's ray of light is bent around the hole, and the disc glows by its temperature, as hot metal does. The sky is [ESO's panorama](https://www.eso.org/public/images/eso0932a/) of the Milky Way with over 100,000 real stars from the [HYG catalogue](https://codeberg.org/astronexus/hyg), which twinkle. In Settings, pick the disc's heat (orange, white-gold or blue-white), its size from small in a wide sky to a close-up, its brightness, glow and streaks, how fast it turns, and how bright the stars and the Milky Way are. Drift sets the whole sky turning slowly, as if you were circling the hole.
@@ -242,8 +244,8 @@ A pixel-art launch site that never stops, drawn like [Pixel City](#pixel-city) a
 | <img src="docs/images/pixel-spaceport.webp" alt="Pixel Spaceport at sunset, Starship lifting off on a violet flame and a cloud of steam" width="1600"> | ![Pixel Spaceport at sunset, a Falcon Heavy's two boosters landing](docs/images/pixel-spaceport-double.jpg) |
 |---|---|
 | Starship lifting off at sunset | A Falcon Heavy's two boosters coming home |
-| ![Pixel Spaceport by day, a Falcon Heavy rolling out of the hangar as a booster lands](docs/images/pixel-spaceport-day.jpg) | ![Pixel Spaceport after sunset, the trail lit pink above a pad in shadow](docs/images/pixel-spaceport-twilight.jpg) |
-| The next rocket rolls out as the last one's booster lands | After sunset, the trail and the clouds still in sunlight |
+| ![Pixel Spaceport by day, the next rocket rolling out of the hangar as a Falcon Heavy's two boosters land](docs/images/pixel-spaceport-day.jpg) | ![Pixel Spaceport after sunset, the trail lit pink above a pad in shadow](docs/images/pixel-spaceport-twilight.jpg) |
+| The next rocket rolls out as the last one's boosters land | After sunset, the trail and the clouds still in sunlight |
 | ![Pixel Spaceport at night, a Falcon Heavy floodlit on the pad](docs/images/pixel-spaceport-heavy.jpg) | ![Pixel Spaceport at night, a booster on its landing burn](docs/images/pixel-spaceport-night.jpg) |
 | A Falcon Heavy on the pad, nine seconds from lift-off | A booster on its landing burn at night |
 | ![Pixel Spaceport at sunset, a Saturn V eight seconds after lift-off](docs/images/pixel-spaceport-saturn.jpg) | ![Pixel Spaceport by day, the Space Shuttle seven seconds after lift-off](docs/images/pixel-spaceport-shuttle.jpg) |

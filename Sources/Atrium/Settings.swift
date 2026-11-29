@@ -582,7 +582,7 @@ struct WallpaperPage: View {
     @ViewBuilder private func rows(_ section: String) -> some View {
         ForEach(wallpaper.knobs.filter { $0.section == section }, id: \.key) { knob in
             KnobRow(knob: knob)
-            if let status = wallpaper.status, status.below == knob.key { StatusRow(key: status.key, gate: knob) }
+            if let status = wallpaper.status, status.below == knob.key { StatusRow(key: status.key, gate: knob, at: wallpaper.statusAt) }
             ForEach(wallpaper.looks.filter { $0.shownWhen == knob.key }, id: \.key) {
                 LookPalette(choice: $0, menu: knob, timing: wallpaper.knobs.filter { $0.section == "Colors" })
             }
@@ -725,7 +725,8 @@ struct SectionTitle: View {
 }
 
 /// A scene's own status line from UserDefaults, shown while the knob `gate` is live and there's something to say:
-/// at 0 for a menu (Weather's "Live where you are"), on for a switch (Rain on Glass's "Follow the weather"). Where
+/// at 0 for a menu (Weather's "Live where you are") or at its pick `at` (Pixel City's Follow the weather), on for a
+/// switch (Rain on Glass's "Follow the weather"). Where
 /// the knob is listed only by another's leave (the train's switch, in Pixel Window Seat), so is its line.
 struct StatusRow: View {
     let knob: Knob
@@ -733,15 +734,18 @@ struct StatusRow: View {
     @AppStorage private var gate: Double
     @AppStorage private var listed: Double
 
-    init(key: String, gate: Knob) {
+    let at: Double
+
+    init(key: String, gate: Knob, at: Double = 0) {
         knob = gate
+        self.at = at
         _text = AppStorage(wrappedValue: "", key)
         _gate = AppStorage(wrappedValue: gate.standard, gate.key)
         _listed = AppStorage(wrappedValue: scenes.flatMap(\.knobs).first { $0.key == gate.shownWhen }?.standard ?? 1, gate.shownWhen ?? gate.key)
     }
 
     var body: some View {
-        if knob.shownWhen == nil || Knob.on(listed, at: knob.shownAt), (gate > 0.5) == (knob.format == .toggle), !text.isEmpty {
+        if knob.shownWhen == nil || Knob.on(listed, at: knob.shownAt), knob.format == .toggle ? gate > 0.5 : abs(gate - at) < 0.5, !text.isEmpty {
             Text(text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }

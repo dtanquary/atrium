@@ -4,8 +4,8 @@ import Testing
 
 // Pixel City's neon signs (docs/pixel-city/neon.md): `./test.sh PixelCity` runs these with the rest of Pixel City's.
 
-/// Runs `body` with these settings, and puts them back. The list of Settings' rows is read first, as the app reads
-/// it at launch: it is made once, and has to be made without the `unfinished` switch a test here may set.
+/// Runs `body` with these settings, and puts them back. `PixelCity.knobs` is read first, as the app reads it at
+/// launch: it is made once, and has to be made without the `unfinished` switch a test here may set.
 @MainActor private func with<T>(_ settings: [String: Double], _ body: () throws -> T) rethrows -> T {
     _ = PixelCity.knobs
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
@@ -22,9 +22,8 @@ private let screen = CGSize(width: 1512, height: 982)
 
 /// Neon signs are hidden while they are built: without the `unfinished` switch Settings lists the rows it listed
 /// before, and a stored pick paints nothing, by day or by night, on the Waterfront or the Overlook.
-@MainActor @Test func pixelCityNeonIsHiddenUnfinished() throws {
-    try #require(!UserDefaults.standard.bool(forKey: "unfinished"))
-    #expect(PixelCity.knobs.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay",
+@MainActor @Test func pixelCityNeonIsHiddenUnfinished() {
+    #expect(PixelCity.shipped.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay",
                                             "city.flightsNight", "city.wind", "city.previewTime", "city.previewHour"])
     for (place, hour) in [(0.0, 21.0), (0, 13), (4, 21)] {
         let plain = with(["city.place": place, "city.previewTime": 1, "city.previewHour": hour]) { painted(PixelCity(size: screen)) }
@@ -48,17 +47,21 @@ private let screen = CGSize(width: 1512, height: 982)
 }
 
 /// The signs are for the cities with buildings near enough to carry one. Elsewhere, and at Pixel Spaceport, the
-/// setting paints nothing: by day, when no window changes by itself either, the picture is the one without the switch.
+/// setting paints nothing: with every other look that isn't ready switched off (`unfinishedOff`), the picture with
+/// the signs picked is the one without the switch.
 @MainActor @Test func pixelCityNeonKeepsToItsCities() {
+    let picked = PixelCity.unfinishedOff.merging(["unfinished": 1, "city.neon": 2]) { $1 }
     for place in [1.0, 2, 3, 5] {
-        let settings = ["city.place": place, "city.previewTime": 1, "city.previewHour": 13, "city.wind": 0]
-        let plain = with(settings) { painted(PixelCity(size: screen)) }
-        #expect(with(settings.merging(["unfinished": 1, "city.neon": 2]) { $1 }) { painted(PixelCity(size: screen)) } == plain)
+        for hour in [13.0, 21] {
+            let settings = ["city.place": place, "city.previewTime": 1, "city.previewHour": hour, "city.wind": 0]
+            let plain = with(settings) { painted(PixelCity(size: screen)) }
+            #expect(with(settings.merging(picked) { $1 }) { painted(PixelCity(size: screen)) } == plain, "city \(Int(place)) at \(hour)")
+        }
     }
     for hour in [13.0, 21] {
         let settings = ["spaceport.previewTime": 1, "spaceport.previewHour": hour]
         let plain = with(settings) { painted(PixelCity(size: screen, spaceport: true)) }
-        #expect(with(settings.merging(["unfinished": 1, "city.neon": 2, "city.clock": 1]) { $1 }) { painted(PixelCity(size: screen, spaceport: true)) } == plain)
+        #expect(with(settings.merging(picked) { $1 }) { painted(PixelCity(size: screen, spaceport: true)) } == plain)
     }
 }
 

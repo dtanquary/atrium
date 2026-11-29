@@ -6,8 +6,8 @@ import Testing
 // the wake behind the ferry and the freighter. `./test.sh PixelCity` runs these
 // with the rest of Pixel City's.
 
-/// Runs `body` with these settings, and puts them back. The list of Settings' rows is read first, as the app reads
-/// it at launch: it is made once, and has to be made without the `unfinished` switch a test here may set.
+/// Runs `body` with these settings, and puts them back. `PixelCity.knobs` is read first, as the app reads it at
+/// launch: it is made once, and has to be made without the `unfinished` switch a test here may set.
 @MainActor private func with<T>(_ settings: [String: Double], _ body: () throws -> T) rethrows -> T {
     _ = PixelCity.knobs
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }

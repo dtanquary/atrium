@@ -1,4 +1,5 @@
 import SpriteKit
+import RailLayout
 
 @MainActor func pixelCity(size: CGSize) -> SKScene { PixelCity(size: size) }
 /// Pixel Spaceport: the same scene pinned to its launch site, as a wallpaper of its own with its own settings.
@@ -17,6 +18,9 @@ final class PixelCity: SKScene, BatteryPaced {
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
         case vulcan, newGlenn, electron, ariane6, live, fleet
         case traffic
+        case seasons, previewDay, day
+        case pixels
+        case weather
         case neon, clock
     }
     /// Pixel City's settings, each with the name the scene reads it by.
@@ -28,15 +32,21 @@ final class PixelCity: SKScene, BatteryPaced {
                                shownWhen: "city.shuffle")),
         (.looking, Knob(key: "city.looking", label: "Looking", range: 0...8, standard: 0, section: "City", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
         (.traffic, Knob(key: "city.traffic", label: "Traffic", range: 0.25...3, standard: 1, section: "City", format: .times)),
+        (.pixels, Knob(key: "city.pixels", label: "Pixel size", range: 0...1, standard: 0, section: "City", format: .choice(["Standard", "Fine"]))),
+        (.weather, Knob(key: "city.weather", label: "Weather", range: 0...5, standard: 0, section: "Weather",
+                        format: .choice(["Clear skies", "Follow the weather", "Cloudy", "Fog", "Rain", "Snow"]))),
         (.neon, Knob(key: "city.neon", label: "Neon signs", range: 0...2, standard: 1, section: "Details", format: .choice(["Off", "Warm", "Magenta and cyan"]))),
         (.clock, Knob(key: "city.clock", label: "Clock on the landmark", range: 0...1, standard: 1, section: "Details", format: .toggle,
                       shownWhen: "city.place", shownAt: 0)),
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
+        (.seasons, Knob(key: "city.seasons", label: "Follow the seasons", range: 0...1, standard: 1, section: "Seasons", format: .toggle)),
         (.previewTime, Knob(key: "city.previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview", format: .toggle)),
         (.previewHour, Knob(key: "city.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
                             shownWhen: "city.previewTime")),
+        (.previewDay, Knob(key: "city.previewDay", label: "Preview a day of the year", range: 0...1, standard: 0, section: "Preview", format: .toggle)),
+        (.day, Knob(key: "city.day", label: "Day", range: 0...364, standard: 290, section: "Preview", format: .date, shownWhen: "city.previewDay")),
     ]
     /// Pixel Spaceport's settings: how often it launches, which rockets fly (a fleet from the menu, or a switch for each
     /// rocket while the menu says Chosen below), and a view and a time preview of its own.
@@ -73,7 +83,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
     /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = [.neon, .clock]
+    nonisolated private static let unfinished: Set<K> = [.seasons, .previewDay, .day, .pixels, .weather, .neon, .clock]
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
     /// rows (`knobs`) takes it once, as it is at launch.
     nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
@@ -220,7 +230,12 @@ final class PixelCity: SKScene, BatteryPaced {
     init(size: CGSize, spaceport: Bool) {
         self.spaceport = spaceport
         (batteryRate, mainsRate) = spaceport ? (15, 30) : (nil, nil)
-        let pixel = max(2, (size.height / 240).rounded()) // points per art pixel
+        // Points per art pixel: Standard's, and this scene's own, which is finer if Settings says so (`artPixel`).
+        let scale = NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2
+        let standard = Self.artPixel(height: size.height, fine: false, scale: scale)
+        fine = !spaceport && Self.fineWanted
+        let pixel = fine ? Self.artPixel(height: size.height, fine: true, scale: scale) : standard
+        fit = Float(standard / pixel)
         w = Int((size.width / pixel).rounded(.up))
         h = Int((size.height / pixel).rounded(.up))
         super.init(size: size)
@@ -233,6 +248,7 @@ final class PixelCity: SKScene, BatteryPaced {
         run(.repeatForever(.sequence([.wait(forDuration: 5), .run { [weak self] in self?.moveIfDue() }])))
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
                                                name: UserDefaults.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(weatherReported), name: LiveWeather.changed, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -242,22 +258,22 @@ final class PixelCity: SKScene, BatteryPaced {
         run(.repeatForever(.sequence([.run { [weak self] in self?.askTheWind() }, .wait(forDuration: 900)])))
     }
 
-    /// Fetches the weather, for the wind, while the Airport is showing and Settings has it follow the real wind.
-    /// It's the one request every weather wallpaper shares, and no other city makes it.
+    /// Fetches the weather, for the wind, while the Airport is showing and Settings has it follow the real wind, and
+    /// in any city while Settings has it follow the weather. It's the one request every weather wallpaper shares.
     private func askTheWind() {
-        if city == .airport, knob(.wind) > 0.5 { LiveWeather.shared.poll() }
+        if (city == .airport && knob(.wind) > 0.5) || Int(knob(.weather)) == 1 { LiveWeather.shared.poll() }
     }
 
     /// Repaints when one of its own settings changes (the notification comes for every wallpaper's).
     @objc private func settingsChanged() {
-        let picked = mine.map(\.value)
-        guard picked != settings, !retired else { return }
+        let picked = mine.map(\.value), resized = !spaceport && Self.fineWanted != fine // another pixel size needs another canvas
+        guard picked != settings || resized, !retired else { return }
         let moved = !spaceport && picked[K.view.rawValue] != settings[K.view.rawValue]
         // Picking a city by hand, or changing whether and how often it moves, starts the wait over.
         let restart = !spaceport && [K.view, .shuffle, .shuffleMinutes].contains { picked[$0.rawValue] != settings[$0.rawValue] }
         settings = picked
         if restart, !Self.easing { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.movedKey) }
-        if moved, let view { // another city: dissolve into a new scene of it with both still running, never a cut
+        if moved || resized, let view { // another city: dissolve into a new scene of it with both still running, never a cut
             let fade = SKTransition.crossFade(withDuration: Self.easing ? 4 : 0.8)
             fade.pausesIncomingScene = false
             fade.pausesOutgoingScene = false
@@ -335,9 +351,66 @@ final class PixelCity: SKScene, BatteryPaced {
 
     /// Now, or today at the preview hour while previewing.
     private var now: Date {
+        if knob(.previewDay) > 0.5 { return previewed }
         guard knob(.previewTime) > 0.5 else { return Date() }
         return Calendar.current.startOfDay(for: Date()).addingTimeInterval(knob(.previewHour) * 3600)
     }
+
+    // MARK: - Pixel size
+
+    /// Points to an art pixel on a screen this many points tall. Standard is the rule the city has always had: 240
+    /// rows of art pixels to the screen's height, to the nearest whole point, so 4 points on a 982-point screen and
+    /// 5 on a 16-inch MacBook Pro's 1117. Fine is three quarters of that, a third more rows on the same screen, to
+    /// the nearest whole pixel of a display with `scale` pixels to the point and the finer of two as near: 3 points
+    /// where Standard is 4, 3.5 where it is 5 on a Retina display (4 on one that isn't) and 4.5 where it is 6. So Fine
+    /// is finer by a quarter to a half on any display. Never under 2 points: where Standard is 2, on a screen under
+    /// 600 points tall, Fine is Standard.
+    nonisolated static func artPixel(height: CGFloat, fine: Bool, scale: CGFloat) -> CGFloat {
+        let standard = max(2, (height / 240).rounded())
+        return fine ? max(2, (standard * 0.75 * scale - 0.5).rounded(.up) / scale) : standard
+    }
+
+    /// Whether Settings has Pixel City at Fine (`city.pixels`). Pixel Spaceport never is.
+    private static var fineWanted: Bool {
+        (offersUnfinished || !unfinished.contains(.pixels)) && (cityKnobs.first { $0.0 == .pixels }?.1.value ?? 0) > 0.5
+    }
+    /// The rows Settings lists while `unfinished` isn't set, whatever it is at this moment, for the tests: `knobs` is
+    /// made once, from how it was set when something first asked.
+    nonisolated static var shipped: [Knob] { cityKnobs.filter { !unfinished.contains($0.0) }.map(\.1) }
+    /// The pixel size this scene was built at, which it keeps for good: another needs a canvas of another size.
+    private let fine: Bool
+    /// How many of this scene's art pixels make one of Standard's on the same screen: 1 at Standard, 4/3 at Fine on
+    /// most screens. The city is laid out and moves in art pixels whatever their size, so at Fine it is a wider one
+    /// seen from farther off; the sky is the same sky, so what is in it (the Sun and its glow, the Moon, the clouds
+    /// and their drift, the far shore's hills) is scaled by this to keep its size on the screen. What is counted
+    /// along a road or over the ground (the pools of cars, the walkers, Foothills' fields and houses, the Overlook's
+    /// lamps) grows by it too, to stay as thick on a bigger canvas; and the ring the Overlook's pigeons wheel on, a
+    /// share of the canvas's width, is divided by it, so they go no faster in art pixels than the frame rate allows.
+    private let fit: Float
+    /// A length in Standard's art pixels, in this scene's.
+    private func fitted(_ pixels: Int) -> Int { Int((Float(pixels) * fit).rounded()) }
+    var rows: Int { h } // for the tests, as `columns` is
+    /// The span a row of clouds wraps round: the canvas and a cloud's width to spare at either end.
+    private var cloudSpan: Int { w + fitted(140) }
+    /// Hillside Town's terraces, 10 rows apart: thirteen, which reach the top of a hill half of Standard's canvas
+    /// tall, and at Fine as many as reach the top of its taller one, where thirteen stopped under a bald hilltop.
+    private var terraces: Int { fit > 1 ? h / 20 + 1 : 13 }
+    /// The Overlook's bands of roofs, with one more between each pair at Fine, halfway between the two in where it
+    /// stands and in the size of its buildings: bands are placed by the canvas's height and their buildings sized
+    /// in art pixels, so on a taller canvas five of them stood in rows on bare street. The nearest keeps its feet
+    /// behind our own parapet, which is 15 rows at any size.
+    private func closer(_ bands: [(Float, ClosedRange<Int>, ClosedRange<Int>)]) -> [(Float, ClosedRange<Int>, ClosedRange<Int>)] {
+        guard fit > 1 else { return bands }
+        func between(_ a: ClosedRange<Int>, _ b: ClosedRange<Int>) -> ClosedRange<Int> { (a.lowerBound + b.lowerBound) / 2...(a.upperBound + b.upperBound) / 2 }
+        var all = [bands[0]] + zip(bands, bands.dropFirst()).flatMap { a, b in [((a.0 + b.0) / 2, between(a.1, b.1), between(a.2, b.2)), b] }
+        all[all.count - 1].0 = min(all[all.count - 1].0, 13.5 / Float(h))
+        return all
+    }
+    /// How many buildings are laid out, and the highest row any of them stands on, for the tests.
+    var plots: (count: Int, highest: Int) { (skyline.count, skyline.map { $0.base ?? ground }.max() ?? ground) }
+
+    /// The sky and the city in front of it as last painted, for the tests.
+    var paintings: [CGImage?] { [sky.texture?.cgImage(), backdrop.texture?.cgImage()] }
 
     // MARK: - Layout (once)
 
@@ -350,6 +423,7 @@ final class PixelCity: SKScene, BatteryPaced {
         (trafficStrip, trafficShown, launchTexture, plume, boosters, pelicans) = (nil, [], nil, [], [], [])
         (nextCar, planeDirection, shipDirection, ship) = ([clock, clock], 0, 0, SKSpriteNode())
         (meteor, meteorAt, beam, beamLooks, beamLook) = (SKSpriteNode(), -1, SKSpriteNode(), [], -1)
+        (falling, wetCars, cloudRanks, cloudsOut, dryRate) = ([nil, nil], [], [], [], nil) // the weather's, which went with the canvas
         city = spaceport ? .spaceport : City.menu.first { $0.rawValue == Int(knob(.view)) } ?? .waterfront
         if !spaceport { (batteryRate, mainsRate) = [.foothills, .bridge, .hillside].contains(city) ? (15, 30) : (city == .overlook ? 20 : nil, 60) }
         waterRows = city == .waterfront ? Int(Float(h) * 0.21) : 0
@@ -427,12 +501,12 @@ final class PixelCity: SKScene, BatteryPaced {
         let room = Float(h - skyBase)
         for (count, wide, tall, low, high, pace) in [(6, 18...40, 4...7, 0.06, 0.2, 0.2), (3, 50...75, 16...24, 0.3, 0.46, 0.5),
                                                      (2, 90...130, 30...40, 0.5, 0.66, 1.0)] as [(Int, ClosedRange<Int>, ClosedRange<Int>, Float, Float, Float)] {
-            let start = Float.random(in: 0..<Float(w + 140), using: &weather), speed = pace * .random(in: 0.85...1.15, using: &weather)
+            let start = Float.random(in: 0..<Float(cloudSpan), using: &weather), speed = pace * .random(in: 0.85...1.15, using: &weather) * fit
             for i in 0..<count {
-                let (width, height) = (Int.random(in: wide, using: &weather), Int.random(in: tall, using: &weather))
-                let x = (start + (Float(i) + .random(in: -0.15...0.15, using: &weather)) * Float(w + 140) / Float(count))
+                let (width, height) = (fitted(Int.random(in: wide, using: &weather)), fitted(Int.random(in: tall, using: &weather)))
+                let x = (start + (Float(i) + .random(in: -0.15...0.15, using: &weather)) * Float(cloudSpan) / Float(count))
                 let cloud = Cloud(width: width, height: height, density: cloudField(width, height, &weather),
-                                  x: x.truncatingRemainder(dividingBy: Float(w + 140)) - 70, speed: speed)
+                                  x: x.truncatingRemainder(dividingBy: Float(cloudSpan)) - Float(fitted(70)), speed: speed)
                 cloud.node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 cloud.node.size = CGSize(width: width, height: height)
                 cloud.node.position.y = CGFloat(min(skyBase + Int(room * .random(in: low...high, using: &weather)), h - height - 3))
@@ -454,7 +528,7 @@ final class PixelCity: SKScene, BatteryPaced {
             : far ? [ground - 16, ground - 14] : [streetBase + 5, streetBase + 13]
         for lane in 0...1 {
             // The town's lanes are too steep for traffic, and an apron has a few vans and tugs, not a road's worth.
-            for _ in 0..<(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 8) {
+            for _ in 0..<fitted(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 8) {
                 let node = SKSpriteNode()
                 node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 node.position.y = CGFloat(lanes[lane])
@@ -476,7 +550,7 @@ final class PixelCity: SKScene, BatteryPaced {
         }
 
         if city == .waterfront { // people on the far pavement, between the kerb and the shop fronts
-            for i in 0..<10 {
+            for i in 0..<fitted(10) {
                 let node = SKSpriteNode()
                 node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 node.size = CGSize(width: 2, height: 7) // a head taller than the cars' roofs
@@ -711,7 +785,7 @@ final class PixelCity: SKScene, BatteryPaced {
         for x in 0..<w { crest[x] = max(ground, quayTop + Int(slope[x]) + 8) }
         let walls = [rgb(238, 224, 194), rgb(242, 238, 228), rgb(230, 190, 124), rgb(230, 172, 150), rgb(196, 210, 220),
                      rgb(218, 156, 112), rgb(236, 208, 160)]
-        for level in stride(from: 12, through: 0, by: -1) { // the highest terrace first, so nearer houses overlap those behind
+        for level in stride(from: terraces - 1, through: 0, by: -1) { // the highest terrace first, so nearer houses overlap those behind
             let lift = 1 + level * 10
             var x = Int.random(in: -6...0, using: &rng)
             while x < w, slope[max(x, 0)] > max(Float(lift) - 2, 0.5) { // while the hill stands this high here
@@ -777,8 +851,8 @@ final class PixelCity: SKScene, BatteryPaced {
         let tower = layOutBand(&rng, spread: 0.3, tallest: 0.44, suburbs: true)
         let walls = [rgb(150, 92, 76), rgb(176, 150, 118), rgb(138, 134, 132), rgb(196, 182, 158), rgb(120, 96, 90), rgb(160, 120, 96)]
         // Each band, far to near: the row it stands on, and the least and greatest width and wall height.
-        for (row, widths, heights) in [(0.5, 5...9, 3...8), (0.44, 8...14, 6...14), (0.34, 14...24, 10...24), (0.2, 22...36, 16...34),
-                                       (0.055, 34...56, 24...48)] as [(Float, ClosedRange<Int>, ClosedRange<Int>)] {
+        for (row, widths, heights) in closer([(0.5, 5...9, 3...8), (0.44, 8...14, 6...14), (0.34, 14...24, 10...24), (0.2, 22...36, 16...34),
+                                              (0.055, 34...56, 24...48)]) {
             var x = -Int.random(in: 0...widths.lowerBound, using: &rng)
             while x < w {
                 let width = Int.random(in: widths, using: &rng)
@@ -979,9 +1053,9 @@ final class PixelCity: SKScene, BatteryPaced {
             reflect(i, from: 0, foot: foot, size: strip.size())
         }
         if city == .bridge { reflect(things - 1, from: 0, foot: Float(footings), size: steelwork.size) } // from its own waterline, like a boat
-        let wake = Self.offersUnfinished && (city == .bridge || city == .waterfront) // unhide: a wake behind the ferry and the freighter
+        let wake = Self.offersLife && (city == .bridge || city == .waterfront) // unhide: a wake behind the ferry and the freighter
         foam = wake ? SKUniform(name: "u_foam", vectorFloat3: .zero) : nil
-        node.shader = SKShader(source: Self.waterShader(things: things, wake: wake), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + (foam.map { [$0] } ?? []) + [
+        node.shader = SKShader(source: Self.waterShader(things: things, fit: fit, wake: wake), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + (foam.map { [$0] } ?? []) + [
             SKUniform(name: "u_canvas", vectorFloat2: [Float(w), Float(h)]),
             // The water's size; the line it mirrors about; and the rows of wall and then of street, which lies flat and
             // out of sight, above that.
@@ -1027,7 +1101,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The water's shader, which mirrors the sky and the city and this many moving things. Those aren't in the
     /// city's painting, so each is mirrored from its own picture (`u_thing`), placed by `u_place`: the column it
     /// starts from, the water row its foot is mirrored at, and its size, the width negative when it faces left.
-    private static func waterShader(things: Int, wake: Bool) -> String {
+    private static func waterShader(things: Int, fit: Float, wake: Bool) -> String {
         // The wake of the ferry or the freighter, which is the first thing mirrored: dashes of paler water along its
         // waterline and the row under it, solid at the stern, fewer and fainter astern, and gone within two thirds of
         // its length. They stay where they are on the water, so they thin out as it draws away. Written into the
@@ -1070,8 +1144,8 @@ final class PixelCity: SKScene, BatteryPaced {
             city *= 1.0 - step(0.9, city.a) * step(city.a, 0.995) * step(p.y, u_water.z - 0.5);
             // The Sun's and the Moon's own discs aren't mirrored: water this rough shows them as the glitter below, and a
             // mirrored disc was a dull lump near the bottom of the screen. The sky beside the disc is read in its place.
-            float disc = max(step(distance(at, u_discs.xy), 7.0), step(distance(at, u_discs.zw), 9.0));
-            vec2 beside = vec2(disc * 22.0 * (1.0 - 2.0 * step(u_canvas.x * 0.5, at.x)) / u_canvas.x, 0.0);
+            float disc = max(step(distance(at, u_discs.xy), \(7 * fit)), step(distance(at, u_discs.zw), \(9 * fit)));
+            vec2 beside = vec2(disc * \(22 * fit) * (1.0 - 2.0 * step(u_canvas.x * 0.5, at.x)) / u_canvas.x, 0.0);
             vec3 c = texture2D(u_sky, uv + beside).rgb * (1.0 - city.a) + city.rgb;
             \(things)
             float bright = smoothstep(0.75, 1.0, max(c.r, max(c.g, c.b))); // the Sun, the Moon and lamps keep their shine
@@ -1108,6 +1182,7 @@ final class PixelCity: SKScene, BatteryPaced {
         else { busy = knob(.traffic) }
         let now = now
         let spot = Location.shared.coordinate
+        (season, streetTrees) = (knob(.seasons) > 0.5 ? Season(now, latitude: spot.latitude) : nil, [])
         // The Sun, the Moon and the stars where they really are (`Sky`), and how much of the Moon is lit.
         let jd = Sky.julianDate(now), turn = Sky.horizonMatrix(jd: jd, latitude: spot.latitude, longitude: spot.longitude)
         func seen(_ v: Sky.Vector) -> (elevation: Double, azimuth: Double) {
@@ -1120,7 +1195,8 @@ final class PixelCity: SKScene, BatteryPaced {
         hour = Double(parts.hour ?? 12) + Double(parts.minute ?? 0) / 60
         let el = Float(sun.elevation)
         night = smoothstep(4, -8, el)
-        let (top, sunward) = Self.skyColours(el, morning: hour < 12)
+        let (blue, sunward) = Self.skyColours(el, morning: hour < 12)
+        var top = blue
         // Around a low Sun the horizon changes with the compass: orange under the Sun, and opposite it the pink band
         // over the Earth's shadow.
         let facing = heading(spot.latitude), low = smoothstep(-10, -2, el) * smoothstep(12, 3, el)
@@ -1131,9 +1207,10 @@ final class PixelCity: SKScene, BatteryPaced {
         func horizonToward(_ azimuth: Double) -> RGB {
             mix(sunward, lilac, Float(1 - cos((azimuth - sun.azimuth) * .pi / 180)) / 2 * low * 0.85)
         }
-        let horizons = (0..<w).map { horizonToward(facing + Self.bearing(Double($0) / Double(w) - 0.5, arc: sunArc)) }
-        let horizon = horizons[w / 2]
+        var horizons = (0..<w).map { horizonToward(facing + Self.bearing(Double($0) / Double(w) - 0.5, arc: sunArc)) }
+        var horizon = horizons[w / 2]
         behind = horizonToward(facing + 180)
+        overcast(&top, &horizons, &horizon)
         var px = Pixels(w, h)
 
         // Sky: banded and dithered like old pixel art, glowing around a low sun.
@@ -1143,8 +1220,8 @@ final class PixelCity: SKScene, BatteryPaced {
         // Sun's wide oval: that oval's last ring, 0.4 of dither across a flat gradient, was a patch of loose dots.
         // The oval is gone by 12 degrees up and the halo comes in from 7: higher than that the oval was one pale flat
         // ring 100 pixels across, which showed as a dotted dome beside whatever building the Sun stood behind.
-        let high = smoothstep(7, 16, el), rings = (6 + 3.5 * high, 6 + 7 * high)
-        let glow = (smoothstep(-10, 0, el) * 0.7 + 0.15 * smoothstep(0, 10, el)) * (1 - smoothstep(5, 12, el))
+        let high = smoothstep(7, 16, el) * sunShows, rings = ((6 + 3.5 * high) * fit, (6 + 7 * high) * fit)
+        let glow = (smoothstep(-10, 0, el) * 0.7 + 0.15 * smoothstep(0, 10, el)) * (1 - smoothstep(5, 12, el)) * sunShows
         let fringe = 0.4 * smoothstep(0.15, 0.5, glow) // the oval's dither, narrower as it fades, so its last ring stays solid
         let glowColour = mix(rgb(255, 128, 64), rgb(255, 214, 150), smoothstep(-2, 10, el))
         let reach = mix(1, 0.35, smoothstep(4, 20, el)) // a low sun lights a wide band of sky, a high one a small halo
@@ -1159,7 +1236,7 @@ final class PixelCity: SKScene, BatteryPaced {
                     c = mix(c, skyGlow.tint, (lift * skyGlow.gain + 0.42 + d * 0.16).rounded(.down) / 8)
                 }
                 if glow > 0 {
-                    let gx = Float(x - sunSpot.x) / (90 * reach), gy = Float(y - sunSpot.y) / (40 * reach)
+                    let gx = Float(x - sunSpot.x) / (90 * reach * fit), gy = Float(y - sunSpot.y) / (40 * reach * fit)
                     // Flat rings, dithered only where two meet: dithering all the way across left a halo of loose dots.
                     c = mix(c, glowColour, (glow * exp(-(gx * gx + gy * gy)) * 5 + 0.3 + d * fringe).rounded(.down) / 5)
                 }
@@ -1172,6 +1249,7 @@ final class PixelCity: SKScene, BatteryPaced {
             }
         }
 
+        let empty = hides > 0 ? px : nil // the sky with nothing in it yet, which cloud leaves showing
         let starlight = smoothstep(-5, -12, el)
         for star in Self.brightStars where starlight > 0 {
             let at = seen(star.direction)
@@ -1210,9 +1288,11 @@ final class PixelCity: SKScene, BatteryPaced {
         }
         if sun.elevation > -4 {
             let colour = mix(rgb(255, 150, 80), rgb(255, 246, 214), smoothstep(0, 12, el))
-            for dy in -6...6 { for dx in -6...6 where dx * dx + dy * dy <= 38 { px.plot(sunSpot.x + dx, sunSpot.y + dy, colour) } }
+            let r = fitted(6)
+            for dy in -r...r { for dx in -r...r where Float(dx * dx + dy * dy) <= 38 * fit * fit { px.plot(sunSpot.x + dx, sunSpot.y + dy, colour) } }
         }
 
+        cloudOver(&px, empty)
         sky.texture = px.texture()
 
         px = Pixels(w, h) // the city, clear wherever the sky shows through
@@ -1223,6 +1303,7 @@ final class PixelCity: SKScene, BatteryPaced {
         let sunKey = key(sun, Self.sunColour(el))
         (keyRight, keyLeft) = (sunKey.right + moonKey.right, sunKey.left + moonKey.left)
         (keyFront, keyTop) = (sunKey.front + moonKey.front, sunKey.top + moonKey.top)
+        dimTheLight()
         switch city {
         case .waterfront, .bridge, .airport: drawHorizon(into: &px, zenith: top, horizon: horizon)
         case .foothills: drawMountains(into: &px, horizons: horizons)
@@ -1239,7 +1320,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 let far = Float(y) / Float(ground)
                 px.fill(0, y, w, 1, mix(mix(lit(rgb(84, 86, 94), .zero), rgb(112, 78, 52), night * 0.4), horizon, far * 0.4))
             }
-            for _ in 0..<420 where night > 0.15 {
+            for _ in 0..<Int(420 * fit * fit) where night > 0.15 {
                 px.plot(Int.random(in: 0..<w, using: &lamps), Int.random(in: 14..<ground, using: &lamps), rgb(255, 214, 150), min(1, night * 1.6) * 0.85)
             }
             if neon > 0 { neonStreets(into: &px) }
@@ -1247,6 +1328,7 @@ final class PixelCity: SKScene, BatteryPaced {
         let windowTime = now.timeIntervalSince1970 + (knob(.previewTime) > 0.5 ? clock : 0) // a previewed hour still runs
         planWindows(at: windowTime)
         for building in skyline {
+            let bare = weather(before: building, &px)
             noting = turns[building.seed] != nil // one of its windows is out of step, or about to be
             let haze = horizons[min(max(building.x + building.width / 2, 0), w - 1)] // the horizon behind it
             switch building.kind {
@@ -1258,7 +1340,9 @@ final class PixelCity: SKScene, BatteryPaced {
             // A far building's signs as it is painted, so nearer ones hide them; the Overlook's likewise.
             if neon > 0, building.kind == .block { neonBlock(building, into: &px, horizon: haze) }
             if neon > 0, building.far, building.kind != .block { neonSigns(building, into: &px, zenith: top, horizon: haze) }
+            weather(on: building, &px, since: bare)
         }
+        let lawn = (elements?.settled ?? 0) > 0 ? px.patch(0..<w, ground..<h) : nil
         if neon > 0 { // the Waterfront's near row last, so their light falls on the walls either side
             for building in skyline where !building.far && building.kind != .block {
                 neonSigns(building, into: &px, zenith: top, horizon: horizons[min(max(building.x + building.width / 2, 0), w - 1)])
@@ -1266,9 +1350,11 @@ final class PixelCity: SKScene, BatteryPaced {
         }
         drawClock(into: &px)
         drawParks(into: &px)
+        weatherOverTheRows(&px, since: lawn)
         switch city {
         case .waterfront:
             drawStreet(into: &px)
+            if let season { drawStreetTrees(into: &px, season) }
             drawQuay(into: &px)
             ship.texture = afloat(ferry, hull: rgb(38, 76, 92), dark: night > 0.5)
             mirrors.first?.picture.textureValue = ship.texture
@@ -1279,6 +1365,7 @@ final class PixelCity: SKScene, BatteryPaced {
             // water between came out as a flat bar of the horizon's colour across the bay.)
             var span = Pixels(w, towerTop + 8 - footings, floor: footings)
             drawBridge(into: &span)
+            fogBank(into: &span, foot: footings, top: deck, fade: 5)
             steelwork.texture = span.texture()
             mirrors.last?.picture.textureValue = steelwork.texture
             ship.texture = afloat(freighter, hull: rgb(44, 56, 76), dark: night > 0.5)
@@ -1309,6 +1396,7 @@ final class PixelCity: SKScene, BatteryPaced {
             for node in pelicans { node.color = NSColor(red: CGFloat(bird.x), green: CGFloat(bird.y), blue: CGFloat(bird.z), alpha: 1) }
             paintSmoke()
         }
+        weatherOnTheGround(&px)
         // The Sun's light on the water, or after dark the Moon's: as much of it as shows of the disc, so none while a
         // tower hides it, and strongest when it is low.
         func showing(_ spot: (x: Int, y: Int), _ r: Int) -> Float {
@@ -1322,10 +1410,10 @@ final class PixelCity: SKScene, BatteryPaced {
             return Float(clear) / Float(all)
         }
         if !glitter.isEmpty {
-            let sunlight = showing(sunSpot, 6) * smoothstep(-1, 1.5, el) * mix(1, 0.35, smoothstep(8, 45, el))
-            let moonlight = showing(moonSpot, 8) * night * Float(pow(moonLit, 0.6)) * smoothstep(0, 5, Float(moon.elevation)) * 0.8
+            let sunlight = showing(sunSpot, fitted(6)) * smoothstep(-1, 1.5, el) * mix(1, 0.35, smoothstep(8, 45, el))
+            let moonlight = showing(moonSpot, fitted(8)) * night * Float(pow(moonLit, 0.6)) * smoothstep(0, 5, Float(moon.elevation)) * 0.8
                 * mix(1, 0.35, smoothstep(8, 45, Float(moon.elevation)))
-            glitter[0].vectorFloat4Value = sunlight >= moonlight ? [Float(sunSpot.x), sunlight, 5, 0] : [Float(moonSpot.x), moonlight, 5, 0]
+            glitter[0].vectorFloat4Value = sunlight >= moonlight ? [Float(sunSpot.x), sunlight, 5 * fit, 0] : [Float(moonSpot.x), moonlight, 5 * fit, 0]
             glitter[1].vectorFloat3Value = sunlight >= moonlight ? mix(rgb(255, 150, 80), rgb(255, 246, 214), smoothstep(0, 12, el)) : rgb(242, 240, 222)
             let away = (x: -99, y: -99), sunDisc = sun.elevation > -4 ? sunSpot : away, moonDisc = moon.elevation > -3 ? moonSpot : away
             glitter[2].vectorFloat4Value = [Float(sunDisc.x), Float(sunDisc.y), Float(moonDisc.x), Float(moonDisc.y)]
@@ -1340,7 +1428,7 @@ final class PixelCity: SKScene, BatteryPaced {
         waterTints.last?.vectorFloat3Value = horizon
 
         // Sprites that change colour with the light. Clouds are lit as the Spaceport's smoke is, so the two agree.
-        let light = vapour()
+        let light = cloudLight()
         for cloud in clouds { cloud.node.texture = cloud.texture(light) } // solid, so they hide the stars
         for car in cars { car.node.texture = night > 0.5 ? carLooks[car.look].night : carLooks[car.look].day }
         trafficShown = [] // so the strip the water mirrors is painted again in this light
@@ -1355,6 +1443,7 @@ final class PixelCity: SKScene, BatteryPaced {
         plane.color = NSColor(red: 0.05, green: 0.06, blue: 0.1, alpha: 1) // a dark silhouette after sunset
         plane.colorBlendFactor = CGFloat(night * 0.85)
         planeLights.alpha = CGFloat(mix(0.4, 1, night))
+        dressWeather()
     }
 
     /// The Sun's light on a wall at this elevation in degrees: orange and strong when low, paler when high, gone below the horizon.
@@ -1399,7 +1488,7 @@ final class PixelCity: SKScene, BatteryPaced {
         // A low Sun or Moon gets more room than a high one, and they drop out of sight as soon as they set: behind the
         // skyline at that spot (`crest`), which they clear by the time they are 15 degrees up.
         let horizon = floor.map(Float.init) ?? mix(Float(crest[min(max(x, 0), w - 1)]), Float(crest.max() ?? ground), smoothstep(0, 15, Float(p.elevation)))
-        let rise = p.elevation < 0 ? p.elevation * 12 : pow(p.elevation / 70, 0.75) * Double(Float(h - 14) - horizon)
+        let rise = p.elevation < 0 ? p.elevation * 12 * Double(fit) : pow(p.elevation / 70, 0.75) * Double(Float(h - 14) - horizon)
         return (x, Int(Double(horizon) + rise))
     }
 
@@ -1410,7 +1499,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The moon's disc with `lit` of it lit (0 new, 1 full), on the right or the left.
     private func drawMoon(into px: inout Pixels, at spot: (x: Int, y: Int), lit: Double, right: Bool, alpha: Float) {
         // ponytail: a thin crescent is drawn at least 1.6 pixels wide, or it breaks into specks at this size
-        let r = 8, k = min(Float(1 - 2 * lit), 1 - 1.6 / 8)
+        let r = fitted(8), k = min(Float(1 - 2 * lit), 1 - 1.6 / Float(r))
         for dy in -r...r {
             for dx in -r...r {
                 let nx = Float(dx) / Float(r), ny = Float(dy) / Float(r)
@@ -1418,7 +1507,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 let edge = k * (max(0, 1 - ny * ny)).squareRoot()
                 let lit = right ? nx > edge : nx < -edge
                 let crater = [(-4, 2), (-3, 2), (-4, 3), (-3, 3), (1, 4), (2, 4), (-1, -4), (0, -4), (-1, -3),
-                              (4, -2), (4, -1), (-6, -1), (1, 0)].contains { $0 == (dx, dy) } // the maria, roughly
+                              (4, -2), (4, -1), (-6, -1), (1, 0)].contains { $0 == (Int((Float(dx) / fit).rounded()), Int((Float(dy) / fit).rounded())) } // the maria, roughly
                 if lit {
                     px.plot(spot.x + dx, spot.y + dy, crater ? rgb(200, 200, 186) : rgb(242, 240, 222), alpha)
                 } else {
@@ -1592,6 +1681,7 @@ final class PixelCity: SKScene, BatteryPaced {
             px.fill(f.x + 1, base + 5, f.width - 2, 1, shop * 0.7)
             px.fill(f.x + f.width / 2 - 1, base, 3, 5, front * 0.55) // the door
             for cx in f.x..<f.x + f.width { px.fill(cx, base + 6, 1, 2, lit((cx - f.x) / 2 % 2 == 0 ? awning : rgb(232, 226, 210), keyFront)) }
+            snow(on: &px, f.x, base + 8, f.width) // on the awning
             switch b.roof {
             case .tank: drawTank(into: &px, x: b.x + b.width / 3, y: top, legs: metal)
             case .setback: _ = block(b.x + 3, top, 6, 4) // the stair head
@@ -1615,10 +1705,11 @@ final class PixelCity: SKScene, BatteryPaced {
     /// How high the far shore's hills stand at this column: low behind the Waterfront, rising to a headland on the
     /// right behind the Long Bridge, and only on the right, across the water, from Hillside Town.
     private func hill(_ x: Int) -> Int {
-        let f = Float(x), roll = 4.5 + 2.5 * sin(f * 0.023 + 1) + 1.6 * sin(f * 0.061 + 4) + 0.8 * sin(f * 0.13)
+        let f = Float(x) / fit, across = Float(x) / Float(w) // the same hills on the screen at any pixel size
+        let roll = (4.5 + 2.5 * sin(f * 0.023 + 1) + 1.6 * sin(f * 0.061 + 4) + 0.8 * sin(f * 0.13)) * fit
         switch city {
-        case .bridge: return Int(roll * (1.7 + 3.2 * smoothstep(0.35, 0.95, f / Float(w))))
-        case .hillside: return Int(roll * 1.6 * smoothstep(0.55, 0.8, f / Float(w))) // a headland across the water, right of the town
+        case .bridge: return Int(roll * (1.7 + 3.2 * smoothstep(0.35, 0.95, across)))
+        case .hillside: return Int(roll * 1.6 * smoothstep(0.55, 0.8, across)) // a headland across the water, right of the town
         default: return Int(roll)
         }
     }
@@ -1626,7 +1717,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The far shore: hills in the haze, seen through the Waterfront's gaps and over its low roofs, and across the
     /// Long Bridge's bay.
     private func drawHorizon(into px: inout Pixels, zenith: RGB, horizon: RGB) {
-        let land = mix(horizon * 0.82, zenith, 0.25)
+        let land = snowy(mix(horizon * 0.82, zenith, 0.25), far: horizon)
         for x in 0..<w {
             px.fill(x, ground, 1, hill(x), land, city == .hillside ? 0.99 : 1) // see the water's shader for the 0.99
             if city == .bridge { px.fill(x, ground, 1, min(2, hill(x)), land * 0.8) } // the shore, darker at the water
@@ -1909,13 +2000,15 @@ final class PixelCity: SKScene, BatteryPaced {
         let field = waterRows, base = apron + 4, dark = night > 0.15, glow = min(1, night * 1.6), lamp = rgb(255, 226, 170)
         let metal = mix(rgb(84, 88, 98), rgb(16, 16, 24), night)
         // The ground: grass from the sea wall back to the trees, the apron's concrete, two strips of tarmac.
-        let grass = lit(rgb(116, 134, 84), keyTop * 0.5)
+        let grass = snowy(lit(season?.grass(rgb(116, 134, 84)) ?? rgb(116, 134, 84), keyTop * 0.5))
         px.fill(0, field, w, ground - field, grass)
         var rng = SeededRandom(state: 85)
         var x = -2
         while x < w { // trees along the far side
             let r = Int.random(in: 2...4, using: &rng)
-            for dy in 0...r { px.fill(x - r + dy / 2, ground - 2 + dy, (r - dy / 2) * 2 + 1, 1, lit(rgb(52, 84, 58) * (dy == r ? 1.2 : 1), keyTop * 0.3)) }
+            // Two in three are broadleaves, with the season on.
+            let leaf = season.flatMap { Self.chance(x, 1, 85) < 0.65 ? $0.dab(UInt64(x + 700), summer: rgb(62, 98, 60), wood: rgb(114, 104, 100)).colour : nil } ?? rgb(52, 84, 58)
+            for dy in 0...r { px.fill(x - r + dy / 2, ground - 2 + dy, (r - dy / 2) * 2 + 1, 1, lit(leaf * (dy == r ? 1.2 : 1), keyTop * 0.3)) }
             x += Int.random(in: 3...7, using: &rng)
         }
         px.fill(0, taxiway + 2, w * 82 / 100, base - taxiway - 2, mix(lit(rgb(168, 166, 158), keyTop * 0.5), rgb(40, 40, 52), night * 0.8))
@@ -2039,6 +2132,11 @@ final class PixelCity: SKScene, BatteryPaced {
             var x = park.x + 4
             while x < park.x + park.width - 2 {
                 let r = Int.random(in: 3...5, using: &rng), cy = ground + 3 + r + Int.random(in: 0...2, using: &rng)
+                if let season { // the same tree, as the day of the year has it
+                    drawTree(into: &px, season, x: x, foot: ground, cy: cy, r: r, seed: UInt64(x + 5000))
+                    x += r * 2 - 1 + Int.random(in: 0...2, using: &rng)
+                    continue
+                }
                 px.fill(x, ground, 1, cy - ground, lit(rgb(84, 62, 48), .zero))
                 for dy in -r...r {
                     for dx in -r...r where dx * dx + dy * dy <= r * r + 1 {
@@ -2049,6 +2147,222 @@ final class PixelCity: SKScene, BatteryPaced {
                 x += r * 2 - 1 + Int.random(in: 0...2, using: &rng)
             }
         }
+    }
+
+    // MARK: - Seasons
+
+    /// The time of year whatever grows is drawn in, as of the last repaint: nil with Settings' Follow the seasons off,
+    /// which draws the fixed summer the city had before it. Every repaint takes it afresh, so the picture follows the
+    /// date through the weeks with nothing to rebuild, and everything in it turns over days.
+    private var season: Season?
+    /// The Waterfront's street trees as last painted, left to right, for whatever settles on them: each trunk's
+    /// column and the row its foot stands on, its crown's middle row and radius, and how much of the crown is in
+    /// leaf or blossom (0 bare to 1). Empty in every other city, and with Follow the seasons off.
+    private(set) var streetTrees: [(x: Int, foot: Int, cy: Int, r: Int, cover: Float)] = []
+    /// The city's painting as last repainted, everything but the sky and what moves, for the tests.
+    var painted: CGImage? { backdrop.texture?.cgImage() }
+    /// The keys of the rows Settings lists, with the looks that aren't ready hidden or offered, for the tests: `knobs`
+    /// itself is worked out once, from the `unfinished` default as it was then.
+    nonisolated static func rows(offeringUnfinished offered: Bool) -> [String] {
+        cityKnobs.filter { offered || !unfinished.contains($0.0) }.map(\.1.key)
+    }
+    /// Every setting that isn't ready, at 0, for the tests: stored with `unfinished`, they draw the city as it was
+    /// before any of them, whichever of them stand at something else by default.
+    nonisolated static var unfinishedOff: [String: Double] {
+        Dictionary(uniqueKeysWithValues: cityKnobs.filter { unfinished.contains($0.0) }.map { ($0.1.key, 0) } + [("city.life", 0)])
+    }
+    /// Whether the life that has no setting of its own is drawn (single windows changing, a ship's wake): with the
+    /// looks that aren't ready, unless `city.life` is stored 0. Only the tests store it (`unfinishedOff`), to compare
+    /// the city with what it was; it is no row in Settings, and goes when these are unhidden.
+    nonisolated private static var offersLife: Bool { offersUnfinished && UserDefaults.standard.object(forKey: "city.life") as? Double != 0 }
+
+    /// The day Settings previews, at the time of day it is now, or at the hour Settings previews: all of the date,
+    /// so the Sun, the Moon and the stars are that day's as well as the trees. (Pixel Railway's moves its season only.)
+    private var previewed: Date {
+        let calendar = Calendar.current, today = Date(), midnight = calendar.startOfDay(for: today)
+        let newYear = calendar.date(from: calendar.dateComponents([.year], from: today)) ?? midnight
+        let day = calendar.date(byAdding: .day, value: Int(knob(.day)), to: newYear) ?? midnight
+        return day.addingTimeInterval(knob(.previewTime) > 0.5 ? knob(.previewHour) * 3600 : today.timeIntervalSince(midnight))
+    }
+
+    /// A fixed random number in 0..<1 for a place and a seed.
+    nonisolated static func chance(_ a: Int, _ b: Int, _ seed: UInt64) -> Float {
+        var z = seed &+ UInt64(truncatingIfNeeded: a) &* 0x9E37_79B9_7F4A_7C15 &+ UInt64(truncatingIfNeeded: b) &* 0xD1B5_4A32_D192_ED03
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return Float((z ^ (z >> 31)) >> 40) / 16_777_216
+    }
+
+    /// The time of year for whatever grows: a white oak's calendar moved for the latitude (`Phenology`), as Pixel
+    /// Railway takes its seasons, with its grass and two of its crops. Everything here is a smooth function of the
+    /// day, the turn of the year included, so a city left running never steps from one picture to the next.
+    struct Season {
+        /// The day of the year as a northern tree sees it (half a year on south of the equator), with the time of
+        /// day as a fraction.
+        let day: Float
+        /// The oak's buds break, its leaves reach full size, colour starts and peaks, and it's bare.
+        let breaks: Float, full: Float, onset: Float, peak: Float, bare: Float
+        /// How green the grass is, 0 dormant to 1.
+        let green: Float
+        /// Days since noon on 24 November by the calendar, whatever the hemisphere: the lights go up in the street
+        /// trees over the week from then, and come down over the week from 2 January.
+        let festive: Float
+        /// A field of winter wheat and one of maize today.
+        let wheat: RGB, maize: RGB
+        /// The Foothills' two kinds of broadleaf stand among the conifers of its nearest ridge.
+        private(set) var stands: [RGB] = []
+
+        init(_ date: Date, latitude: Double) {
+            // To the nearest degree, as Pixel Railway takes it: every location fix comes back a few metres different.
+            let latitude = latitude.rounded(), oak = Phenology.whiteOak.moved(latitude: latitude, warmer: 0)
+            let d = Phenology.day(date, latitude: latitude)
+            (day, breaks, full) = (Float(d), Float(oak.breaks), Float(oak.full))
+            (onset, peak, bare) = (Float(oak.onset), Float(oak.peak), Float(oak.bare))
+            green = Float(Phenology.greenness(day: d, oak))
+            let strung = Calendar.current.nextDate(after: date, matching: DateComponents(month: 11, day: 24, hour: 12),
+                                                   matchingPolicy: .nextTime, direction: .backward)
+            festive = strung.map { Float(date.timeIntervalSince($0) / 86400) } ?? 999
+            // Pixel Railway's crop years (`RailSeason.field`), which are northern Illinois': moved with the oak's
+            // spring in the first half of the year and its autumn in the second, the one easing into the other
+            // through the summer (its own switch on 19 July un-harvests the wheat for a week).
+            let moved = d - Double(mix(Float(oak.breaks - 115), Float(oak.bare - 318), smoothstep(160, 240, Float(d))))
+            let fields = RailSeason(day: (moved + 365).truncatingRemainder(dividingBy: 365), breaks: 115, full: 144, onset: 278, peak: 301,
+                                    bare: 318, green: 1, snow: false)
+            (wheat, maize) = (fields.field(maize: false) / 255, fields.field(maize: true) / 255)
+            stands = ([0.9, 0.6] as [Float]).map { dab(7, summer: rgb(78, 106, 74), wood: rgb(124, 112, 102), hue: $0, blossoms: false).colour }
+        }
+
+        /// A broadleaf on this day: the colour of its leaves and how much of its crown they fill (0 bare to 1), and
+        /// the colour of its blossom and how much of the crown that fills. Each tree runs up to six days early or
+        /// late and turns its own colour (wine, orange or yellow, as Pixel Railway's do, unless `hue` picks); one in
+        /// three blossoms pink or white for a fortnight before its leaves break. A leaf that is `summer`'s green
+        /// opens lime, and browns as it falls.
+        func crown(_ seed: UInt64, summer: RGB, hue pick: Float? = nil, blossoms: Bool? = nil) -> (leaf: RGB, cover: Float, blossom: RGB, bloom: Float) {
+            var d = day - (PixelCity.chance(1, 0, seed) - 0.5) * 12
+            if d < breaks - 20 { d += 365 } // the start of the year is the end of the autumn before it
+            let blossom = PixelCity.chance(4, 0, seed) < 0.6 ? rgb(236, 170, 192) : rgb(246, 204, 216)
+            guard d > (full + onset) / 2 else {
+                let bloom = blossoms ?? (PixelCity.chance(3, 0, seed) < 0.34) ? smoothstep(breaks - 14, breaks - 9, d) * (1 - smoothstep(breaks + 1, breaks + 7, d)) : 0
+                return (mix(rgb(140, 156, 62), summer, smoothstep(full - 8, full + 20, d)), smoothstep(breaks, breaks + 18, d), blossom, bloom)
+            }
+            let h = pick ?? PixelCity.chance(2, 0, seed), hue = h < 0.4 ? rgb(164, 54, 40) : h < 0.75 ? rgb(206, 108, 36) : rgb(220, 172, 52)
+            let turned = mix(mix(summer, hue, smoothstep(onset, peak, d)), rgb(152, 122, 90), 0.6 * smoothstep(peak, bare + 6, d))
+            return (turned, 1 - smoothstep(peak - 4, bare, d), blossom, 0)
+        }
+
+        /// A broadleaf too small or too far off for a crown of its own, as one colour: its leaves', greyed toward
+        /// its bare `wood` as they thin, or its blossom's; and how much of it is out, 0 bare to 1.
+        func dab(_ seed: UInt64, summer: RGB, wood: RGB, hue: Float? = nil, blossoms: Bool? = nil) -> (colour: RGB, out: Float) {
+            let c = crown(seed, summer: summer, hue: hue, blossoms: blossoms)
+            return (mix(mix(wood, c.leaf, c.cover), c.blossom, c.bloom), max(c.cover, c.bloom))
+        }
+
+        /// Grass that is `lush` in summer: dormant straw greening with the season, olive through autumn's colour,
+        /// which whatever is left of it keeps into the new year, until spring's begins.
+        func grass(_ lush: RGB) -> RGB {
+            let autumn = day > 200 ? smoothstep(onset - 10, peak, day) : day < breaks - 24 ? 1 : 0
+            return mix(mix(rgb(160, 148, 104), lush, green), rgb(128, 136, 76), autumn * green)
+        }
+
+        /// A field of the Foothills' valley through its year, from the colour it has in the fixed summer: the pale
+        /// gold is winter wheat and the tan maize; the two greens are pasture and meadow, which go as grass does.
+        // ponytail: the crops are known by `drawPlain`'s own two colours; a field given another there goes as grass does
+        func field(_ summer: RGB) -> RGB { summer == rgb(176, 166, 100) ? wheat : summer == rgb(152, 132, 88) ? maize : grass(summer) }
+
+        /// How far up the Foothills' mountains the snow line stands, as a share of the sky above the ground (0.47 in
+        /// the fixed picture): lowest at the start of March, when the winter's snow is deepest, and highest at the
+        /// end of August, when only the tops keep any.
+        var snowLine: Float { mix(0.2, 0.64, 0.5 - 0.5 * cos(2 * .pi * (day - 60) / 365)) }
+
+        /// What stands on the Foothills' forested ridge at this column, this many rows up it, where the fixed
+        /// picture has only conifers: one of the two broadleaf stands, or winter's snow lying in the trees above
+        /// `snowAt`. Nil for the conifers themselves.
+        func forest(_ x: Int, _ row: Int, snowAt: Float) -> RGB? {
+            let f = Float(x), g = Float(row)
+            if g > snowAt - 22 { return rgb(170, 184, 188) }
+            guard sin(f * 0.09 + 1.3 * sin(g * 0.21)) * sin(g * 0.17 + f * 0.05 + 2) > 0.3 else { return nil }
+            return stands[sin(f * 0.031 + g * 0.07) > 0 ? 0 : 1]
+        }
+
+        /// Whether this street tree carries a string of lights: through December by the calendar, each strung at
+        /// noon on a day of its own in the week before and taken down at noon in the week after New Year's Day, so
+        /// none ever appears or goes out in the dark.
+        // ponytail: only a bare tree shows them, so there are none south of the equator, where December's are in leaf
+        func strung(_ seed: UInt64) -> Bool {
+            let own = (PixelCity.chance(5, 0, seed) * 7).rounded(.down)
+            return festive >= own && festive < 39 + own
+        }
+    }
+
+    /// A round tree as the season has it, its trunk standing at (`x`, `foot`) and its crown `r` round `cy`, lit from
+    /// the Sun's side and from above as the parks' trees always were. Leaves come and go two pixels by two, in
+    /// clumps (one at a time they read as dither, not as a thinning crown), and so does blossom, over a fan of bare
+    /// limbs. One on the `street` takes a little of the street lamps' light after dark, as the walkers do, and in
+    /// its weeks of the year carries a string of warm lights through its bare crown. Returns how much of the crown
+    /// is out, 0 bare to 1.
+    @discardableResult
+    private func drawTree(into px: inout Pixels, _ season: Season, x: Int, foot: Int, cy: Int, r: Int, seed: UInt64,
+                          leaf: RGB = rgb(72, 118, 70), street: Bool = false) -> Float {
+        let fromRight = keyRight.sum() >= keyLeft.sum(), look = season.crown(seed, summer: leaf)
+        // ponytail: the same lamp light on every street tree, however far it stands from a lamp, as the walkers have it
+        let lamps = rgb(255, 214, 150) * (street ? 0.3 * night : 0)
+        func tone(_ colour: RGB, _ key: RGB, shade: Float = 1) -> RGB { pointwiseMin(lit(colour, key, shade: shade) + colour * lamps, .one) }
+        px.fill(x, foot, 1, cy - foot, tone(rgb(84, 62, 48), .zero))
+        if look.cover < 1 {
+            let twig = tone(rgb(98, 80, 68), .zero), limbs = r >= 5 ? 7 : 5
+            for limb in 0..<limbs { // from a fork half way down the crown out to its rim, no two trees' quite alike
+                let angle = (10 + 160 * (Float(limb) + (Self.chance(limb, 7, seed) - 0.5) * 0.5) / Float(limbs - 1)) * .pi / 180
+                let reach = Float(r) * (0.8 + 0.2 * Self.chance(limb, 8, seed))
+                let (ex, ey) = (reach * cos(angle), reach * sin(angle) + Float(r / 2))
+                for step in 0...r * 2 {
+                    let t = Float(step) / Float(r * 2), tx = x + Int((ex * t).rounded()), ty = cy - r / 2 + Int((ey * t).rounded())
+                    px.plot(tx, ty, twig)
+                }
+            }
+            // The lights, coming on through dusk: one pixel in five of the crown's upper three quarters, none beside
+            // another (side by side or corner to corner they read as a checkerboard, not as points of light).
+            let glow = street && season.strung(seed) ? smoothstep(0.2, 0.6, night) : 0, turn = Int(seed % 5)
+            for dy in -r / 2...r where glow > 0 {
+                for dx in -r...r where dx * dx + dy * dy <= r * r && (dx + 2 * dy + turn + 40) % 5 == 0 { px.plot(x + dx, cy + dy, rgb(255, 222, 150), glow) }
+            }
+        }
+        guard max(look.cover, look.bloom) > 0 else { return 0 }
+        // Blossom shades to a deeper pink, not to the grey a leaf's shade would make of it, which read as a boulder.
+        let leaves = (tone(look.leaf, keyTop, shade: 1.1), tone(look.leaf * 0.85, .zero), tone(look.leaf * 0.62, .zero))
+        let petals = (tone(mix(look.blossom, .one, 0.4), keyTop * 0.5), tone(look.blossom, keyTop * 0.2), tone(mix(look.blossom, rgb(184, 104, 140), 0.6), .zero))
+        for dy in -r...r {
+            for dx in -r...r where dx * dx + dy * dy <= r * r + 1 {
+                let clump = look.cover >= 1 ? 0 : Self.chance((dx + 16) >> 1, (dy + 16) >> 1, seed)
+                guard clump < max(look.cover, look.bloom) else { continue }
+                let (bright, mid, shade) = clump < look.cover ? leaves : petals
+                let facing = Float(fromRight ? dx : -dx) + Float(dy) * 1.2 // toward the light, and up
+                px.plot(x + dx, cy + dy, facing > Float(r) * 0.5 ? bright : facing < -Float(r) * 0.6 ? shade : mid)
+            }
+        }
+        return max(look.cover, look.bloom)
+    }
+
+    /// Trees along the Waterfront's far pavement, two between each pair of lamps, which `drawStreet` stands every
+    /// 46 pixels from column 12 (sixteen trees across a 16:10 screen): its parks alone are too small for the year to
+    /// show. They carry lights in December.
+    private func drawStreetTrees(into px: inout Pixels, _ season: Season) {
+        for lamp in stride(from: 12 - 46, to: w, by: 46) {
+            for x in [lamp + 16, lamp + 32] {
+                let r = Self.chance(x, 9, 31) < 0.6 ? 4 : 5, foot = streetBase + 23, cy = streetBase + 28 + r
+                guard x + r >= 0, x - r < w else { continue }
+                let cover = drawTree(into: &px, season, x: x, foot: foot, cy: cy, r: r, seed: UInt64(x + 9000), street: true)
+                streetTrees.append((x, foot, cy, r, cover))
+            }
+        }
+    }
+
+    /// One of the valley's far-off trees as a broadleaf, where the fixed picture's are all evergreen: a dab three
+    /// pixels wide in its season's colour, or a cross of bare twigs.
+    private func drawFarTree(into px: inout Pixels, _ season: Season, x: Int, y: Int, light: RGB) {
+        let look = season.dab(UInt64(x * 400 + y), summer: rgb(62, 104, 60), wood: rgb(98, 80, 68)), colour = lit(look.colour, light)
+        px.fill(x + 1, y, 1, 3, colour)
+        px.fill(x, y + 1, 3, 1, colour)
+        if look.out >= 0.5 { px.fill(x, y, 3, 2, colour) }
     }
 
     /// The quay wall the waterfront's street runs along: dressed stone, dark and wet where it meets the water.
@@ -2066,10 +2380,10 @@ final class PixelCity: SKScene, BatteryPaced {
     /// slopes, read from the ridge line above it over a span that widens downhill, so shadows run down from the
     /// peaks in streaks. The Sun counts as higher the higher up a face is: the tops glow after the valley is in shade.
     private func drawMountains(into px: inout Pixels, horizons: [RGB]) {
-        let tallest = ridges[0].max() ?? 1, snowLine = Float(h - ground) * 0.47
+        let tallest = ridges[0].max() ?? 1, snowLine = Float(h - ground) * (season?.snowLine ?? 0.47)
         // What the Sun and Moon add to faces at each height above the ground.
         let light = (0...Int(tallest) + 1).map { row in
-            let lift = 5 * Double(row) / Double(tallest), sun = key((sunAt.elevation + lift, sunAt.azimuth), Self.sunColour(Float(sunAt.elevation + lift)))
+            let lift = 5 * Double(row) / Double(tallest), sun = key((sunAt.elevation + lift, sunAt.azimuth), Self.sunColour(Float(sunAt.elevation + lift)) * sunDim)
             return (right: sun.right + moonKey.right, left: sun.left + moonKey.left, front: sun.front + moonKey.front)
         }
         let rock = [rgb(98, 106, 128), rgb(96, 106, 116), rgb(66, 90, 78)], haze: [Float] = [0.36, 0.28, 0.14]
@@ -2077,11 +2391,12 @@ final class PixelCity: SKScene, BatteryPaced {
         let fromRight = sin((sunAt.azimuth - facing) * .pi / 180) >= 0, (toward, away): (Float, Float) = (0.9, 0.68)
         for (k, ridge) in ridges.enumerated() {
             for x in 0..<w {
-                let snowAt = snowLine + 5 * sin(Float(x) * 0.21) + 3 * sin(Float(x) * 0.53 + 1) + Float(k) * 14
+                let snowAt = (snowLine + 5 * sin(Float(x) * 0.21) + 3 * sin(Float(x) * 0.53 + 1) + Float(k) * 14) * snowLineKept
                 for row in 0..<Int(ridge[x]) {
                     let below = ridge[x] - Float(row), reach = min(2 + Int(below * 0.3), 16)
                     let slope = ridge[min(x + reach, w - 1)] - ridge[max(x - reach, 0)] // downhill to the right when negative
-                    let stone = k < 2 && Float(row) > snowAt - below * 0.25 ? rgb(234, 238, 248) : rock[k]
+                    var stone = k < 2 && Float(row) > snowAt - below * 0.25 ? rgb(234, 238, 248) : rock[k]
+                    if k == 2, let season { stone = season.forest(x, row, snowAt: snowAt - below * 0.25) ?? stone }
                     let colour = slope < -Float(reach) * 0.25 ? lit(stone, light[row].right, shade: fromRight ? toward : away)
                         : slope > Float(reach) * 0.25 ? lit(stone, light[row].left, shade: fromRight ? away : toward)
                         : lit(stone, light[row].front, shade: 0.8)
@@ -2095,25 +2410,28 @@ final class PixelCity: SKScene, BatteryPaced {
     /// line of pines along the bottom, where the Dock sits.
     private func drawPlain(into px: inout Pixels, horizons: [RGB]) {
         var rng = SeededRandom(state: 77)
-        let grass = rgb(112, 134, 88), sunlight = keyTop * 0.5
+        let grass = season?.grass(rgb(112, 134, 88)) ?? rgb(112, 134, 88), sunlight = keyTop * 0.5
         for y in 0..<ground { // paler and hazier toward the city, in six bands
             let far = (Float(y) / Float(ground) * 6).rounded(.down) / 6
             px.fill(0, y, w, 1, mix(lit(grass * mix(0.78, 1, far), sunlight), horizons[w / 2], far * far * 0.32))
         }
-        for _ in 0..<34 { // fields
+        for _ in 0..<Int(34 * fit * fit) { // fields
             let y = Int.random(in: 24..<ground - 3, using: &rng), far = Float(y) / Float(ground)
-            let tint = [rgb(176, 166, 100), rgb(84, 116, 76), rgb(152, 132, 88), rgb(128, 150, 92)].randomElement(using: &rng)!
+            var tint = [rgb(176, 166, 100), rgb(84, 116, 76), rgb(152, 132, 88), rgb(128, 150, 92)].randomElement(using: &rng)!
+            if let season { tint = season.field(tint) }
             px.fill(Int.random(in: -20..<w, using: &rng), y, Int(Float(Int.random(in: 16...60, using: &rng)) * (1.6 - far)),
                     y > ground - 12 ? 1 : Int.random(in: 1...3, using: &rng), mix(lit(tint, sunlight), horizons[w / 2], far * far * 0.32))
         }
         let road = mix(rgb(74, 74, 82), rgb(18, 18, 26), night)
         px.fill(0, ground - 17, w, 4, road)
         px.fill(0, ground - 15, w, 1, pointwiseMin(road * 1.5, .one)) // the median
-        for _ in 0..<70 { // houses and trees, thicker toward the city
+        for _ in 0..<Int(70 * fit * fit) { // houses and trees, thicker toward the city
             let y = ground - 2 - Int(pow(Float.random(in: 0..<1, using: &rng), 1.6) * Float(ground - 36))
             let x = Int.random(in: 0..<w, using: &rng), r = Float.random(in: 0..<1, using: &rng)
             guard y < ground - 18 || y > ground - 12 else { continue } // not on the road
-            if r < 0.45 {
+            if r < 0.45, let season, Self.chance(x, y, 3) < 0.55 {
+                drawFarTree(into: &px, season, x: x, y: y, light: sunlight)
+            } else if r < 0.45 {
                 px.fill(x, y, 3, 2, lit(rgb(40, 76, 56), sunlight))
                 px.fill(x + 1, y + 2, 1, 1, lit(rgb(40, 76, 56), sunlight))
             } else {
@@ -2132,6 +2450,11 @@ final class PixelCity: SKScene, BatteryPaced {
             let f = Float(x), bank = 9 + Int(5 * sin(f * 0.021 + 2) + 3 * sin(f * 0.068))
             let height = Int.random(in: 13...24, using: &rng), half = Int.random(in: 3...5, using: &rng)
             px.fill(x - half - 2, 0, half * 2 + 5, bank + 2, shady)
+            if let season, Self.chance(x, 0, 5) < 0.3 { // a broadleaf among the pines
+                drawTree(into: &px, season, x: x, foot: bank, cy: bank + half + 5, r: half + 2, seed: UInt64(x + 300), leaf: rgb(60, 102, 58))
+                x += Int.random(in: 4...7, using: &rng)
+                continue
+            }
             for row in 0..<height {
                 let reach = half * (height - row) / height + (row % 4 == 0 && row < height - 5 ? 1 : 0) // boughs step out every few rows
                 px.fill(x - reach, bank + row, reach, 1, fromRight ? shady : sunny)
@@ -2164,6 +2487,7 @@ final class PixelCity: SKScene, BatteryPaced {
         px.fill(0, y0, w, 4, walk)
         px.fill(0, y0 + 3, w, 1, pointwiseMin(walk * 1.12, .one))
         for x in stride(from: 0, to: w, by: 10) { px.fill(x, y0 + 12, 5, 1, mix(rgb(214, 200, 120), rgb(84, 80, 56), night)) }
+        snowOnTheStreet(&px, road: road)
         if city == .waterfront {
             for x in stride(from: 0, to: w, by: 6) { px.fill(x, y0, 1, 2, pole) }
             px.fill(0, y0 + 2, w, 1, pole)
@@ -2174,6 +2498,7 @@ final class PixelCity: SKScene, BatteryPaced {
             px.fill(lx, y0 + 23, 1, 13, pole)
             px.fill(lx, y0 + 36, 4, 1, pole)
             px.fill(lx + 2, y0 + 35, 2, 1, mix(rgb(110, 110, 104), rgb(255, 238, 180), night))
+            weather(onLamp: &px, x: lx, y: y0 + 36, light: warm)
             guard night > 0.3 else { continue }
             // A pool of light in three flat steps, brightest under the lamp.
             for (rx, ry, a) in [(13, 5, 0.1), (9, 3.5, 0.1), (5, 2, 0.12)] as [(Float, Float, Float)] {
@@ -2185,6 +2510,7 @@ final class PixelCity: SKScene, BatteryPaced {
             }
             for dy in -2...2 { for dx in -2...3 where dx * dx + dy * dy <= 5 { px.plot(lx + 2 + dx, y0 + 35 + dy, warm, 0.25 * night) } }
         }
+        wetTheStreet(&px)
     }
 
     // MARK: - Neon signs
@@ -2530,7 +2856,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func planWindows(at t: Double) {
         changes.forEach { $0.node.removeFromParent() }
         (changes, nextChange, turns, panes, noting, windowsOut) = ([], 0, [:], [], false, 0)
-        guard Self.offersUnfinished, !spaceport, night > 0.15 else { return } // unhide: windows one at a time. Only in the dark, when they are lit
+        guard Self.offersLife, !spaceport, night > 0.15 else { return } // unhide: windows one at a time. Only in the dark, when they are lit
         let walls = skyline.filter { $0.kind != .haze && $0.kind != .cypress }
         var all = 0
         let upTo = walls.map { b -> Int in
@@ -2630,6 +2956,548 @@ final class PixelCity: SKScene, BatteryPaced {
         return pixels
     }
 
+    // MARK: - Weather
+
+    /// What the weather is doing to the picture, each from 0 to 1: how much of the sky is in cloud (at a half, the
+    /// eleven clouds the city has always had), rain and snow falling, fog, snow lying, how wet the street is, and the
+    /// wind across the screen, from −1 to 1, to the right when positive.
+    struct Elements: Equatable {
+        var cover: Float = 0.5, rain: Float = 0, snow: Float = 0, fog: Float = 0, settled: Float = 0, wet: Float = 0, wind: Float = 0
+
+        /// Settings' picks by hand, in its menu's order from Cloudy on: a cloudy day, fog, rain and snow.
+        static let picks = [Elements(cover: 0.92), Elements(fog: 1), Elements(cover: 1, rain: 0.6, wet: 1, wind: -0.3),
+                            Elements(cover: 1, snow: 0.6, settled: 1, wind: 0.25)]
+
+        /// How much of the sky a deck of rain or snow cloud hides: never all of it, so a sunset still warms a wet evening.
+        var deck: Float { max(smoothstep(0, 0.35, rain), smoothstep(0, 0.35, snow)) * 0.85 }
+
+        /// The weather of a live report, looking along the compass bearing `facing`, with what the report can't say
+        /// from `kept`: snow that has settled where its snow depth reads nothing, and a street still wet from rain
+        /// that has stopped. Open-Meteo's rain, showers and snowfall are the amounts of the last quarter of an hour.
+        init(_ report: LiveWeather.Conditions, kept: (wet: Float, snow: Float), facing: Double) {
+            let wetter = Float(report.rain + report.showers) * 4, deeper = Float(report.snowfall) * 4 // mm and cm an hour
+            let code = report.code, snowing = deeper > 0 || (71...77).contains(code) || code == 85 || code == 86
+            let raining = wetter > 0 || (!snowing && ((51...67).contains(code) || (80...82).contains(code) || code >= 95))
+            cover = Float(report.cloudCover) / 100
+            rain = raining ? min(1, 0.3 + wetter / 8) : 0
+            snow = snowing ? min(1, 0.3 + deeper / 3) : 0
+            // Rain and snow take the far rows by themselves, so they count for half of what the visibility says.
+            fog = max(code == 45 || code == 48 ? 0.7 : 0, smoothstep(4000, 400, Float(report.visibility))) * (raining || snowing ? 0.5 : 1)
+            settled = max(kept.snow, smoothstep(0, 0.08, Float(report.snowDepth)))
+            wet = raining ? 1 : kept.wet
+            wind = min(max(-sin(Float(report.windFrom - facing) * .pi / 180) * Float(report.wind) / 40, -1), 1)
+        }
+
+        init(cover: Float = 0.5, rain: Float = 0, snow: Float = 0, fog: Float = 0, settled: Float = 0, wet: Float = 0, wind: Float = 0) {
+            (self.cover, self.rain, self.snow, self.fog, self.settled, self.wet, self.wind) = (cover, rain, snow, fog, settled, wet, wind)
+        }
+
+        /// Weather written out by hand, as "rain 0.3 wet 1 cover 0.8", to pin a picture of what no pick in Settings
+        /// shows (the doc's Checking it). Nil unless every other word is an element's name, with its amount after it.
+        init?(pinned text: String?) {
+            let names: [Substring: WritableKeyPath<Elements, Float>] = ["cover": \.cover, "rain": \.rain, "snow": \.snow, "fog": \.fog,
+                                                                        "settled": \.settled, "wet": \.wet, "wind": \.wind]
+            guard let words = text?.split(separator: " "), !words.isEmpty, words.count % 2 == 0 else { return nil }
+            self.init()
+            for i in stride(from: 0, to: words.count, by: 2) {
+                guard let element = names[words[i]], let amount = Float(words[i + 1]) else { return nil }
+                self[keyPath: element] = amount
+            }
+        }
+
+        /// What is left lying `hours` after the last report, now that this one is in: the street is wet while it
+        /// rains and dries in an hour and a half; snow settles 6 cm deep to cover everything, melts by the degree
+        /// above freezing, and a dusting the report's snow depth never counted is gone in two days at the most.
+        static func kept(_ was: (wet: Float, snow: Float), after hours: Float, of report: LiveWeather.Conditions) -> (wet: Float, snow: Float) {
+            let fell = Float(report.snowfall) * 4 * hours
+            return (report.rain + report.showers > 0 ? 1 : max(0, was.wet - hours / 1.5),
+                    fell > 0 ? min(1, was.snow + fell / 6) : max(0, was.snow - hours * (max(0, Float(report.temperature)) * 0.08 + 1 / 48)))
+        }
+
+        /// A step from this weather toward `aim`, no element by more than `share` of its range, and onto `aim`
+        /// itself at the last, so the easing ends.
+        func eased(toward aim: Elements, by share: Float) -> Elements {
+            func step(_ a: Float, _ b: Float, _ range: Float = 1) -> Float { abs(b - a) <= share * range ? b : a + (b > a ? share : -share) * range }
+            return Elements(cover: step(cover, aim.cover), rain: step(rain, aim.rain), snow: step(snow, aim.snow), fog: step(fog, aim.fog),
+                            settled: step(settled, aim.settled), wet: step(wet, aim.wet), wind: step(wind, aim.wind, 2))
+        }
+    }
+
+    /// The weather showing, or nil under Settings' Clear skies, where nothing in this section paints or adds a thing
+    /// and the city is as it was before it had weather; and the weather it is easing toward.
+    private(set) var elements: Elements?
+    private var aim = Elements()
+    private var weatherPick = 0, easedAt = Date.distantPast, snapped = false, stale = false
+    /// What the live report doesn't say, saved so it outlasts the app: when the last report was counted, and how wet
+    /// the street and how deep the snow were then (`Elements.kept`). Three numbers, written once a report. And the
+    /// key a picture's weather is pinned under, which only someone checking the wallpaper sets (`Elements(pinned:)`).
+    private static let keptKeys = (at: "city.weatherAt", wet: "city.weatherWet", snow: "city.weatherSnow", pin: "city.weatherPin")
+    /// Refresh Now on Pixel City's page in Settings, for Follow the weather: there once the weather is.
+    static var weatherRefresh: Refresh? { offersUnfinished ? .weather : nil } // unhide: `.weather`, on the entry in Scenes.swift itself
+    private var skyBehind: Pixels?  // the sky as last painted, for fog to fade things into and a wet street to mirror
+    private var snowTone = RGB.one  // settled snow in the light of the moment
+    private var sunDim: Float = 1   // how much of the Sun's and the Moon's light gets through the cloud
+    private var scud = RGB.one      // the sky's own tone under a deck, which the clouds below it are darker than
+    private var fogRow = 0          // which of the Waterfront's rows of buildings the repaint has reached
+    private var lamps: [(x: Int, y: Int)] = [] // the street's lamps, as the repaint comes to them
+    private var falling: [SKSpriteNode?] = [nil, nil], fallingLooks: [[SKUniform]] = [[], []] // rain and snow, in front of everything
+    private var wetCars: [(car: Int, image: SKSpriteNode)] = [] // the far lane's cars in the wet road
+    private var cloudRanks: [Float] = [], cloudsOut: [Bool] = [] // the cover each cloud comes out at, and whether it is out
+    private var dryRate: Int?       // the battery's ceiling the city had before rain lifted it
+    /// How many clouds are out, for the tests.
+    var cloudsShowing: Int { cloudsOut.isEmpty ? clouds.count : cloudsOut.filter { $0 }.count }
+    var rainFalling: Bool { falling[0] != nil } // likewise, as is the next
+    var snowFalling: Bool { falling[1] != nil }
+
+    /// Foothills and the Long Bridge take their fog as a bank with the sky clear over it: in the valley, and over the deck.
+    private var banked: Bool { city == .foothills || city == .bridge }
+    /// How much of the sky is hidden: by a deck of rain or snow cloud, or by fog where it isn't a bank.
+    private var hides: Float { elements.map { max($0.deck, banked ? 0 : $0.fog * 0.92) } ?? 0 }
+    /// Rain falls 80 and 120 pixels a second, three or four pixels a frame at 30 frames a second, which is a streak's
+    /// own length: slower than that a streak jumps clear of where it was. So rain lifts the battery's ceiling
+    /// wherever there is one. Snow falls 15 pixels a second at most and needs nothing.
+    private var pouring: Bool { (elements?.rain ?? 0) > 0.02 }
+    /// What is left of the Foothills' snow line with snow lying: all of it with none, and with the valley white the
+    /// two rocky ridges are white to their feet. The forested foothills in front stay dark: white as well, the
+    /// mountains were grey on grey.
+    private var snowLineKept: Float { 1 - 0.94 * (elements?.settled ?? 0) }
+    /// How much of the Sun's glow and halo shows in the sky: all of it but under a deck of rain or snow cloud. Fog
+    /// keeps them, a pale Sun in the murk.
+    private var sunShows: Float { 1 - min(1, (elements?.deck ?? 0) * 1.18) }
+
+    /// A new live report: counts what it leaves lying, once however many copies of the scene are showing, and has the
+    /// next frame begin easing toward it.
+    @objc private func weatherReported() {
+        guard weatherPick == 1, let report = LiveWeather.shared.latest, let at = LiveWeather.shared.updated?.timeIntervalSince1970 else { return }
+        let saved = UserDefaults.standard, last = saved.double(forKey: Self.keptKeys.at)
+        if at > last + 1 {
+            let kept = Elements.kept((Float(saved.double(forKey: Self.keptKeys.wet)), Float(saved.double(forKey: Self.keptKeys.snow))),
+                                     after: last > 0 ? Float(at - last) / 3600 : 0, of: report)
+            for (key, value) in [(Self.keptKeys.at, at), (Self.keptKeys.wet, Double(kept.wet)), (Self.keptKeys.snow, Double(kept.snow))] {
+                saved.setIfChanged(value, forKey: key)
+            }
+        }
+        stale = true
+    }
+
+    /// The weather for this repaint: Settings' pick, or the live report with what was left lying. A pick by hand
+    /// shows at once, as any setting does, and so does a new scene's first weather; a new report eases in over a
+    /// minute and a half, a repaint every two seconds (`weatherMoves`), so nothing pops.
+    private func forecast() {
+        let pick = spaceport ? 0 : Int(knob(.weather))
+        guard pick > 0 else { return (elements, weatherPick, sunDim, skyBehind) = (nil, 0, 1, nil) }
+        let saved = UserDefaults.standard, kept = (wet: Float(saved.double(forKey: Self.keptKeys.wet)), snow: Float(saved.double(forKey: Self.keptKeys.snow)))
+        aim = pick > 1 ? Elements.picks[min(pick, Elements.picks.count + 1) - 2] : Elements(pinned: saved.string(forKey: Self.keptKeys.pin))
+            ?? LiveWeather.shared.latest.map { Elements($0, kept: kept, facing: facing) } ?? Elements(settled: kept.snow, wet: kept.wet)
+        snapped = elements == nil || pick != weatherPick
+        elements = snapped ? aim : elements?.eased(toward: aim, by: Float(Date().timeIntervalSince(easedAt)) / 90)
+        (weatherPick, easedAt, stale) = (pick, Date(), false)
+    }
+
+    /// Each frame: while the weather is on its way to a new report, a repaint every two seconds; and the wet road's
+    /// image of each car follows the car's own picture.
+    private func weatherMoves() {
+        guard let now = elements else { return }
+        if stale || now != aim, abs(Date().timeIntervalSince(redrawnAt)) >= 2 { redraw() }
+        for wet in wetCars where wet.image.texture !== cars[wet.car].node.texture {
+            (wet.image.texture, wet.image.size) = (cars[wet.car].node.texture, cars[wet.car].node.size)
+        }
+    }
+
+    /// The sky's colours under this weather. Rain and snow fall from a deck of cloud: the clear sky's own brightness
+    /// with most of the colour gone, darker the harder it falls, and by night lit from below by the city. Fog has no
+    /// sky in it at all, one pale tone. A cloudy day changes nothing here: its sky is the clear one, with more
+    /// clouds in it, so a week of cloud still has its sunsets.
+    private func overcast(_ top: inout RGB, _ horizons: inout [RGB], _ horizon: inout RGB) {
+        forecast()
+        guard let now = elements, hides > 0 else { return }
+        let deck = now.deck, murk = banked ? 0 : now.fog * 0.92, wet = max(now.rain, now.snow * 0.5)
+        func lum(_ c: RGB) -> Float { c.x * 0.3 + c.y * 0.59 + c.z * 0.11 }
+        let high = mix(RGB(repeating: mix(lum(top), 0.74, 0.45 * (1 - wet) * (1 - night))) * RGB(0.96, 0.99, 1.07) * mix(1, 0.8, wet), rgb(46, 40, 60), night * 0.85)
+        func low(_ c: RGB) -> RGB { mix(RGB(repeating: lum(c)) * RGB(0.97, 0.99, 1.05) * mix(1, 0.88, wet), rgb(84, 66, 90), night * 0.85) }
+        func fogged(_ c: RGB) -> RGB { mix(mix(low(c), .one, 0.22), rgb(74, 62, 82), night * 0.9) }
+        top = mix(mix(top, high, deck), fogged(horizon) * mix(1.04, 0.8, night), murk)
+        horizons = horizons.map { mix(mix($0, low($0), deck), fogged($0), murk) }
+        behind = mix(mix(behind, low(behind), deck), fogged(behind), murk)
+        horizon = horizons[w / 2]
+        scud = mix(top, horizon, 0.5)
+    }
+
+    /// Hides the stars, the planets, the Moon and the Sun behind the cloud or the fog, by fading the finished sky
+    /// back toward the `empty` one painted before they went in; and keeps the sky for what is painted after.
+    private func cloudOver(_ px: inout Pixels, _ empty: Pixels?) {
+        if let empty { px.fade(toward: empty, min(1, hides * 1.18)) }
+        skyBehind = elements == nil ? nil : px
+    }
+
+    /// Under cloud or in fog the light is the sky's alone, flat and a little dimmer, and the Sun and Moon reach the
+    /// walls only as far as the cloud lets them. Settled snow is the brightest thing in the day's light, and by night
+    /// takes the city's glow.
+    private func dimTheLight() {
+        guard let now = elements else { return }
+        let hidden = hides, el = Float(sunAt.elevation), wet = max(now.rain, now.snow * 0.5)
+        let flat = mix(mix(RGB(0.78, 0.8, 0.84), RGB(0.44, 0.44, 0.52), smoothstep(12, -2, el)) * mix(1, 0.88, wet), RGB(0.2, 0.2, 0.29), night)
+        ambient = mix(ambient, flat, hidden)
+        sunDim = (1 - 0.92 * now.deck) * (1 - (banked ? 0 : 0.85 * now.fog)) * (1 - 0.3 * smoothstep(0.6, 1, now.cover))
+        (keyRight, keyLeft, keyFront, keyTop) = (keyRight * sunDim, keyLeft * sunDim, keyFront * sunDim, keyTop * sunDim)
+        moonKey = (moonKey.right * sunDim, moonKey.left * sunDim, moonKey.front * sunDim, moonKey.top * sunDim)
+        snowTone = pointwiseMin(rgb(238, 242, 250) * (ambient * 1.16 + keyTop * 0.6) + rgb(104, 76, 112) * 0.4 * night, .one)
+        (fogRow, lamps) = (0, [])
+    }
+
+    /// Before a building is painted. On the Waterfront in fog, each row of buildings fades into it before the next
+    /// goes in front, so the two far rows are gone and the near one stands clear of them. With snow lying, it
+    /// returns what is painted where the building will stand, for `weather(on:_:since:)` to tell the building by.
+    private func weather(before b: Building, _ px: inout Pixels) -> [SIMD4<Float>]? {
+        guard let now = elements else { return nil }
+        if now.fog > 0, city == .waterfront, let sky = skyBehind {
+            let row = b.kind == .haze ? 0 : b.far ? 1 : 2
+            if row > fogRow { px.veil(toward: sky) { _, _ in now.fog * 0.75 } }
+            fogRow = row
+        }
+        return now.settled > 0 ? px.patch(plot(of: b).columns, plot(of: b).rows) : nil
+    }
+
+    /// The columns and rows a building is painted in, with room for a cornice either side and a crown or a spire above.
+    private func plot(of b: Building) -> (columns: Range<Int>, rows: Range<Int>) {
+        let base = min(max(b.base ?? ground, 0), h - 1), left = min(max(b.x - 2, 0), w)
+        return (left..<max(left, min(w, b.x + b.width + 2)), base..<max(base, min(h, base + b.height + 26)))
+    }
+
+    /// Once a building is painted: snow on its roof, its ledges and whatever stands on it, fainter the farther off
+    /// it is. A hipped roof of tiles is white all over, and so is a roof seen from above, the Overlook's, round
+    /// whatever stands on it.
+    private func weather(on b: Building, _ px: inout Pixels, since bare: [SIMD4<Float>]?) {
+        guard let now = elements, let bare else { return }
+        let at = plot(of: b), base = b.base ?? ground, top = base + b.height
+        let far: Float = b.kind == .haze ? 0.35 : b.far ? 0.65 : b.kind == .block ? 1 - 0.6 * Float(base) / Float(ground) : 1
+        let flat = b.kind == .block ? top + 1..<top + b.pitch : b.kind == .house && b.roof != .setback && b.roof != .ledge ? top..<h : nil
+        px.settle(snowTone, min(1, now.settled * 1.4) * far, at.columns, at.rows, since: bare, all: flat, only: b.kind == .block ? px[b.x, top + 1] : nil)
+    }
+
+    /// Once the rows of buildings and the parks are in: snow on the parks' hedges and trees, and fog over what
+    /// stands nearest. On the Waterfront the near row thins into the fog with height, in ten flat bands dithered
+    /// where they meet (more than that was a crosshatch over the windows); in the other cities the farther up the
+    /// screen a thing stands the farther off it is, so the fog takes it by the row, and whatever is painted after
+    /// this (the harbour, the airfield, our own roof) is near enough to stand clear.
+    private func weatherOverTheRows(_ px: inout Pixels, since lawn: [SIMD4<Float>]?) {
+        guard let now = elements else { return }
+        if let lawn { px.settle(snowTone, min(1, now.settled * 1.4), 0..<w, ground..<h, since: lawn) }
+        guard now.fog > 0, !banked, let sky = skyBehind else { return }
+        let fog = now.fog, ground = ground
+        if city == .waterfront {
+            let room = Float(h - ground)
+            func band(_ y: Int) -> Float { min(10, (max(0, Float(y - ground) / room) * 17).rounded(.down)) }
+            px.veil(toward: sky) { x, y in fog * (0.12 + 0.062 * (bayer(x, y) > 0.5 ? band(y + 1) : band(y))) }
+        } else {
+            let (near, far) = city == .hillside ? (harbour, harbour + h / 2) : (0, ground)
+            px.veil(toward: sky) { _, y in fog * (y >= far ? 0.94 : mix(0.12, 0.85, (Float(y - near) / Float(far - near) * 8).rounded(.down) / 8)) }
+        }
+    }
+
+    /// Once the ground is painted: the Foothills' valley under snow, and a bank of fog lying in it; the Long
+    /// Bridge's bank again, behind the bridge, where it thins out over the water toward us; and the Overlook's far
+    /// expressway, painted with our own roof, gone into the fog with the skyline it runs along.
+    private func weatherOnTheGround(_ px: inout Pixels) {
+        guard let now = elements else { return }
+        if city == .bridge { fogBank(into: &px, foot: footings, top: deck, fade: 5) }
+        if city == .overlook, now.fog > 0, let sky = skyBehind { px.veil(toward: sky) { [ground] _, y in y >= ground ? now.fog * 0.94 : 0 } }
+        guard city == .foothills else { return }
+        if now.settled > 0 {
+            // Snow covers the grass and the fields, which keep a tenth of their own colour so the valley still has
+            // its strips, and the roofs; not the highway, nor anything as dark as a tree against the grass.
+            let grass = px[w / 2, ground - 1], snow = snowTone, amount = min(1, now.settled * 1.3) * 0.9
+            let dark = (grass.x * 0.3 + grass.y * 0.59 + grass.z * 0.11) * 0.62
+            px.retouch(0..<ground) { _, y, c in
+                let lit = c.x - c.z > 0.3 && c.x > 0.6 // a window's lamp
+                return y >= ground - 17 && y < ground - 13 || c.x * 0.3 + c.y * 0.59 + c.z * 0.11 < dark || lit ? c : mix(c, snow, amount)
+            }
+        }
+        fogBank(into: &px, foot: ground - 3, top: ground + 1, fade: 4)
+    }
+
+    /// A colour of open ground under settled snow, which leaves a tenth of it showing; or of land seen far off,
+    /// white hills hazed toward the `far` horizon.
+    private func snowy(_ colour: RGB, far horizon: RGB? = nil) -> RGB {
+        guard let now = elements, now.settled > 0 else { return colour }
+        return mix(colour, horizon.map { mix(snowTone, $0, 0.45) } ?? snowTone, min(1, now.settled * 1.3) * (horizon == nil ? 0.9 : 0.85 / 1.3))
+    }
+
+    /// A line of settled snow, `width` pixels from `x` along the row `y`.
+    private func snow(on px: inout Pixels, _ x: Int, _ y: Int, _ width: Int) {
+        guard let now = elements, now.settled > 0 else { return }
+        px.fill(x, y, width, 1, snowTone, min(1, now.settled * 1.4))
+    }
+
+    /// The street under snow: the pavements white, the road ploughed to slush with a white line along each kerb.
+    private func snowOnTheStreet(_ px: inout Pixels, road: RGB) {
+        guard let now = elements, now.settled > 0 else { return }
+        let y0 = streetBase, a = min(1, now.settled * 1.4)
+        px.fill(0, y0 + 21, w, 5, snowTone, a)
+        px.fill(0, y0 + 21, w, 1, snowTone * 0.8, a)
+        px.fill(0, y0 + 4, w, 17, mix(road, snowTone, 0.22), a)
+        for y in [y0 + 4, y0 + 20] { px.fill(0, y, w, 1, snowTone * 0.9, a) }
+        px.fill(0, y0, w, 4, snowTone, a)
+    }
+
+    /// A street lamp in the weather, its arm at (`x`, `y`): snow along the arm, and in fog by night a halo round the
+    /// lamp, three flat rings of its light, each dithered only on its last pixel. It is noted for the wet street's
+    /// streaks and for the rain to show in its light.
+    private func weather(onLamp px: inout Pixels, x: Int, y: Int, light: RGB) {
+        guard let now = elements else { return }
+        lamps.append((x, y))
+        snow(on: &px, x, y + 1, 4)
+        for (r, a) in [(12, 0.05), (8, 0.08), (5, 0.12)] as [(Int, Float)] where now.fog > 0 && night > 0.3 {
+            for dy in -r...r {
+                for dx in -r...r where dx * dx + dy * dy <= (r - 1) * (r - 1) || (dx * dx + dy * dy <= r * r + 1 && bayer(x + dx, y + dy) > 0.5) {
+                    px.plot(x + 2 + dx, y - 1 + dy, light, a * night * now.fog)
+                }
+            }
+        }
+    }
+
+    /// A wet street. The far pavement and the road mirror what stands along them (shop fronts, lit windows, the sky
+    /// in the gaps), stretched half as tall again as wet tarmac smears a reflection toward us, bright things keeping
+    /// their brightness; and by night a long streak of light under each lamp. The pavement keeps its own colour,
+    /// darker, with a faint image; the road is the mirror, and past its first rows every other row of the image
+    /// thins, as the wet breaks a reflection into streaks. (An even mirror on both read as a glass floor.)
+    private func wetTheStreet(_ px: inout Pixels) {
+        guard let now = elements, now.wet > 0, city == .waterfront, let sky = skyBehind else { return }
+        let y0 = streetBase, wet = min(1, now.wet * 1.5), source = px, depth = Float(ground - y0) * 1.7
+        for y in y0 + 4..<ground {
+            let d = ground - 1 - y, from = ground + d * 2 / 3, pavement = y >= y0 + 21
+            let streak: Float = !pavement && d > 8 && y % 2 == 0 ? 0.4 : 1
+            for x in 0..<w {
+                let above = source[x, from], s = above.w < 0.5 ? sky[x, from] : above, under = source[x, y]
+                let c = RGB(s.x, s.y, s.z), bright = smoothstep(0.6, 1, c.max())
+                let share = (pavement ? 0.12 + 0.2 * bright : 0.3 + 0.42 * bright) * streak * (1 - Float(d) / depth)
+                px.plot(x, y, mix(RGB(under.x, under.y, under.z) * mix(1, pavement ? 0.82 : 0.76, wet), c, wet * share))
+            }
+        }
+        guard night > 0.3 else { return }
+        for lamp in lamps {
+            for (rows, a) in [(16...22, 0.16), (9...15, 0.42), (5...8, 0.2)] as [(ClosedRange<Int>, Float)] {
+                for y in rows { px.fill(lamp.x + 2, y0 + y, 2, 1, rgb(255, 214, 140), a * night * wet) }
+            }
+        }
+    }
+
+    /// A bank of fog painted into a picture, so the water mirrors it, as dense as the fog is: over the Long
+    /// Bridge's deck with the tower tops and the cables clear, and in the Foothills' valley with the town's towers
+    /// and the mountains clear. Two banks, the one behind a little higher and in shade; each has a top of low round
+    /// heaps a few rows above `top`, is thin along that top so what stands in it comes out of it by degrees, solid
+    /// below, and under `foot` thins toward us in three flat steps of `fade` rows. Lit as the clouds are. (Fifty
+    /// rows of it were a white slab.)
+    private func fogBank(into px: inout Pixels, foot: Int, top: Int, fade: Int) {
+        guard let now = elements, now.fog > 0, banked else { return }
+        let tones = vapour().tones, top = top + Int(mix(2, 7, now.fog)), thick = min(1, now.fog * 1.5)
+        var rng = SeededRandom(state: 404 + UInt64(city.rawValue))
+        for (lift, body, rim) in [(5, mix(tones[1], tones[2], 0.55), mix(tones[1], tones[2], 0.2)), (0, tones[1], tones[0])] as [(Float, RGB, RGB)] {
+            var line = [Float](repeating: Float(top) + lift - 4, count: w)
+            var x = -10
+            while x < w + 10 { // heaps along the top, wider than they are tall
+                let r = Float.random(in: 7...18, using: &rng), cy = Float(top) + lift + .random(in: -3...2, using: &rng) - r * 0.5
+                for i in stride(from: x - Int(r), through: x + Int(r), by: 1) where i >= 0 && i < w {
+                    line[i] = max(line[i], cy + (r * r - Float(i - x) * Float(i - x)).squareRoot() * 0.5)
+                }
+                x += Int(r * .random(in: 0.9...1.7, using: &rng))
+            }
+            for x in 0..<w {
+                let crown = Int(line[x])
+                for y in (foot - fade * 3)...max(crown, foot - fade * 3) {
+                    let depth = crown - y, step = y >= foot ? 3 : (y - (foot - fade * 3)) / fade
+                    let thin: Float = depth < 2 ? 0.6 : depth < 5 ? 0.82 : 1
+                    px.plot(x, y, depth == 0 ? rim : body, thick * thin * (step >= 3 ? 1 : [0.3, 0.55, 0.8][step]))
+                }
+            }
+        }
+        for _ in 0..<w / 36 { // fog lies in layers: a few long lenses of shade inside it
+            let x = Int.random(in: -20..<w, using: &rng), y = Int.random(in: foot + 2...max(foot + 2, top - 6), using: &rng), length = Int.random(in: 24...70, using: &rng)
+            px.fill(x, y, length, 1, mix(tones[1], tones[2], 0.45), thick)
+            px.fill(x + 3, y + 1, length - 8, 1, mix(tones[1], tones[2], 0.45), thick)
+        }
+    }
+
+    /// The clouds' light in this weather, with as many of them out as the cover asks for: the eleven the city has
+    /// always had by half cover, in an order that keeps them spread along their rows, and past that up to twelve
+    /// more, greyer as they close in. A cloud comes and goes in a slow fade, never a pop. None show in fog.
+    private func cloudLight() -> (tones: [RGB], sunlit: [RGB], twilight: Float, shadow: Float, side: Int) {
+        var light = vapour()
+        guard let now = elements else {
+            if !cloudRanks.isEmpty { // the weather has been switched off: back to the eleven
+                for cloud in clouds[cloudsOut.count - 12..<cloudsOut.count] { cloud.node.removeFromParent() }
+                clouds.removeLast(12)
+                for cloud in clouds {
+                    cloud.node.removeAction(forKey: "weather")
+                    (cloud.node.alpha, cloud.node.isHidden) = (1, false)
+                }
+                (cloudRanks, cloudsOut) = ([], [])
+            }
+            return light
+        }
+        if cloudRanks.isEmpty { moreClouds() }
+        let grey = smoothstep(0.5, 1, now.cover)
+        light.tones = light.tones.enumerated().map { i, c in
+            mix(c, RGB(repeating: c.x * 0.3 + c.y * 0.59 + c.z * 0.11) * RGB(0.96, 0.98, 1.03) * [0.95, 0.86, 0.76][i], grey * 0.8)
+        }
+        // Under a deck they are the darker scud below it: paler than the deck, they were outlined ghosts.
+        if now.deck > 0 { light.tones = light.tones.enumerated().map { i, c in mix(c, scud * [0.98, 0.86, 0.76][i], now.deck / 0.85) } }
+        light.twilight *= 1 - min(1, hides * 1.18)
+        for (i, cloud) in clouds.enumerated() {
+            let out = cloudRanks[i] <= now.cover && (banked || now.fog < 0.5)
+            guard out != cloudsOut[i] || snapped else { continue }
+            cloudsOut[i] = out
+            cloud.node.removeAction(forKey: "weather")
+            if snapped { (cloud.node.alpha, cloud.node.isHidden) = (1, !out) }
+            else if out { cloud.node.run(.sequence([.fadeAlpha(to: 0, duration: 0), .unhide(), .fadeIn(withDuration: 6)]), withKey: "weather") }
+            else { cloud.node.run(.sequence([.fadeOut(withDuration: 6), .hide()]), withKey: "weather") }
+        }
+        return light
+    }
+
+    /// Twelve more clouds for a sky more than half covered, in the same three rows as the eleven and drifting at
+    /// the same paces, from draws of their own so nothing else laid out moves. Each cloud gets the cover it comes out at.
+    // ponytail: the rows' sizes and paces are `layOut`'s, written out again: fold the two together if either changes.
+    private func moreClouds() {
+        var draws = SeededRandom(state: 99 + UInt64(city.rawValue))
+        let room = Float(h - skyBase), own = clouds.count
+        for (count, wide, tall, low, high, pace) in [(5, 26...60, 5...9, 0.1, 0.26, 0.2), (4, 60...96, 16...24, 0.3, 0.5, 0.5),
+                                                     (3, 100...150, 30...40, 0.54, 0.7, 1.0)] as [(Int, ClosedRange<Int>, ClosedRange<Int>, Float, Float, Float)] {
+            // Sized, spaced and paced by `fit`, as `layOut`'s are, so at Fine they are the eleven's size on the screen.
+            let start = Float.random(in: 0..<Float(cloudSpan), using: &draws), speed = pace * .random(in: 0.85...1.15, using: &draws) * fit
+            for i in 0..<count {
+                let (width, height) = (fitted(Int.random(in: wide, using: &draws)), fitted(Int.random(in: tall, using: &draws)))
+                let x = (start + (Float(i) + .random(in: -0.15...0.15, using: &draws)) * Float(cloudSpan) / Float(count))
+                let cloud = Cloud(width: width, height: height, density: cloudField(width, height, &draws),
+                                  x: x.truncatingRemainder(dividingBy: Float(cloudSpan)) - Float(fitted(70)), speed: speed)
+                cloud.node.anchorPoint = CGPoint(x: 0.5, y: 0)
+                cloud.node.size = CGSize(width: width, height: height)
+                cloud.node.position = CGPoint(x: CGFloat(cloud.x.rounded(.down)), y: CGFloat(min(skyBase + Int(room * .random(in: low...high, using: &draws)), h - height - 3)))
+                cloud.node.zPosition = 1 + CGFloat(pace) / 100 - 0.001 // behind the eleven of its row
+                cloud.node.isHidden = true
+                canvas.addChild(cloud.node)
+                clouds.append(cloud)
+            }
+        }
+        // The golden ratio's multiples fall evenly through a range in any number, so neighbours in a row come out far apart in cover.
+        func spread(_ i: Int) -> Float { (Float(i) * 0.618034 + 0.31).truncatingRemainder(dividingBy: 1) }
+        cloudRanks = (0..<own).map { 0.03 + 0.46 * spread($0) } + (0..<12).map { 0.52 + 0.44 * spread($0) }
+        cloudsOut = Array(repeating: true, count: own) + Array(repeating: false, count: 12)
+    }
+
+    /// The last of a repaint: rain and snow falling in front of everything, the far lane's cars in the wet road, the
+    /// Long Bridge's traffic lost in its fog, less of the Sun's glitter on the water under cloud, and the frame rate
+    /// rain needs.
+    private func dressWeather() {
+        let now = elements ?? Elements()
+        if !glitter.isEmpty, hides > 0 { glitter[0].vectorFloat4Value.y *= 1 - hides }
+        // Rain is a pale streak and snow takes the light it falls through; both show in the street lamps' light by night.
+        let tones = [pointwiseMin(rgb(226, 234, 246) * (ambient * 1.2) + rgb(40, 40, 60) * night, .one),
+                     pointwiseMin(rgb(244, 246, 252) * (ambient * 1.25 + keyTop * 0.3) + rgb(36, 30, 44) * night, .one)]
+        for (kind, amount) in [now.rain, now.snow].enumerated() {
+            if amount <= 0 {
+                falling[kind]?.removeFromParent()
+                falling[kind] = nil
+                continue
+            }
+            if falling[kind] == nil {
+                let node = SKSpriteNode(color: .clear, size: CGSize(width: w, height: h))
+                node.anchorPoint = .zero
+                node.zPosition = 6
+                // Its colour and strength; how thick it falls and how far the wind leans or carries it; and the street
+                // lamps it shows in by night: the first one's column, their row, how far apart they stand and how bright.
+                fallingLooks[kind] = [SKUniform(name: "u_tint", vectorFloat4: .zero), SKUniform(name: "u_fall", vectorFloat2: .zero),
+                                      SKUniform(name: "u_lamp", vectorFloat4: .zero)]
+                node.shader = SKShader(source: kind == 0 ? Self.rainShader : Self.snowShader,
+                                       uniforms: fallingLooks[kind] + [SKUniform(name: "u_canvas", vectorFloat2: [Float(w), Float(h)]), WallpaperTime.now])
+                canvas.addChild(node)
+                falling[kind] = node
+            }
+            let tone = tones[kind], lit = lamps.count > 1 ? smoothstep(0.3, 0.8, night) : 0
+            fallingLooks[kind][0].vectorFloat4Value = [tone.x, tone.y, tone.z, kind == 0 ? mix(0.42, 0.3, night) : 1]
+            fallingLooks[kind][1].vectorFloat2Value = kind == 0 ? [amount * 0.09, now.wind * 0.5] : [amount * 0.4, now.wind * 6]
+            fallingLooks[kind][2].vectorFloat4Value = lamps.count > 1 ? [Float(lamps[0].x) + 2.5, Float(lamps[0].y) - 1, Float(lamps[1].x - lamps[0].x), lit] : [0, -100, 46, 0]
+        }
+        // A car's image in the wet road: its own picture upside down under it, faint by day, and by night added to
+        // the road as light, so its lamps keep their brightness. Only the far lane's: the near lane runs along the kerb.
+        let wet = city == .waterfront ? min(1, now.wet * 1.5) : 0
+        if wet > 0, wetCars.isEmpty {
+            wetCars = cars.indices.filter { cars[$0].lane == 1 }.map { i in
+                let image = SKSpriteNode()
+                (image.anchorPoint, image.yScale, image.zPosition) = (CGPoint(x: 0.5, y: 0), -1, -0.4)
+                cars[i].node.addChild(image)
+                return (i, image)
+            }
+        }
+        for car in wetCars {
+            (car.image.isHidden, car.image.blendMode, car.image.alpha) = (wet <= 0, night > 0.5 ? .add : .alpha, CGFloat((night > 0.5 ? 0.4 : 0.28) * wet))
+        }
+        // The fog has the Long Bridge's deck and the Overlook's far expressway, and their traffic with them.
+        let lost = CGFloat(city == .bridge ? 1 - min(1, now.fog * 1.5) : city == .overlook ? 1 - 0.94 * now.fog : 1)
+        for car in cars where car.node.alpha != lost { car.node.alpha = lost }
+        // Rain lifts the battery's ceiling while it falls, and gives it back after (the Airport sees to its own in `fly`).
+        if city != .airport {
+            if pouring, let own = batteryRate { (dryRate, batteryRate) = (own, nil) }
+            else if !pouring, let own = dryRate { (dryRate, batteryRate) = (nil, batteryRate ?? own) }
+        }
+    }
+
+    /// Rain, in two rows of streaks a pixel wide, the nearer longer and faster: 80 and 120 pixels a second. A
+    /// streak keeps to its column, leant by the wind a pixel every few rows, and falls by whole pixels. By night it
+    /// shows in the street lamps' light, a cone under each.
+    // ponytail: the time wraps every 18 hours, when each streak jumps once; past a day and a half without the
+    // rebuild a long-running wallpaper gets, `u_now` itself steps coarser than a frame. Count its own clock if that shows.
+    private static let rainShader = """
+    float streak(vec2 p, float t, float gap, float len, float speed, float slant, float density, float seed) {
+        float col = p.x + floor(p.y * slant);
+        float h = fract(sin(col * 12.9898 + seed) * 43758.5453);
+        float y = p.y + mod(floor(t * speed * (0.85 + 0.3 * h)), gap * 512.0) + floor(h * gap * 7.0);
+        float cell = floor(y / gap);
+        float pick = fract(sin(col * 78.233 + cell * 37.719 + seed) * 43758.5453);
+        return step(pick, density) * step(mod(y, gap), len - 0.5);
+    }
+    void main() {
+        vec2 p = floor(v_tex_coord * u_canvas);
+        float t = mod(u_now, 65536.0);
+        float far = streak(p, t, 23.0, 3.0, 80.0, u_fall.y, u_fall.x, 3.0);
+        float near = streak(p, t, 31.0, 5.0, 120.0, u_fall.y, u_fall.x * 0.7, 11.0);
+        float lx = mod(p.x - u_lamp.x + u_lamp.z * 0.5, u_lamp.z) - u_lamp.z * 0.5;
+        float dy = u_lamp.y - p.y;
+        float cone = step(0.0, dy) * step(dy, 30.0) * step(abs(lx), 2.0 + dy * 0.45) * u_lamp.w;
+        float a = min(1.0, max(near, far * 0.6) * u_tint.a * (1.0 + 2.5 * cone));
+        vec3 c = mix(u_tint.rgb, vec3(1.0, 0.86, 0.6), cone * 0.8);
+        gl_FragColor = vec4(c * a, a);
+    }
+    """
+
+    /// Snow, in three rows of single pixels, far to near, at 6, 10 and 15 pixels a second: each flake falls by whole
+    /// pixels in a cell of its own, swaying a pixel either way, and the wind carries all of them across.
+    private static let snowShader = """
+    float flake(vec2 p, float t, float cs, float speed, float drift, float density, float seed) {
+        float y = p.y + mod(floor(t * speed), cs * 512.0);
+        float cy = floor(y / cs);
+        float sway = floor(sin(t * 0.7 + cy * 2.39 + seed) * 1.2 + 0.5);
+        float x = p.x - sway - mod(floor(t * drift), cs * 512.0) + cs * 512.0;
+        float cx = floor(x / cs);
+        vec2 r = fract(sin(vec2(cx * 12.9898 + cy * 78.233 + seed, cx * 39.346 + cy * 11.135 + seed * 1.7)) * 43758.5453);
+        vec2 at = floor(r * (cs - 0.01));
+        float here = step(abs(x - cx * cs - at.x), 0.25) * step(abs(y - cy * cs - at.y), 0.25);
+        return here * step(fract(r.x * 7.31 + r.y * 3.17), density);
+    }
+    void main() {
+        vec2 p = floor(v_tex_coord * u_canvas);
+        float far = flake(p, u_now, 8.0, 6.0, u_fall.y * 0.5, u_fall.x, 3.0);
+        float mid = flake(p, u_now, 12.0, 10.0, u_fall.y * 0.8, u_fall.x, 11.0);
+        float near = flake(p, u_now, 19.0, 15.0, u_fall.y, u_fall.x, 23.0);
+        float lx = mod(p.x - u_lamp.x + u_lamp.z * 0.5, u_lamp.z) - u_lamp.z * 0.5;
+        float dy = u_lamp.y - p.y;
+        float cone = step(0.0, dy) * step(dy, 30.0) * step(abs(lx), 2.0 + dy * 0.45) * u_lamp.w;
+        float a = min(1.0, max(near, max(mid * 0.7, far * 0.45)) * u_tint.a * (1.0 + 2.5 * cone));
+        vec3 c = mix(u_tint.rgb, vec3(1.0, 0.9, 0.7), cone * 0.8);
+        gl_FragColor = vec4(c * a, a);
+    }
+    """
+
     // MARK: - Motion (every frame)
 
     override func update(_ currentTime: TimeInterval) {
@@ -2637,6 +3505,7 @@ final class PixelCity: SKScene, BatteryPaced {
         lastUpdate = currentTime
         clock += TimeInterval(dt)
         if abs(Date().timeIntervalSince(redrawnAt)) >= 30 { redraw() }
+        weatherMoves()
         while nextChange < changes.count, clock >= changes[nextChange].at { // a window changes, by itself
             changes[nextChange].node.isHidden.toggle()
             nextChange += 1
@@ -2671,7 +3540,7 @@ final class PixelCity: SKScene, BatteryPaced {
 
         for i in clouds.indices {
             clouds[i].x += clouds[i].speed * dt
-            if clouds[i].x > Float(w + 70) { clouds[i].x -= Float(w + 140) } // off the right edge and round to the left, as `layOut` spaced them
+            if clouds[i].x > Float(w + fitted(70)) { clouds[i].x -= Float(cloudSpan) } // off the right edge and round to the left, as `layOut` spaced them
             let x = CGFloat(clouds[i].x.rounded(.down))
             if clouds[i].node.position.x != x { clouds[i].node.position.x = x } // a pixel every second or more
         }
@@ -2686,7 +3555,7 @@ final class PixelCity: SKScene, BatteryPaced {
         for bird in flock where !bird.node.isHidden { // one slow turn in 26 seconds, on a wide flat ring that itself drifts about;
             // roosting birds are left alone, as `redraw` shows them before this runs
             let t = Float(clock), turn = t * 2 * .pi / 26 + bird.lag
-            let x = Float(w) * 0.5 + 34 * sin(t / 41) + Float(w) * 0.19 * cos(turn) + bird.offset.x
+            let x = Float(w) * 0.5 + 34 * sin(t / 41) + Float(w) * 0.19 / fit * cos(turn) + bird.offset.x
             let y = Float(h) * 0.37 + 5 * sin(t / 29) + 9 * sin(turn) + bird.offset.y
             bird.node.position = CGPoint(x: CGFloat(x.rounded(.down)), y: CGFloat(y.rounded(.down)))
             // A wheeling flock flashes pale and dark as its birds bank toward the light and away.
@@ -2888,7 +3757,7 @@ final class PixelCity: SKScene, BatteryPaced {
         }
         // Only an aircraft at speed on the runway or in the air outruns 15 frames a second: one taxiing does 7 pixels
         // a second, the apron's vans 8.
-        let fast = flights.contains { $0.onRunway && $0.speed > 15 }
+        let fast = flights.contains { $0.onRunway && $0.speed > 15 } || pouring // rain falls faster than either
         if fast != (batteryRate == nil) { (batteryRate, mainsRate) = fast ? (nil, 60) : (15, 30) }
     }
 
@@ -5004,9 +5873,6 @@ struct Pixels {
     /// How solid the pixel at (`x`, `y`) is: 0 where nothing is painted, and off the canvas.
     func alpha(_ x: Int, _ y: Int) -> Float { x >= 0 && y >= floor && x < w && y - floor < h ? rgba[(y - floor) * w + x].w : 0 }
 
-    /// The paint at (`x`, `y`), clear off the canvas: for telling whether something has since been painted over it.
-    subscript(x: Int, y: Int) -> SIMD4<Float> { x >= 0 && y >= floor && x < w && y - floor < h ? rgba[(y - floor) * w + x] : .zero }
-
     /// Light of this colour falling on whatever is painted here (a neon sign's): it brightens the paint by its own
     /// colour, does nothing where the sky shows, and leaves a window with its lamp on its own colour.
     mutating func light(_ x: Int, _ y: Int, _ c: RGB) {
@@ -5048,6 +5914,61 @@ struct Pixels {
         let texture = SKTexture(cgImage: image)
         texture.filteringMode = .nearest
         return texture
+    }
+}
+
+/// What the weather needs of the canvas: to read a pixel, to fade one picture toward another, and to find what has
+/// been painted since a copy was taken.
+extension Pixels {
+    /// The pixel at (`x`, `y`), or the nearest one inside.
+    subscript(x: Int, y: Int) -> SIMD4<Float> { rgba[min(max(y - floor, 0), h - 1) * w + min(max(x, 0), w - 1)] }
+
+    /// Fades every pixel toward the same pixel of `other`, a canvas of the same size.
+    mutating func fade(toward other: Pixels, _ amount: Float) {
+        for i in rgba.indices { rgba[i] += (other.rgba[i] - rgba[i]) * amount }
+    }
+
+    /// Fades everything painted so far toward the sky behind it, by `amount` at each pixel: fog.
+    mutating func veil(toward sky: Pixels, _ amount: (Int, Int) -> Float) {
+        for y in 0..<h {
+            for x in 0..<w where rgba[y * w + x].w > 0 {
+                let i = y * w + x, p = rgba[i], s = sky.rgba[i]
+                rgba[i] = SIMD4(mix(RGB(p.x, p.y, p.z), RGB(s.x, s.y, s.z), amount(x, y)), p.w)
+            }
+        }
+    }
+
+    /// Changes the colour of every painted pixel in these rows to what `colour` makes of it, given its column, row and colour.
+    mutating func retouch(_ rows: Range<Int>, _ colour: (Int, Int, RGB) -> RGB) {
+        for y in rows.clamped(to: floor..<floor + h) {
+            for x in 0..<w where rgba[(y - floor) * w + x].w > 0 {
+                let i = (y - floor) * w + x, p = rgba[i]
+                rgba[i] = SIMD4(colour(x, y, RGB(p.x, p.y, p.z)), p.w)
+            }
+        }
+    }
+
+    /// What is painted in these columns and rows, which have to be on the canvas, to tell later what has been
+    /// painted over it (`settle`).
+    func patch(_ columns: Range<Int>, _ rows: Range<Int>) -> [SIMD4<Float>] {
+        rows.flatMap { y in rgba[(y - floor) * w + columns.lowerBound..<(y - floor) * w + columns.upperBound] }
+    }
+
+    /// Snow, lying on whatever has been painted in these columns and rows since `before` was copied from them
+    /// (`patch`). It lies on the topmost pixel of that in each column, where it is more than a wire or a mast (two
+    /// pixels deep, with a neighbour beside it), and in the rows `all` on every pixel of it under that, or only on
+    /// those of the colour `only`.
+    mutating func settle(_ snow: RGB, _ amount: Float, _ columns: Range<Int>, _ rows: Range<Int>, since before: [SIMD4<Float>],
+                         all: Range<Int>? = nil, only: SIMD4<Float>? = nil) {
+        guard !columns.isEmpty, !rows.isEmpty else { return }
+        func painted(_ x: Int, _ y: Int) -> Bool {
+            columns.contains(x) && rows.contains(y) && rgba[(y - floor) * w + x] != before[(y - rows.lowerBound) * columns.count + x - columns.lowerBound]
+        }
+        for x in columns {
+            guard let top = rows.reversed().first(where: { painted(x, $0) }) else { continue }
+            for y in (all ?? 0..<0).clamped(to: rows) where y < top && painted(x, y) && (only == nil || rgba[(y - floor) * w + x] == only) { plot(x, y, snow, amount) }
+            if painted(x, top - 1), painted(x - 1, top) || painted(x + 1, top) { plot(x, top, snow, amount) }
+        }
     }
 }
 
