@@ -185,7 +185,7 @@ A spiral galaxy turning slowly, after one of twelve real ones (the Whirlpool, An
 
 | <img src="docs/images/galaxy.webp" alt="Galaxy, Whirlpool, turning" width="1600"> | ![Galaxy, Andromeda](docs/images/galaxy-andromeda.jpg) |
 |---|---|
-| The Whirlpool (M51) and its companion, in colors sampled from Hubble's portrait, turning at 4× speed | Andromeda, steeply tilted, with M32 and M110 beside it |
+| The Whirlpool (M51) and its companion, in colors sampled from Hubble's portrait | Andromeda, steeply tilted, with M32 and M110 beside it |
 | ![Galaxy, Great Barred](docs/images/galaxy-barred.jpg) | ![Galaxy, Milky Way](docs/images/galaxy-milky-way.jpg) |
 | NGC 1300, the Great Barred Spiral, with dust lanes along its bar | The Milky Way, seen face-on |
 | ![Galaxy, Sombrero](docs/images/galaxy-sombrero.jpg) | ![Galaxy, Needle](docs/images/galaxy-needle.jpg) |
