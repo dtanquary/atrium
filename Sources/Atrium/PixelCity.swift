@@ -1225,13 +1225,17 @@ final class PixelCity: SKScene, BatteryPaced {
             }
             if neon > 0 { neonStreets(into: &px) }
         }
+        let windowTime = now.timeIntervalSince1970 + (knob(.previewTime) > 0.5 ? clock : 0) // a previewed hour still runs
+        planWindows(at: windowTime)
         for building in skyline {
+            noting = turns[building.seed] != nil // one of its windows is out of step, or about to be
             let haze = horizons[min(max(building.x + building.width / 2, 0), w - 1)] // the horizon behind it
             switch building.kind {
             case .house, .cypress: drawHouse(building, into: &px)
             case .block: drawBlock(building, into: &px, zenith: top, horizon: haze)
             default: drawTower(building, into: &px, zenith: top, horizon: haze)
             }
+            if noting { switchWindows(of: building, into: &px, at: windowTime) }
             // A far building's signs as it is painted, so nearer ones hide them; the Overlook's likewise.
             if neon > 0, building.kind == .block { neonBlock(building, into: &px, horizon: haze) }
             if neon > 0, building.far, building.kind != .block { neonSigns(building, into: &px, zenith: top, horizon: haze) }
@@ -1307,6 +1311,7 @@ final class PixelCity: SKScene, BatteryPaced {
             glitter[2].vectorFloat4Value = [Float(sunDisc.x), Float(sunDisc.y), Float(moonDisc.x), Float(moonDisc.y)]
         }
         neonPavement(into: &px)
+        if !changes.isEmpty { showWindows(over: px) }
         backdrop.texture = px.texture()
         mirrored.first?.textureValue = sky.texture
         mirrored.last?.textureValue = backdrop.texture
@@ -1459,6 +1464,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 if let colour = on ? mix(glass, tone(lamp), glow) : unlit.map({ pane($0, r2) }) {
                     for j in i..<min(i + run, count) { px.fill(x + j * pitch, y, width, rows, colour) }
                 }
+                if noting { panes.append(Pane(x: x + i * pitch, y: y, w: width, h: rows, count: min(run, count - i), pitch: pitch, on: on, lit: mix(glass, tone(lamp), glow), dark: unlit.map { pane($0, r2) })) }
                 i += run
             }
         }
@@ -1720,6 +1726,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 }
                 let on = dark && isLit(r1, r2, r3, home: 0.5)
                 px.fill(x, y, 2, 2, on ? mix(glass, mix(rgb(255, 190, 100), rgb(255, 226, 150), r1) * (0.6 + 0.4 * r2), glow) : glass)
+                if noting { panes.append(Pane(x: x, y: y, w: 2, h: 2, count: 1, pitch: 4, on: on, lit: mix(glass, mix(rgb(255, 190, 100), rgb(255, 226, 150), r1) * (0.6 + 0.4 * r2), glow), dark: glass)) }
                 if shuttered { px.fill(x - 1, y, 1, 2, shutter) }
             }
         }
@@ -1763,6 +1770,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 for i in 0..<run where x + i * (size + 1) < b.x + b.width - size {
                     px.fill(x + i * (size + 1), y, size, b.floor - 1, on ? mix(glass, lamp, glow) : glass)
                 }
+                if noting { panes.append(Pane(x: x, y: y, w: size, h: b.floor - 1, count: min(run, max((b.x + b.width - size - x + size) / (size + 1), 1)), pitch: size + 1, on: on, lit: mix(glass, lamp, glow), dark: glass)) }
                 x += run * (size + 1)
             }
         }
@@ -2461,6 +2469,110 @@ final class PixelCity: SKScene, BatteryPaced {
         }
     }
 
+    // MARK: - Windows one at a time
+    // Small life from the doc's Ideas (docs/pixel-city/life.md). Lights used to change only at a repaint, a run of
+    // neighbours at a time and every thirty seconds: now single windows change too, each at a moment of its own.
+
+    /// A run of windows as the repaint painted it: where the first is, how many and how far apart, whether their
+    /// light is on, and their colour lit and dark (none where a dark window is left as the wall behind it, as on glass).
+    private struct Pane {
+        var x: Int, y: Int, w: Int, h: Int, count: Int, pitch: Int, on: Bool, lit: RGB, dark: RGB?
+    }
+    private var noting = false      // whether the building being painted has a window out of step, so that its windows are noted
+    private var panes: [Pane] = []  // those runs
+    private var turns: [UInt64: [(from: Double, to: Double, pick: UInt64)]] = [:] // the windows out of step in each building, by its seed
+    /// A window that changes before the next repaint: a sprite over it in its other colour, which shows or goes
+    /// when the scene's clock reaches `at`. `was` is the painting at two of its corners as its building was painted.
+    private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>])] = []
+    private var nextChange = 0
+    private(set) var windowsOut = 0 // how many windows are out of step with their run just now, for the tests
+    /// And those that change before the next repaint: where, and in how many seconds.
+    var windowsChanging: [(x: Int, y: Int, after: TimeInterval)] { changes.map { (Int($0.node.position.x), Int($0.node.position.y), $0.at - clock) } }
+
+    /// When single windows change, by the clock alone, so every display's copy agrees: one in every five seconds,
+    /// at its own moment in them and never within a second of the next, which then stays as it is for two to ten
+    /// minutes and changes back. Those out of step at any time between `from` and `to`, in seconds since 1970, each
+    /// with a number to pick its building and its window by.
+    static func windowTurns(from: Double, to: Double) -> [(from: Double, to: Double, pick: UInt64)] {
+        let every = 5.0, longest = 600.0
+        return (Int((from - longest) / every)...Int(to / every)).compactMap { slot in
+            var rng = SeededRandom(state: UInt64(slot) &* 0x2545_F491_4F6C_DD1D)
+            let start = (Double(slot) + .random(in: 0.1..<0.9, using: &rng)) * every, end = start + .random(in: 120...longest, using: &rng)
+            return end > from && start <= to ? (start, end, rng.next()) : nil
+        }
+    }
+
+    /// Before a repaint paints the buildings: which windows are out of step at `t`, or will change in the forty
+    /// seconds after it, shared among the buildings by the size of their walls, a far one's counting a third: its
+    /// windows are a pixel or two, and half of it stands behind something nearer.
+    private func planWindows(at t: Double) {
+        changes.forEach { $0.node.removeFromParent() }
+        (changes, nextChange, turns, panes, noting, windowsOut) = ([], 0, [:], [], false, 0)
+        guard Self.offersUnfinished, !spaceport, night > 0.15 else { return } // unhide: windows one at a time. Only in the dark, when they are lit
+        let walls = skyline.filter { $0.kind != .haze && $0.kind != .cypress }
+        var all = 0
+        let upTo = walls.map { b -> Int in
+            all += b.width * b.height / (b.far ? 3 : 1)
+            return all
+        }
+        for turn in Self.windowTurns(from: t, to: t + 40) where all > 0 {
+            let at = Int(turn.pick % UInt64(all))
+            if let i = upTo.firstIndex(where: { $0 > at }) { turns[walls[i].seed, default: []].append(turn) }
+        }
+    }
+
+    /// After a building is painted: each of its windows that is out of step is painted so. Every other turn puts a
+    /// lit window out and the rest light a dark one, so about as many stay lit as the hour wants; where the
+    /// building has none of the kind wanted, the turn takes one of the other. One that changes before the next
+    /// repaint gets a sprite in its other colour instead, to show or go at that moment.
+    // ponytail: a lit window on glass is never put out, since what is behind it isn't one colour. Keep the wall's
+    // pixels from before the window was painted if glass towers ever look too steady.
+    private func switchWindows(of b: Building, into px: inout Pixels, at t: Double) {
+        defer {
+            panes.removeAll(keepingCapacity: true)
+            noting = false
+        }
+        for turn in turns[b.seed] ?? [] {
+            // A window of the kind wanted, counted through the runs with nothing set aside: this runs for every
+            // window out of step at every repaint.
+            var lit = turn.pick >> 32 & 1 == 0
+            func fits(_ p: Pane) -> Bool { p.on == lit && (!lit || p.dark != nil) }
+            var some = panes.reduce(0) { $0 + (fits($1) ? $1.count : 0) }
+            if some == 0 { (lit, some) = (!lit, panes.reduce(0) { $0 + ($1.on != lit && (lit || $1.dark != nil) ? $1.count : 0) }) }
+            guard some > 0 else { continue }
+            var at = Int((turn.pick >> 33) % UInt64(some))
+            guard let p = panes.first(where: { if fits($0) { at -= $0.count }; return at < 0 }) else { continue }
+            let x = p.x + (at + p.count) * p.pitch, colour = p.on ? p.dark ?? p.lit : p.lit
+            guard x >= 0, x + p.w <= w else { continue } // on a building that runs off the screen's edge
+            if turn.from <= t, turn.to > t + 40 {
+                px.fill(x, p.y, p.w, p.h, colour)
+                windowsOut += 1
+                continue
+            }
+            var look = Pixels(p.w, p.h) // through the same bytes as the painting, so the colour is the one a repaint gives
+            look.fill(0, 0, p.w, p.h, colour)
+            let node = SKSpriteNode(texture: look.texture())
+            node.anchorPoint = .zero
+            node.size = CGSize(width: p.w, height: p.h)
+            node.position = CGPoint(x: x, y: p.y)
+            node.zPosition = 2.1 // over the city's painting, under the water and all that moves
+            node.isHidden = turn.from > t
+            changes.append((node, clock + (turn.from > t ? turn.from : turn.to) - t, [px[x, p.y], px[x + p.w - 1, p.y + p.h - 1]]))
+        }
+    }
+
+    /// Once the city is painted: the sprites for the windows that change before the next repaint go on, soonest
+    /// first, but for any window something nearer has since been painted over.
+    private func showWindows(over px: Pixels) {
+        changes = changes.filter { px[Int($0.node.position.x), Int($0.node.position.y)] == $0.was[0]
+            && px[Int($0.node.position.x + $0.node.size.width) - 1, Int($0.node.position.y + $0.node.size.height) - 1] == $0.was[1] }
+            .sorted { $0.at < $1.at }
+        for change in changes {
+            canvas.addChild(change.node)
+            if !change.node.isHidden { windowsOut += 1 }
+        }
+    }
+
     // MARK: - Motion (every frame)
 
     override func update(_ currentTime: TimeInterval) {
@@ -2468,6 +2580,10 @@ final class PixelCity: SKScene, BatteryPaced {
         lastUpdate = currentTime
         clock += TimeInterval(dt)
         if abs(Date().timeIntervalSince(redrawnAt)) >= 30 { redraw() }
+        while nextChange < changes.count, clock >= changes[nextChange].at { // a window changes, by itself
+            changes[nextChange].node.isHidden.toggle()
+            nextChange += 1
+        }
         // Following real launches: ask the shared schedule now and then; it fetches only when a fetch is due.
         if following, abs(Date().timeIntervalSince(polledAt)) >= 15 { (polledAt, _) = (Date(), LaunchSchedule.shared.poll()) }
 
@@ -4830,6 +4946,9 @@ struct Pixels {
 
     /// How solid the pixel at (`x`, `y`) is: 0 where nothing is painted, and off the canvas.
     func alpha(_ x: Int, _ y: Int) -> Float { x >= 0 && y >= floor && x < w && y - floor < h ? rgba[(y - floor) * w + x].w : 0 }
+
+    /// The paint at (`x`, `y`), clear off the canvas: for telling whether something has since been painted over it.
+    subscript(x: Int, y: Int) -> SIMD4<Float> { x >= 0 && y >= floor && x < w && y - floor < h ? rgba[(y - floor) * w + x] : .zero }
 
     /// Light of this colour falling on whatever is painted here (a neon sign's): it brightens the paint by its own
     /// colour, does nothing where the sky shows, and leaves a window with its lamp on its own colour.
