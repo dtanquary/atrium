@@ -2760,27 +2760,30 @@ final class PixelCity: SKScene, BatteryPaced {
         let s = signLook(b.seed, tone: tone), r = s.r, (c1, c2, on) = (s.c1, s.c2, s.on)
         func glow(_ c: RGB) -> RGB { on ? c : s.dull }
         let wall = [(x: b.x, y: base, w: b.width, h: b.height)], roof = [(x: b.x, y: top, w: b.width, h: depth)]
+        // On a finer canvas the same screen holds some three times the roofs, smaller, in nine bands for five: a sign
+        // to the same share of them was three times the signs (35 for 12). A third of them carry one there.
+        let few: Float = fit > 1 ? 1.0 / 3 : 1
         if night > 0.4, !b.far { // the street's signs light the foot of a near wall: one colour a stretch of street
             let street = tone(hues[(b.x / 48 + base / 9) % hues.count])
             wash(into: &px, from: [Float(b.x), Float(base)], to: [Float(b.x + b.width), Float(base)], reach: 6, street, 0.4, clip: wall)
         }
         guard b.roof != .antenna else { return } // a steaming stack has the roof
         if b.width < 14 { // far off: a dash of colour on the roof's edge
-            if r[4] < 0.15 { px.fill(b.x + 1 + Int(r[1] * Float(max(b.width - 5, 1))), top, min(3, b.width - 2), 1, glow(c1)) }
+            if r[4] < 0.15 * few { px.fill(b.x + 1 + Int(r[1] * Float(max(b.width - 5, 1))), top, min(3, b.width - 2), 1, glow(c1)) }
             return
         }
-        if depth >= 9, b.width >= 24, r[0] < 0.3 { // a billboard, its light on the roof in front of it
+        if depth >= 9, b.width >= 24, r[0] < 0.3 * few { // a billboard, its light on the roof in front of it
             let x = b.x + 2 + Int(r[1] * Float(b.width - 23)), y = top + depth / 2 - 1
             if on { wash(into: &px, from: [Float(x + 2), Float(y) + 2], to: [Float(x + 20), Float(y) + 2], reach: Float(depth) / 2 + 2, mix(c1, c2, 0.25), 0.7, clip: roof) }
             billboard(small: false, into: &px, x: x, y: y, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
-        } else if depth >= 7, b.width >= 17, b.width < 24, r[0] < 0.2 {
+        } else if depth >= 7, b.width >= 17, b.width < 24, r[0] < 0.2 * few {
             let x = b.x + 1 + Int(r[1] * Float(b.width - 17)), y = top + depth / 2 - 1
             if on { wash(into: &px, from: [Float(x + 2), Float(y) + 2], to: [Float(x + 15), Float(y) + 2], reach: Float(depth) / 2 + 2, mix(c1, c2, 0.25), 0.7, clip: roof) }
             billboard(small: true, into: &px, x: x, y: y, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
-        } else if depth >= 5, r[2] < 0.25 { // letters standing on the parapet
+        } else if depth >= 5, r[2] < 0.25 * few { // letters standing on the parapet
             roofWord(into: &px, x0: b.x + 1, room: b.width - 2, y: top, tall: b.width >= 22, colour: c1, dull: s.dull, metal: s.metal, on: on, clip: wall)
         }
-        if b.height >= 18, b.floor >= 3, r[4] < 0.3 { // a sign down the wall
+        if b.height >= 18, b.floor >= 3, r[4] < 0.3 * few { // a sign down the wall
             let n = min(5, (b.height - 6) / 4), tall = n * 4 + 1, onRight = b.x + b.width / 2 < w / 2, side = min(1 + b.width / 12, 4)
             let x = onRight ? b.x + 1 : b.x + b.width - 6 - (onRight ? side : 0), y = top - 2 - tall
             let marks: [Glyph] = (0..<n).map { (x + 1, y + 1 + (n - 1 - $0) * 4, Self.marks[Int((b.seed >> (8 + 3 * UInt64($0))) % 8)], 3) }

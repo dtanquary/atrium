@@ -40,9 +40,19 @@ Everything is painted into the city's canvas in the repaint (`redraw`, every 30 
 - **The sky** (`readNeon`): the night sky's glow over the city is its own mauve pulled two fifths toward the signs' colour and a twentieth stronger. With the setting off it is the constant it was.
 - **The size of the canvas:** every measure comes from the layout (`ground`, `streetBase`, a building's own box), and the Overlook's pools of street light are one to 620 pixels of ground, so a finer canvas has as many to the eye.
 
+## Beside the seasons, the weather and the pixel size
+Looked at on 2026-11-28, once main's three other looks were merged in ([seasons.md](seasons.md), [weather.md](weather.md), [pixel-size.md](pixel-size.md)), at Standard and at Fine.
+
+- **Street trees** (seasons): in July leaf at 20:45 and 22:30, in October colour at 18:12 and 21:00, bare with December's lights at 16:51 and 21:00. The trees stand in front of the shop fronts and their signs, as they stand in front of the shops; the shops' light on the pavement runs under the trunks. Nothing needed changing.
+- **Fog:** the signs fade with their buildings, on the Waterfront and the Overlook, since the fog's last pass is over everything painted by then, the near row's signs included.
+- **Rain:** the wet street mirrors the shop fronts' signs, the signs down the walls and the tubes over the lobbies, as it mirrors the windows: they are in the painting it mirrors.
+- **Snow:** a far building's sign is painted before that building's weather (the order in `redraw`'s loop), so snow lies on a far billboard as on its roof. The near row's signs are painted after the loop, so their light falls on the walls either side, and the weather's later pass lays snow along a near billboard's top and leaves the letters' thin tubes clean. The shops' light tints the snowy pavement. It looks right as it is.
+- **Fine:** the Waterfront is another draw of the skyline and carries about as many signs as Standard's (nine for eight at 16:10). The Overlook has some three times the roofs on the same screen, in nine bands, and a sign to the same share of them was 35 signs for 12: at Fine a third of the share carry one (`few` in `neonBlock`), about 17, with no word twice. The street's pools are counted by the canvas.
+
 ## The build so far
 1. **The signs, both palettes, both cities, hidden**: ported from the trial code at its fuller level, without its other levels, its mixed palette, its halo and its two kinds of blink.
 2. **The repaint trimmed:** see Cost.
+3. **Merged with the seasons, the pixel size and the weather:** a far sign goes in before its building's weather; the Overlook's signs are thinned to a third at Fine.
 
 ## Settings
 - **Neon signs** (`city.neon`, section Details, a menu stored as the index): 0 Off, the city exactly as it was before the setting; 1 Warm, the standard value; 2 Magenta and cyan. Shown whatever the city, as the Airport's rows are: it acts in two cities, and a row can be tied to one pick of the City menu, not two.
@@ -51,6 +61,7 @@ Everything is painted into the city's canvas in the repaint (`redraw`, every 30 
 The debug build with `-O`, 2x, 1512 × 982, other builders' runs beside it, so differences under 0.1 ms are noise.
 - **A frame:** unchanged, since nothing is added to the scene's nodes: 0.41–0.53 ms of CPU with the signs on or off in both cities, in the same runs.
 - **The repaint,** the median of 21, two runs of each, other builders' runs beside them: at 21:00 the Waterfront 3.4–3.6 ms off and 3.7–3.8 with either palette; the Overlook 3.35–3.5 off and 3.5–3.8 on. At 13:00, when nothing is lit, 3.1–3.2 either way on the Waterfront and 3.0–3.1 on the Overlook. So 0.1 to 0.3 ms at night, where the mock-up's Overlook went from 3.3 to 4.5–5.0. What was trimmed: `wash` walks only the pixels of the walls it may light (the trial walked the light's whole box and asked of every pixel which wall it was on); the street's light up the foot of a wall is for the two near bands only, since a far band's wall is 3 to 24 rows and mostly behind a nearer roof; and the palette is made once a repaint, not once a building.
+- **At Fine, with every look on** (signs, clock, single windows, seasons, clear skies; a quiet machine, two runs each): the Waterfront 5.33–5.37 ms with every look off and 5.68–5.69 with them on; the Overlook 5.19–5.21 and 6.00. In rain the Waterfront is 6.37. At Standard in the same run: the Waterfront 3.16 and 3.47, the Overlook 3.05 and 3.57. Of the Overlook's 0.8 ms at Fine about 0.4 is the signs' (it has a thousand roofs, each of which makes its eight draws and mixes its colours whether or not it carries anything: the place to trim next) and the rest the windows' and the seasons'.
 - **With the setting off** the repaint runs the code it ran: one read of the setting, and a sky glow from two constants held in a local.
 
 ## Checking it
@@ -65,6 +76,7 @@ The debug build with `-O`, 2x, 1512 × 982, other builders' runs beside it, so d
 - **The words are English.**
 - **Signs burn until dawn.** Shops close and their window signs stay lit.
 - **The Overlook's signs light their own roof and wall,** not their neighbours'.
+- **The Overlook at Fine carries a third of the share,** a number tied to its nine bands there: another pixel size would want its own.
 
 ## Still open
 - Dave hasn't seen it built: the amount, the warm palette as the standard, and whether the sky's glow should follow the signs.
