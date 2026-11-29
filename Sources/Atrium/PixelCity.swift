@@ -1340,6 +1340,7 @@ final class PixelCity: SKScene, BatteryPaced {
             // A far building's signs as it is painted, so nearer ones hide them; the Overlook's likewise.
             if neon > 0, building.kind == .block { neonBlock(building, into: &px, horizon: haze) }
             if neon > 0, building.far, building.kind != .block { neonSigns(building, into: &px, zenith: top, horizon: haze) }
+            drawClock(on: building, into: &px) // the landmark's, before its weather: painted after, snow lay along its stage as on a ledge
             weather(on: building, &px, since: bare)
         }
         let lawn = (elements?.settled ?? 0) > 0 ? px.patch(0..<w, ground..<h) : nil
@@ -1348,7 +1349,6 @@ final class PixelCity: SKScene, BatteryPaced {
                 neonSigns(building, into: &px, zenith: top, horizon: horizons[min(max(building.x + building.width / 2, 0), w - 1)])
             }
         }
-        drawClock(into: &px)
         drawParks(into: &px)
         weatherOverTheRows(&px, since: lawn)
         switch city {
@@ -2828,9 +2828,9 @@ final class PixelCity: SKScene, BatteryPaced {
     private var noting = false      // whether the building being painted has a window out of step, so that its windows are noted
     private var panes: [Pane] = []  // those runs
     private var turns: [UInt64: [(from: Double, to: Double, pick: UInt64)]] = [:] // the windows out of step in each building, by its seed
-    /// A window that changes before the next repaint: a sprite over it in its other colour, which shows or goes
-    /// when the scene's clock reaches `at`. `was` is the painting at two of its corners as its building was painted.
-    private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>])] = []
+    /// A window that changes before the next repaint: a sprite over it in its other `colour`, which shows or goes
+    /// when the scene's clock reaches `at`. `was` is the painting under it as its building was painted.
+    private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>], colour: RGB)] = []
     private var nextChange = 0
     private var foam: SKUniform? // the colour of a ship's wake, where the water draws one
     private(set) var windowsOut = 0 // how many windows are out of step with their run just now, for the tests
@@ -2891,30 +2891,41 @@ final class PixelCity: SKScene, BatteryPaced {
             var at = Int((turn.pick >> 33) % UInt64(some))
             guard let p = panes.first(where: { if fits($0) { at -= $0.count }; return at < 0 }) else { continue }
             let x = p.x + (at + p.count) * p.pitch, colour = p.on ? p.dark ?? p.lit : p.lit
-            guard x >= 0, x + p.w <= w else { continue } // on a building that runs off the screen's edge
+            guard x >= 0, x + p.w <= w, p.y >= 0, p.y + p.h <= h else { continue } // on a building that runs off the screen's edge
             if turn.from <= t, turn.to > t + 40 {
                 px.fill(x, p.y, p.w, p.h, colour)
                 windowsOut += 1
                 continue
             }
-            var look = Pixels(p.w, p.h) // through the same bytes as the painting, so the colour is the one a repaint gives
-            look.fill(0, 0, p.w, p.h, colour)
-            let node = SKSpriteNode(texture: look.texture())
+            let node = SKSpriteNode()
             node.anchorPoint = .zero
             node.size = CGSize(width: p.w, height: p.h)
             node.position = CGPoint(x: x, y: p.y)
             node.zPosition = 2.1 // over the city's painting, under the water and all that moves
             node.isHidden = turn.from > t
-            changes.append((node, clock + (turn.from > t ? turn.from : turn.to) - t, [px[x, p.y], px[x + p.w - 1, p.y + p.h - 1]]))
+            changes.append((node, clock + (turn.from > t ? turn.from : turn.to) - t, px.patch(x..<x + p.w, p.y..<p.y + p.h), colour))
         }
     }
 
     /// Once the city is painted: the sprites for the windows that change before the next repaint go on, soonest
-    /// first, but for any window something nearer has since been painted over.
+    /// first, each given its picture now, through the same bytes as the painting, so its colour is the one a repaint
+    /// gives. Fog has since faded its window toward the sky behind it (`veil`): how far is read off each pixel, by
+    /// the channel that tells most, and the sprite goes as far. A window whose paint is anything else than that
+    /// has been painted over by something nearer, or lit by a sign, and gets no sprite: it changes at a repaint.
     private func showWindows(over px: Pixels) {
-        changes = changes.filter { px[Int($0.node.position.x), Int($0.node.position.y)] == $0.was[0]
-            && px[Int($0.node.position.x + $0.node.size.width) - 1, Int($0.node.position.y + $0.node.size.height) - 1] == $0.was[1] }
-            .sorted { $0.at < $1.at }
+        changes = changes.filter { change in
+            let x0 = Int(change.node.position.x), y0 = Int(change.node.position.y), wide = Int(change.node.size.width)
+            var look = Pixels(wide, change.was.count / wide)
+            for (i, was) in change.was.enumerated() {
+                let now = px[x0 + i % wide, y0 + i / wide], sky = skyBehind?[x0 + i % wide, y0 + i / wide] ?? was
+                let k = (0..<3).max { abs(sky[$0] - was[$0]) < abs(sky[$1] - was[$1]) }!, span = sky[k] - was[k]
+                let fogged = abs(span) > 0.02 ? min(max((now[k] - was[k]) / span, 0), 1) : 0
+                guard simd_distance(was + (sky - was) * fogged, now) < 0.012 else { return false }
+                look.plot(i % wide, i / wide, mix(change.colour, RGB(sky.x, sky.y, sky.z), fogged))
+            }
+            change.node.texture = look.texture()
+            return true
+        }.sorted { $0.at < $1.at }
         for change in changes {
             canvas.addChild(change.node)
             if !change.node.isHidden { windowsOut += 1 }
@@ -2925,8 +2936,8 @@ final class PixelCity: SKScene, BatteryPaced {
     /// across on the highest tier of the tower with room for it, lit from within after dark, with a hand for the
     /// hour and a longer one for the minute. It is painted with the city, every thirty seconds, so it is never more
     /// than that behind, and the water mirrors it. The other cities' landmarks are miles off, a few pixels wide.
-    private func drawClock(into px: inout Pixels) {
-        guard city == .waterfront, knob(.clock) > 0.5, let b = skyline.first(where: { !$0.far && $0.kind == .deco && $0.roof == .antenna }) else { return }
+    private func drawClock(on b: Building, into px: inout Pixels) {
+        guard city == .waterfront, !b.far, b.kind == .deco, b.roof == .antenna, knob(.clock) > 0.5 else { return }
         let off = Float(b.x + b.width / 2) / Float(w) - 0.5, tiers: [Float] = b.width >= 21 ? [0.58, 0.26, 0.16] : b.width >= 15 ? [0.68, 0.32] : [1]
         var (x, y, width) = (b.x, ground, b.width), face: (x: Int, y: Int, left: Int, wide: Int)?
         for (i, part) in tiers.enumerated() { // as `drawTower` steps them, with the same sliver of side wall

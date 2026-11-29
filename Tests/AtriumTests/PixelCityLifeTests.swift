@@ -78,6 +78,51 @@ private let screen = CGSize(width: 1512, height: 982)
     }
 }
 
+/// While the weather eases in after a report the city is painted again every two seconds, and every thirty at any
+/// time: through a minute and a half of repaints two seconds apart, in rain, in fog and under clear skies, each
+/// window due to change keeps the moment it was given, shows or goes exactly then, and leaves no sprite behind.
+/// In fog its sprite goes into the fog with it, so there are as many as on a clear night, within what the fog hides.
+@MainActor @Test func pixelCityWindowsKeepTheirMomentsThroughRepaints() {
+    var seen: [String: Int] = [:]
+    for (weather, pin) in [("clear", nil), ("rain", "rain 0.6 wet 1 cover 1 wind -0.3"), ("fog", "fog 1")] as [(String, String?)] {
+        UserDefaults.standard.set(pin, forKey: "city.weatherPin")
+        defer { UserDefaults.standard.removeObject(forKey: "city.weatherPin") }
+        with(["unfinished": 1, "city.weather": pin == nil ? 0 : 1, "city.previewTime": 1, "city.previewHour": 22]) {
+            let scene = PixelCity(size: screen)
+            scene.update(0) // its clock starts here
+            var time = 0.0, all = Set<String>(), before: [String: [Double]] = [:]
+            for repaint in 0..<45 {
+                let sprites = scene.children[0].children.filter { abs($0.zPosition - 2.1) < 0.01 }
+                #expect(sprites.count == scene.windowsChanging.count, "\(weather): \(sprites.count) sprites for \(scene.windowsChanging.count) changes")
+                // Soonest first, as the sprites were put on: two turns may have picked one window, which then has two.
+                var due: [String: [Double]] = [:]
+                for change in scene.windowsChanging { due["\(change.x),\(change.y)", default: []].append(time + change.after) }
+                all.formUnion(due.keys)
+                // A moment given at the last repaint and still to come is the same moment now.
+                for (key, moments) in before {
+                    for moment in moments where moment > time + 0.05 {
+                        #expect(due[key]?.contains { abs($0 - moment) < 0.05 } == true, "\(weather): the window at \(key) was due at \(moment), now \(due[key] ?? [])")
+                    }
+                }
+                before = due
+                let hidden = sprites.map(\.isHidden), moments = scene.windowsChanging.map { time + $0.after }
+                for _ in 0..<20 { // two seconds, a tenth at a time
+                    time += 0.1
+                    scene.update(time)
+                }
+                // Each has changed if its moment has come, and not otherwise. In the order they were put on, which is
+                // the order of their moments, as `windowsChanging` lists them.
+                for (i, sprite) in sprites.suffix(moments.count).enumerated() where abs(moments[i] - time) > 0.01 {
+                    #expect((sprite.isHidden != hidden[sprites.count - moments.count + i]) == (moments[i] < time), "\(weather): change \(i), due at \(moments[i]), at \(time)")
+                }
+                UserDefaults.standard.set(22 + Double(repaint + 1) * 1e-6, forKey: "city.previewHour") // a repaint, as the easing weather makes
+            }
+            seen[weather] = all.count
+        }
+    }
+    #expect((seen["clear"] ?? 0) >= 5 && (seen["rain"] ?? 0) >= 5 && (seen["fog"] ?? 0) >= 3, "\(seen)")
+}
+
 /// The clock's hands: at three the minute hand stands straight up and the hour hand lies to the right, at half
 /// past nine the minute hand hangs straight down and the hour hand points left, and every pixel is inside the dial.
 @MainActor @Test func pixelCityClockTellsTheTime() {
