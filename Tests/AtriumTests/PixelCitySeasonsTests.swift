@@ -42,7 +42,7 @@ private func moment(_ day: Double, hour: Double = 12) -> Date {
         for hour in [12.0, 22] {
             let at = ["city.place": Double(city), "city.previewTime": 1, "city.previewHour": hour], before = try painting(at)
             #expect(try painting(at.merging(stored) { $1 }) == before, "city \(city) at \(hour) changed with the seasons hidden")
-            #expect(try painting(at.merging(["unfinished": 1, "city.seasons": 0]) { $1 }) == before, "city \(city) at \(hour) changed with the seasons off")
+            #expect(try painting(at.merging(PixelCity.unfinishedOff) { $1 }.merging(["unfinished": 1]) { $1 }) == before, "city \(city) at \(hour) changed with the seasons off")
         }
     }
     let pad = ["spaceport.previewTime": 1.0, "spaceport.previewHour": 12]

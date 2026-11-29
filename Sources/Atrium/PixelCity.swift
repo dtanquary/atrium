@@ -19,6 +19,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case vulcan, newGlenn, electron, ariane6, live, fleet
         case traffic
         case seasons, previewDay, day
+        case pixels
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -29,6 +30,7 @@ final class PixelCity: SKScene, BatteryPaced {
                                shownWhen: "city.shuffle")),
         (.looking, Knob(key: "city.looking", label: "Looking", range: 0...8, standard: 0, section: "City", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
         (.traffic, Knob(key: "city.traffic", label: "Traffic", range: 0.25...3, standard: 1, section: "City", format: .times)),
+        (.pixels, Knob(key: "city.pixels", label: "Pixel size", range: 0...1, standard: 0, section: "City", format: .choice(["Standard", "Fine"]))),
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
@@ -74,7 +76,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
     /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = [.seasons, .previewDay, .day]
+    nonisolated private static let unfinished: Set<K> = [.seasons, .previewDay, .day, .pixels]
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
     /// rows (`knobs`) takes it once, as it is at launch.
     nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
@@ -221,7 +223,12 @@ final class PixelCity: SKScene, BatteryPaced {
     init(size: CGSize, spaceport: Bool) {
         self.spaceport = spaceport
         (batteryRate, mainsRate) = spaceport ? (15, 30) : (nil, nil)
-        let pixel = max(2, (size.height / 240).rounded()) // points per art pixel
+        // Points per art pixel: Standard's, and this scene's own, which is finer if Settings says so (`artPixel`).
+        let scale = NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2
+        let standard = Self.artPixel(height: size.height, fine: false, scale: scale)
+        fine = !spaceport && Self.fineWanted
+        let pixel = fine ? Self.artPixel(height: size.height, fine: true, scale: scale) : standard
+        fit = Float(standard / pixel)
         w = Int((size.width / pixel).rounded(.up))
         h = Int((size.height / pixel).rounded(.up))
         super.init(size: size)
@@ -251,14 +258,14 @@ final class PixelCity: SKScene, BatteryPaced {
 
     /// Repaints when one of its own settings changes (the notification comes for every wallpaper's).
     @objc private func settingsChanged() {
-        let picked = mine.map(\.value)
-        guard picked != settings, !retired else { return }
+        let picked = mine.map(\.value), resized = !spaceport && Self.fineWanted != fine // another pixel size needs another canvas
+        guard picked != settings || resized, !retired else { return }
         let moved = !spaceport && picked[K.view.rawValue] != settings[K.view.rawValue]
         // Picking a city by hand, or changing whether and how often it moves, starts the wait over.
         let restart = !spaceport && [K.view, .shuffle, .shuffleMinutes].contains { picked[$0.rawValue] != settings[$0.rawValue] }
         settings = picked
         if restart, !Self.easing { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.movedKey) }
-        if moved, let view { // another city: dissolve into a new scene of it with both still running, never a cut
+        if moved || resized, let view { // another city: dissolve into a new scene of it with both still running, never a cut
             let fade = SKTransition.crossFade(withDuration: Self.easing ? 4 : 0.8)
             fade.pausesIncomingScene = false
             fade.pausesOutgoingScene = false
@@ -340,6 +347,62 @@ final class PixelCity: SKScene, BatteryPaced {
         guard knob(.previewTime) > 0.5 else { return Date() }
         return Calendar.current.startOfDay(for: Date()).addingTimeInterval(knob(.previewHour) * 3600)
     }
+
+    // MARK: - Pixel size
+
+    /// Points to an art pixel on a screen this many points tall. Standard is the rule the city has always had: 240
+    /// rows of art pixels to the screen's height, to the nearest whole point, so 4 points on a 982-point screen and
+    /// 5 on a 16-inch MacBook Pro's 1117. Fine is three quarters of that, a third more rows on the same screen, to
+    /// the nearest whole pixel of a display with `scale` pixels to the point and the finer of two as near: 3 points
+    /// where Standard is 4, 3.5 where it is 5 on a Retina display (4 on one that isn't) and 4.5 where it is 6. So Fine
+    /// is finer by a quarter to a half on any display. Never under 2 points: where Standard is 2, on a screen under
+    /// 600 points tall, Fine is Standard.
+    nonisolated static func artPixel(height: CGFloat, fine: Bool, scale: CGFloat) -> CGFloat {
+        let standard = max(2, (height / 240).rounded())
+        return fine ? max(2, (standard * 0.75 * scale - 0.5).rounded(.up) / scale) : standard
+    }
+
+    /// Whether Settings has Pixel City at Fine (`city.pixels`). Pixel Spaceport never is.
+    private static var fineWanted: Bool {
+        (offersUnfinished || !unfinished.contains(.pixels)) && (cityKnobs.first { $0.0 == .pixels }?.1.value ?? 0) > 0.5
+    }
+    /// The rows Settings lists while `unfinished` isn't set, whatever it is at this moment, for the tests: `knobs` is
+    /// made once, from how it was set when something first asked.
+    nonisolated static var shipped: [Knob] { cityKnobs.filter { !unfinished.contains($0.0) }.map(\.1) }
+    /// The pixel size this scene was built at, which it keeps for good: another needs a canvas of another size.
+    private let fine: Bool
+    /// How many of this scene's art pixels make one of Standard's on the same screen: 1 at Standard, 4/3 at Fine on
+    /// most screens. The city is laid out and moves in art pixels whatever their size, so at Fine it is a wider one
+    /// seen from farther off; the sky is the same sky, so what is in it (the Sun and its glow, the Moon, the clouds
+    /// and their drift, the far shore's hills) is scaled by this to keep its size on the screen. What is counted
+    /// along a road or over the ground (the pools of cars, the walkers, Foothills' fields and houses, the Overlook's
+    /// lamps) grows by it too, to stay as thick on a bigger canvas; and the ring the Overlook's pigeons wheel on, a
+    /// share of the canvas's width, is divided by it, so they go no faster in art pixels than the frame rate allows.
+    private let fit: Float
+    /// A length in Standard's art pixels, in this scene's.
+    private func fitted(_ pixels: Int) -> Int { Int((Float(pixels) * fit).rounded()) }
+    var rows: Int { h } // for the tests, as `columns` is
+    /// The span a row of clouds wraps round: the canvas and a cloud's width to spare at either end.
+    private var cloudSpan: Int { w + fitted(140) }
+    /// Hillside Town's terraces, 10 rows apart: thirteen, which reach the top of a hill half of Standard's canvas
+    /// tall, and at Fine as many as reach the top of its taller one, where thirteen stopped under a bald hilltop.
+    private var terraces: Int { fit > 1 ? h / 20 + 1 : 13 }
+    /// The Overlook's bands of roofs, with one more between each pair at Fine, halfway between the two in where it
+    /// stands and in the size of its buildings: bands are placed by the canvas's height and their buildings sized
+    /// in art pixels, so on a taller canvas five of them stood in rows on bare street. The nearest keeps its feet
+    /// behind our own parapet, which is 15 rows at any size.
+    private func closer(_ bands: [(Float, ClosedRange<Int>, ClosedRange<Int>)]) -> [(Float, ClosedRange<Int>, ClosedRange<Int>)] {
+        guard fit > 1 else { return bands }
+        func between(_ a: ClosedRange<Int>, _ b: ClosedRange<Int>) -> ClosedRange<Int> { (a.lowerBound + b.lowerBound) / 2...(a.upperBound + b.upperBound) / 2 }
+        var all = [bands[0]] + zip(bands, bands.dropFirst()).flatMap { a, b in [((a.0 + b.0) / 2, between(a.1, b.1), between(a.2, b.2)), b] }
+        all[all.count - 1].0 = min(all[all.count - 1].0, 13.5 / Float(h))
+        return all
+    }
+    /// How many buildings are laid out, and the highest row any of them stands on, for the tests.
+    var plots: (count: Int, highest: Int) { (skyline.count, skyline.map { $0.base ?? ground }.max() ?? ground) }
+
+    /// The sky and the city in front of it as last painted, for the tests.
+    var paintings: [CGImage?] { [sky.texture?.cgImage(), backdrop.texture?.cgImage()] }
 
     // MARK: - Layout (once)
 
@@ -429,12 +492,12 @@ final class PixelCity: SKScene, BatteryPaced {
         let room = Float(h - skyBase)
         for (count, wide, tall, low, high, pace) in [(6, 18...40, 4...7, 0.06, 0.2, 0.2), (3, 50...75, 16...24, 0.3, 0.46, 0.5),
                                                      (2, 90...130, 30...40, 0.5, 0.66, 1.0)] as [(Int, ClosedRange<Int>, ClosedRange<Int>, Float, Float, Float)] {
-            let start = Float.random(in: 0..<Float(w + 140), using: &weather), speed = pace * .random(in: 0.85...1.15, using: &weather)
+            let start = Float.random(in: 0..<Float(cloudSpan), using: &weather), speed = pace * .random(in: 0.85...1.15, using: &weather) * fit
             for i in 0..<count {
-                let (width, height) = (Int.random(in: wide, using: &weather), Int.random(in: tall, using: &weather))
-                let x = (start + (Float(i) + .random(in: -0.15...0.15, using: &weather)) * Float(w + 140) / Float(count))
+                let (width, height) = (fitted(Int.random(in: wide, using: &weather)), fitted(Int.random(in: tall, using: &weather)))
+                let x = (start + (Float(i) + .random(in: -0.15...0.15, using: &weather)) * Float(cloudSpan) / Float(count))
                 let cloud = Cloud(width: width, height: height, density: cloudField(width, height, &weather),
-                                  x: x.truncatingRemainder(dividingBy: Float(w + 140)) - 70, speed: speed)
+                                  x: x.truncatingRemainder(dividingBy: Float(cloudSpan)) - Float(fitted(70)), speed: speed)
                 cloud.node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 cloud.node.size = CGSize(width: width, height: height)
                 cloud.node.position.y = CGFloat(min(skyBase + Int(room * .random(in: low...high, using: &weather)), h - height - 3))
@@ -456,7 +519,7 @@ final class PixelCity: SKScene, BatteryPaced {
             : far ? [ground - 16, ground - 14] : [streetBase + 5, streetBase + 13]
         for lane in 0...1 {
             // The town's lanes are too steep for traffic, and an apron has a few vans and tugs, not a road's worth.
-            for _ in 0..<(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 8) {
+            for _ in 0..<fitted(city == .hillside || city == .spaceport ? 0 : city == .airport ? 3 : far ? 14 : 8) {
                 let node = SKSpriteNode()
                 node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 node.position.y = CGFloat(lanes[lane])
@@ -478,7 +541,7 @@ final class PixelCity: SKScene, BatteryPaced {
         }
 
         if city == .waterfront { // people on the far pavement, between the kerb and the shop fronts
-            for i in 0..<10 {
+            for i in 0..<fitted(10) {
                 let node = SKSpriteNode()
                 node.anchorPoint = CGPoint(x: 0.5, y: 0)
                 node.size = CGSize(width: 2, height: 7) // a head taller than the cars' roofs
@@ -713,7 +776,7 @@ final class PixelCity: SKScene, BatteryPaced {
         for x in 0..<w { crest[x] = max(ground, quayTop + Int(slope[x]) + 8) }
         let walls = [rgb(238, 224, 194), rgb(242, 238, 228), rgb(230, 190, 124), rgb(230, 172, 150), rgb(196, 210, 220),
                      rgb(218, 156, 112), rgb(236, 208, 160)]
-        for level in stride(from: 12, through: 0, by: -1) { // the highest terrace first, so nearer houses overlap those behind
+        for level in stride(from: terraces - 1, through: 0, by: -1) { // the highest terrace first, so nearer houses overlap those behind
             let lift = 1 + level * 10
             var x = Int.random(in: -6...0, using: &rng)
             while x < w, slope[max(x, 0)] > max(Float(lift) - 2, 0.5) { // while the hill stands this high here
@@ -779,8 +842,8 @@ final class PixelCity: SKScene, BatteryPaced {
         let tower = layOutBand(&rng, spread: 0.3, tallest: 0.44, suburbs: true)
         let walls = [rgb(150, 92, 76), rgb(176, 150, 118), rgb(138, 134, 132), rgb(196, 182, 158), rgb(120, 96, 90), rgb(160, 120, 96)]
         // Each band, far to near: the row it stands on, and the least and greatest width and wall height.
-        for (row, widths, heights) in [(0.5, 5...9, 3...8), (0.44, 8...14, 6...14), (0.34, 14...24, 10...24), (0.2, 22...36, 16...34),
-                                       (0.055, 34...56, 24...48)] as [(Float, ClosedRange<Int>, ClosedRange<Int>)] {
+        for (row, widths, heights) in closer([(0.5, 5...9, 3...8), (0.44, 8...14, 6...14), (0.34, 14...24, 10...24), (0.2, 22...36, 16...34),
+                                              (0.055, 34...56, 24...48)]) {
             var x = -Int.random(in: 0...widths.lowerBound, using: &rng)
             while x < w {
                 let width = Int.random(in: widths, using: &rng)
@@ -981,7 +1044,7 @@ final class PixelCity: SKScene, BatteryPaced {
             reflect(i, from: 0, foot: foot, size: strip.size())
         }
         if city == .bridge { reflect(things - 1, from: 0, foot: Float(footings), size: steelwork.size) } // from its own waterline, like a boat
-        node.shader = SKShader(source: Self.waterShader(things: things), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + [
+        node.shader = SKShader(source: Self.waterShader(things: things, fit: fit), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + [
             SKUniform(name: "u_canvas", vectorFloat2: [Float(w), Float(h)]),
             // The water's size; the line it mirrors about; and the rows of wall and then of street, which lies flat and
             // out of sight, above that.
@@ -1027,7 +1090,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The water's shader, which mirrors the sky and the city and this many moving things. Those aren't in the
     /// city's painting, so each is mirrored from its own picture (`u_thing`), placed by `u_place`: the column it
     /// starts from, the water row its foot is mirrored at, and its size, the width negative when it faces left.
-    private static func waterShader(things: Int) -> String {
+    private static func waterShader(things: Int, fit: Float) -> String {
         let things = (0..<things).reversed().map { i in // the traffic's strip first, so what stands in front of it covers it
             "vec2 q\(i) = vec2((p.x + shift + 0.5 - u_place\(i).x) / u_place\(i).z, (floor((u_place\(i).y - 1.0 - p.y) * squash) + 0.5) / u_place\(i).w);"
                 + " vec4 t\(i) = texture2D(u_thing\(i), q\(i)) * step(0.0, q\(i).x) * step(q\(i).x, 1.0) * step(0.0, q\(i).y) * step(q\(i).y, 1.0);"
@@ -1055,8 +1118,8 @@ final class PixelCity: SKScene, BatteryPaced {
             city *= 1.0 - step(0.9, city.a) * step(city.a, 0.995) * step(p.y, u_water.z - 0.5);
             // The Sun's and the Moon's own discs aren't mirrored: water this rough shows them as the glitter below, and a
             // mirrored disc was a dull lump near the bottom of the screen. The sky beside the disc is read in its place.
-            float disc = max(step(distance(at, u_discs.xy), 7.0), step(distance(at, u_discs.zw), 9.0));
-            vec2 beside = vec2(disc * 22.0 * (1.0 - 2.0 * step(u_canvas.x * 0.5, at.x)) / u_canvas.x, 0.0);
+            float disc = max(step(distance(at, u_discs.xy), \(7 * fit)), step(distance(at, u_discs.zw), \(9 * fit)));
+            vec2 beside = vec2(disc * \(22 * fit) * (1.0 - 2.0 * step(u_canvas.x * 0.5, at.x)) / u_canvas.x, 0.0);
             vec3 c = texture2D(u_sky, uv + beside).rgb * (1.0 - city.a) + city.rgb;
             \(things)
             float bright = smoothstep(0.75, 1.0, max(c.r, max(c.g, c.b))); // the Sun, the Moon and lamps keep their shine
@@ -1128,7 +1191,7 @@ final class PixelCity: SKScene, BatteryPaced {
         // Sun's wide oval: that oval's last ring, 0.4 of dither across a flat gradient, was a patch of loose dots.
         // The oval is gone by 12 degrees up and the halo comes in from 7: higher than that the oval was one pale flat
         // ring 100 pixels across, which showed as a dotted dome beside whatever building the Sun stood behind.
-        let high = smoothstep(7, 16, el), rings = (6 + 3.5 * high, 6 + 7 * high)
+        let high = smoothstep(7, 16, el), rings = ((6 + 3.5 * high) * fit, (6 + 7 * high) * fit)
         let glow = (smoothstep(-10, 0, el) * 0.7 + 0.15 * smoothstep(0, 10, el)) * (1 - smoothstep(5, 12, el))
         let fringe = 0.4 * smoothstep(0.15, 0.5, glow) // the oval's dither, narrower as it fades, so its last ring stays solid
         let glowColour = mix(rgb(255, 128, 64), rgb(255, 214, 150), smoothstep(-2, 10, el))
@@ -1144,7 +1207,7 @@ final class PixelCity: SKScene, BatteryPaced {
                     c = mix(c, rgb(104, 76, 112), (lift * 4.4 + 0.42 + d * 0.16).rounded(.down) / 8)
                 }
                 if glow > 0 {
-                    let gx = Float(x - sunSpot.x) / (90 * reach), gy = Float(y - sunSpot.y) / (40 * reach)
+                    let gx = Float(x - sunSpot.x) / (90 * reach * fit), gy = Float(y - sunSpot.y) / (40 * reach * fit)
                     // Flat rings, dithered only where two meet: dithering all the way across left a halo of loose dots.
                     c = mix(c, glowColour, (glow * exp(-(gx * gx + gy * gy)) * 5 + 0.3 + d * fringe).rounded(.down) / 5)
                 }
@@ -1195,7 +1258,8 @@ final class PixelCity: SKScene, BatteryPaced {
         }
         if sun.elevation > -4 {
             let colour = mix(rgb(255, 150, 80), rgb(255, 246, 214), smoothstep(0, 12, el))
-            for dy in -6...6 { for dx in -6...6 where dx * dx + dy * dy <= 38 { px.plot(sunSpot.x + dx, sunSpot.y + dy, colour) } }
+            let r = fitted(6)
+            for dy in -r...r { for dx in -r...r where Float(dx * dx + dy * dy) <= 38 * fit * fit { px.plot(sunSpot.x + dx, sunSpot.y + dy, colour) } }
         }
 
         sky.texture = px.texture()
@@ -1224,7 +1288,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 let far = Float(y) / Float(ground)
                 px.fill(0, y, w, 1, mix(mix(lit(rgb(84, 86, 94), .zero), rgb(112, 78, 52), night * 0.4), horizon, far * 0.4))
             }
-            for _ in 0..<420 where night > 0.15 {
+            for _ in 0..<Int(420 * fit * fit) where night > 0.15 {
                 px.plot(Int.random(in: 0..<w, using: &lamps), Int.random(in: 14..<ground, using: &lamps), rgb(255, 214, 150), min(1, night * 1.6) * 0.85)
             }
         }
@@ -1294,10 +1358,10 @@ final class PixelCity: SKScene, BatteryPaced {
             return Float(clear) / Float(all)
         }
         if !glitter.isEmpty {
-            let sunlight = showing(sunSpot, 6) * smoothstep(-1, 1.5, el) * mix(1, 0.35, smoothstep(8, 45, el))
-            let moonlight = showing(moonSpot, 8) * night * Float(pow(moonLit, 0.6)) * smoothstep(0, 5, Float(moon.elevation)) * 0.8
+            let sunlight = showing(sunSpot, fitted(6)) * smoothstep(-1, 1.5, el) * mix(1, 0.35, smoothstep(8, 45, el))
+            let moonlight = showing(moonSpot, fitted(8)) * night * Float(pow(moonLit, 0.6)) * smoothstep(0, 5, Float(moon.elevation)) * 0.8
                 * mix(1, 0.35, smoothstep(8, 45, Float(moon.elevation)))
-            glitter[0].vectorFloat4Value = sunlight >= moonlight ? [Float(sunSpot.x), sunlight, 5, 0] : [Float(moonSpot.x), moonlight, 5, 0]
+            glitter[0].vectorFloat4Value = sunlight >= moonlight ? [Float(sunSpot.x), sunlight, 5 * fit, 0] : [Float(moonSpot.x), moonlight, 5 * fit, 0]
             glitter[1].vectorFloat3Value = sunlight >= moonlight ? mix(rgb(255, 150, 80), rgb(255, 246, 214), smoothstep(0, 12, el)) : rgb(242, 240, 222)
             let away = (x: -99, y: -99), sunDisc = sun.elevation > -4 ? sunSpot : away, moonDisc = moon.elevation > -3 ? moonSpot : away
             glitter[2].vectorFloat4Value = [Float(sunDisc.x), Float(sunDisc.y), Float(moonDisc.x), Float(moonDisc.y)]
@@ -1368,7 +1432,7 @@ final class PixelCity: SKScene, BatteryPaced {
         // A low Sun or Moon gets more room than a high one, and they drop out of sight as soon as they set: behind the
         // skyline at that spot (`crest`), which they clear by the time they are 15 degrees up.
         let horizon = floor.map(Float.init) ?? mix(Float(crest[min(max(x, 0), w - 1)]), Float(crest.max() ?? ground), smoothstep(0, 15, Float(p.elevation)))
-        let rise = p.elevation < 0 ? p.elevation * 12 : pow(p.elevation / 70, 0.75) * Double(Float(h - 14) - horizon)
+        let rise = p.elevation < 0 ? p.elevation * 12 * Double(fit) : pow(p.elevation / 70, 0.75) * Double(Float(h - 14) - horizon)
         return (x, Int(Double(horizon) + rise))
     }
 
@@ -1379,7 +1443,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// The moon's disc with `lit` of it lit (0 new, 1 full), on the right or the left.
     private func drawMoon(into px: inout Pixels, at spot: (x: Int, y: Int), lit: Double, right: Bool, alpha: Float) {
         // ponytail: a thin crescent is drawn at least 1.6 pixels wide, or it breaks into specks at this size
-        let r = 8, k = min(Float(1 - 2 * lit), 1 - 1.6 / 8)
+        let r = fitted(8), k = min(Float(1 - 2 * lit), 1 - 1.6 / Float(r))
         for dy in -r...r {
             for dx in -r...r {
                 let nx = Float(dx) / Float(r), ny = Float(dy) / Float(r)
@@ -1387,7 +1451,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 let edge = k * (max(0, 1 - ny * ny)).squareRoot()
                 let lit = right ? nx > edge : nx < -edge
                 let crater = [(-4, 2), (-3, 2), (-4, 3), (-3, 3), (1, 4), (2, 4), (-1, -4), (0, -4), (-1, -3),
-                              (4, -2), (4, -1), (-6, -1), (1, 0)].contains { $0 == (dx, dy) } // the maria, roughly
+                              (4, -2), (4, -1), (-6, -1), (1, 0)].contains { $0 == (Int((Float(dx) / fit).rounded()), Int((Float(dy) / fit).rounded())) } // the maria, roughly
                 if lit {
                     px.plot(spot.x + dx, spot.y + dy, crater ? rgb(200, 200, 186) : rgb(242, 240, 222), alpha)
                 } else {
@@ -1582,10 +1646,11 @@ final class PixelCity: SKScene, BatteryPaced {
     /// How high the far shore's hills stand at this column: low behind the Waterfront, rising to a headland on the
     /// right behind the Long Bridge, and only on the right, across the water, from Hillside Town.
     private func hill(_ x: Int) -> Int {
-        let f = Float(x), roll = 4.5 + 2.5 * sin(f * 0.023 + 1) + 1.6 * sin(f * 0.061 + 4) + 0.8 * sin(f * 0.13)
+        let f = Float(x) / fit, across = Float(x) / Float(w) // the same hills on the screen at any pixel size
+        let roll = (4.5 + 2.5 * sin(f * 0.023 + 1) + 1.6 * sin(f * 0.061 + 4) + 0.8 * sin(f * 0.13)) * fit
         switch city {
-        case .bridge: return Int(roll * (1.7 + 3.2 * smoothstep(0.35, 0.95, f / Float(w))))
-        case .hillside: return Int(roll * 1.6 * smoothstep(0.55, 0.8, f / Float(w))) // a headland across the water, right of the town
+        case .bridge: return Int(roll * (1.7 + 3.2 * smoothstep(0.35, 0.95, across)))
+        case .hillside: return Int(roll * 1.6 * smoothstep(0.55, 0.8, across)) // a headland across the water, right of the town
         default: return Int(roll)
         }
     }
@@ -2040,6 +2105,11 @@ final class PixelCity: SKScene, BatteryPaced {
     nonisolated static func rows(offeringUnfinished offered: Bool) -> [String] {
         cityKnobs.filter { offered || !unfinished.contains($0.0) }.map(\.1.key)
     }
+    /// Every setting that isn't ready, at 0, for the tests: stored with `unfinished`, they draw the city as it was
+    /// before any of them, whichever of them stand at something else by default.
+    nonisolated static var unfinishedOff: [String: Double] {
+        Dictionary(uniqueKeysWithValues: cityKnobs.filter { unfinished.contains($0.0) }.map { ($0.1.key, 0) })
+    }
 
     /// The day Settings previews, at the time of day it is now, or at the hour Settings previews: all of the date,
     /// so the Sun, the Moon and the stars are that day's as well as the trees. (Pixel Railway's moves its season only.)
@@ -2280,7 +2350,7 @@ final class PixelCity: SKScene, BatteryPaced {
             let far = (Float(y) / Float(ground) * 6).rounded(.down) / 6
             px.fill(0, y, w, 1, mix(lit(grass * mix(0.78, 1, far), sunlight), horizons[w / 2], far * far * 0.32))
         }
-        for _ in 0..<34 { // fields
+        for _ in 0..<Int(34 * fit * fit) { // fields
             let y = Int.random(in: 24..<ground - 3, using: &rng), far = Float(y) / Float(ground)
             var tint = [rgb(176, 166, 100), rgb(84, 116, 76), rgb(152, 132, 88), rgb(128, 150, 92)].randomElement(using: &rng)!
             if let season { tint = season.field(tint) }
@@ -2290,7 +2360,7 @@ final class PixelCity: SKScene, BatteryPaced {
         let road = mix(rgb(74, 74, 82), rgb(18, 18, 26), night)
         px.fill(0, ground - 17, w, 4, road)
         px.fill(0, ground - 15, w, 1, pointwiseMin(road * 1.5, .one)) // the median
-        for _ in 0..<70 { // houses and trees, thicker toward the city
+        for _ in 0..<Int(70 * fit * fit) { // houses and trees, thicker toward the city
             let y = ground - 2 - Int(pow(Float.random(in: 0..<1, using: &rng), 1.6) * Float(ground - 36))
             let x = Int.random(in: 0..<w, using: &rng), r = Float.random(in: 0..<1, using: &rng)
             guard y < ground - 18 || y > ground - 12 else { continue } // not on the road
@@ -2412,7 +2482,7 @@ final class PixelCity: SKScene, BatteryPaced {
 
         for i in clouds.indices {
             clouds[i].x += clouds[i].speed * dt
-            if clouds[i].x > Float(w + 70) { clouds[i].x -= Float(w + 140) } // off the right edge and round to the left, as `layOut` spaced them
+            if clouds[i].x > Float(w + fitted(70)) { clouds[i].x -= Float(cloudSpan) } // off the right edge and round to the left, as `layOut` spaced them
             let x = CGFloat(clouds[i].x.rounded(.down))
             if clouds[i].node.position.x != x { clouds[i].node.position.x = x } // a pixel every second or more
         }
@@ -2427,7 +2497,7 @@ final class PixelCity: SKScene, BatteryPaced {
         for bird in flock where !bird.node.isHidden { // one slow turn in 26 seconds, on a wide flat ring that itself drifts about;
             // roosting birds are left alone, as `redraw` shows them before this runs
             let t = Float(clock), turn = t * 2 * .pi / 26 + bird.lag
-            let x = Float(w) * 0.5 + 34 * sin(t / 41) + Float(w) * 0.19 * cos(turn) + bird.offset.x
+            let x = Float(w) * 0.5 + 34 * sin(t / 41) + Float(w) * 0.19 / fit * cos(turn) + bird.offset.x
             let y = Float(h) * 0.37 + 5 * sin(t / 29) + 9 * sin(turn) + bird.offset.y
             bird.node.position = CGPoint(x: CGFloat(x.rounded(.down)), y: CGFloat(y.rounded(.down)))
             // A wheeling flock flashes pale and dark as its birds bank toward the light and away.
