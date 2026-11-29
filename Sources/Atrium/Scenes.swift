@@ -134,7 +134,7 @@ struct Refresh {
     Wallpaper(name: "Weather", icon: "cloud.sun.fill", tint: .blue, blurb: "Real hills under your live local weather.",
               make: weather, knobs: WeatherScene.knobs, status: (key: "weather.status", below: "weather.lock"), refresh: .weather),
     Wallpaper(name: "Pixel City", icon: "building.2.fill", tint: .pink, blurb: "A pixel-art skyline on your clock.",
-              make: pixelCity, knobs: PixelCity.knobs),
+              make: pixelCity, knobs: PixelCity.knobs, refresh: PixelCity.weatherRefresh),
     Wallpaper(name: "Pixel Spaceport", icon: "location.north.fill", tint: .orange, blurb: "A pixel-art launch site that never stops.",
               make: pixelSpaceport, knobs: PixelCity.spaceportKnobs, status: (key: "spaceport.status", below: "spaceport.live"), refresh: .launches),
     Wallpaper(name: "Pixel Railway", icon: "tram.fill", tint: .green, blurb: "A model railway in isometric pixel art, its trains running through the seasons.",
