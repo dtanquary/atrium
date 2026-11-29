@@ -7,10 +7,8 @@ import Testing
 private let screen = CGSize(width: 1512, height: 982)
 private let shapes = [screen, CGSize(width: 1728, height: 1117), CGSize(width: 1920, height: 1080), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)]
 
-/// Runs `body` with these settings, and with the hidden ones on show if `offered`, and puts them all back. Settings'
-/// list of rows is read first: it is made once, from whether `unfinished` is set at that moment.
+/// Runs `body` with these settings, and with the hidden ones on show if `offered`, and puts them all back.
 @MainActor private func with<T>(_ settings: [String: Double], offered: Bool = true, _ body: () throws -> T) rethrows -> T {
-    _ = PixelCity.knobs
     let all = settings.merging(offered ? ["unfinished": 1] : [:]) { mine, _ in mine }, before = all.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
     defer { for (key, value) in before { UserDefaults.standard.set(value, forKey: key) } }
     for (key, value) in all { UserDefaults.standard.set(value, forKey: key) }
@@ -70,9 +68,11 @@ private struct Facts {
 /// canvas the old rule gives on any shape of screen, and the same two paintings to the byte. Offered and left at
 /// Standard, the same again. Pixel Spaceport is Standard whatever is stored.
 @MainActor @Test func pixelCityOffersFineOnlyUnfinished() throws {
-    _ = PixelCity.knobs
-    #expect(PixelCity.knobs.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay",
-                                          "city.flightsNight", "city.wind", "city.previewTime", "city.previewHour"])
+    // `knobs` itself is made once, from whether `unfinished` was set when something first asked, which may have been
+    // a render with the hidden settings on: `shipped` is the same list with it unset, and never has more rows.
+    #expect(PixelCity.shipped.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay",
+                                            "city.flightsNight", "city.wind", "city.previewTime", "city.previewHour"])
+    #expect(PixelCity.knobs.count >= PixelCity.shipped.count && PixelCity.knobs.filter { PixelCity.shipped.map(\.key).contains($0.key) }.map(\.key) == PixelCity.shipped.map(\.key))
     let dusk = ["city.previewTime": 1.0, "city.previewHour": 16.3, "spaceport.previewTime": 1, "spaceport.previewHour": 16.3]
     for size in shapes {
         let pixel = max(2, (size.height / 240).rounded()), (wide, tall) = (Int((size.width / pixel).rounded(.up)), Int((size.height / pixel).rounded(.up)))

@@ -360,6 +360,9 @@ final class PixelCity: SKScene, BatteryPaced {
     private static var fineWanted: Bool {
         (offersUnfinished || !unfinished.contains(.pixels)) && (cityKnobs.first { $0.0 == .pixels }?.1.value ?? 0) > 0.5
     }
+    /// The rows Settings lists while `unfinished` isn't set, whatever it is at this moment, for the tests: `knobs` is
+    /// made once, from how it was set when something first asked.
+    nonisolated static var shipped: [Knob] { cityKnobs.filter { !unfinished.contains($0.0) }.map(\.1) }
     /// The pixel size this scene was built at, which it keeps for good: another needs a canvas of another size.
     private let fine: Bool
     /// How many of this scene's art pixels make one of Standard's on the same screen: 1 at Standard, 4/3 at Fine on
