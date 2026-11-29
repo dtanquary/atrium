@@ -67,6 +67,10 @@ public struct RailSeason: Sendable, Equatable {
         return (mix(a.1, b.1), mix(a.2, b.2))
     }
 
+    /// A field of winter wheat, or of maize, on this day, as red, green and blue out of 255: for Pixel City's
+    /// valley, whose fields are too far off to show their rows.
+    public func field(maize: Bool) -> SIMD3<Float> { crop(maize ? .corn : .wheat)?.0 ?? .zero }
+
     /// The leaves a broadleaf has dropped round its foot: their colour, and how thickly they lie (0 to 1), from the
     /// time they start falling until a few weeks after the tree is bare, browning as they lie.
     func litter(seed: Int) -> (SIMD3<Float>, Float)? {

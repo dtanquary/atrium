@@ -1,4 +1,5 @@
 import SpriteKit
+import RailLayout
 
 @MainActor func pixelCity(size: CGSize) -> SKScene { PixelCity(size: size) }
 /// Pixel Spaceport: the same scene pinned to its launch site, as a wallpaper of its own with its own settings.
@@ -17,6 +18,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
         case vulcan, newGlenn, electron, ariane6, live, fleet
         case traffic
+        case seasons, previewDay, day
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -30,9 +32,12 @@ final class PixelCity: SKScene, BatteryPaced {
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
+        (.seasons, Knob(key: "city.seasons", label: "Follow the seasons", range: 0...1, standard: 1, section: "Seasons", format: .toggle)),
         (.previewTime, Knob(key: "city.previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview", format: .toggle)),
         (.previewHour, Knob(key: "city.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
                             shownWhen: "city.previewTime")),
+        (.previewDay, Knob(key: "city.previewDay", label: "Preview a day of the year", range: 0...1, standard: 0, section: "Preview", format: .toggle)),
+        (.day, Knob(key: "city.day", label: "Day", range: 0...364, standard: 290, section: "Preview", format: .date, shownWhen: "city.previewDay")),
     ]
     /// Pixel Spaceport's settings: how often it launches, which rockets fly (a fleet from the menu, or a switch for each
     /// rocket while the menu says Chosen below), and a view and a time preview of its own.
@@ -69,7 +74,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
     /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = []
+    nonisolated private static let unfinished: Set<K> = [.seasons, .previewDay, .day]
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
     /// rows (`knobs`) takes it once, as it is at launch.
     nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
@@ -331,6 +336,7 @@ final class PixelCity: SKScene, BatteryPaced {
 
     /// Now, or today at the preview hour while previewing.
     private var now: Date {
+        if knob(.previewDay) > 0.5 { return previewed }
         guard knob(.previewTime) > 0.5 else { return Date() }
         return Calendar.current.startOfDay(for: Date()).addingTimeInterval(knob(.previewHour) * 3600)
     }
@@ -1086,6 +1092,7 @@ final class PixelCity: SKScene, BatteryPaced {
         else { busy = knob(.traffic) }
         let now = now
         let spot = Location.shared.coordinate
+        (season, streetTrees) = (knob(.seasons) > 0.5 ? Season(now, latitude: spot.latitude) : nil, [])
         // The Sun, the Moon and the stars where they really are (`Sky`), and how much of the Moon is lit.
         let jd = Sky.julianDate(now), turn = Sky.horizonMatrix(jd: jd, latitude: spot.latitude, longitude: spot.longitude)
         func seen(_ v: Sky.Vector) -> (elevation: Double, azimuth: Double) {
@@ -1233,6 +1240,7 @@ final class PixelCity: SKScene, BatteryPaced {
         switch city {
         case .waterfront:
             drawStreet(into: &px)
+            if let season { drawStreetTrees(into: &px, season) }
             drawQuay(into: &px)
             ship.texture = afloat(ferry, hull: rgb(38, 76, 92), dark: night > 0.5)
             mirrors.first?.picture.textureValue = ship.texture
@@ -1866,13 +1874,15 @@ final class PixelCity: SKScene, BatteryPaced {
         let field = waterRows, base = apron + 4, dark = night > 0.15, glow = min(1, night * 1.6), lamp = rgb(255, 226, 170)
         let metal = mix(rgb(84, 88, 98), rgb(16, 16, 24), night)
         // The ground: grass from the sea wall back to the trees, the apron's concrete, two strips of tarmac.
-        let grass = lit(rgb(116, 134, 84), keyTop * 0.5)
+        let grass = lit(season?.grass(rgb(116, 134, 84)) ?? rgb(116, 134, 84), keyTop * 0.5)
         px.fill(0, field, w, ground - field, grass)
         var rng = SeededRandom(state: 85)
         var x = -2
         while x < w { // trees along the far side
             let r = Int.random(in: 2...4, using: &rng)
-            for dy in 0...r { px.fill(x - r + dy / 2, ground - 2 + dy, (r - dy / 2) * 2 + 1, 1, lit(rgb(52, 84, 58) * (dy == r ? 1.2 : 1), keyTop * 0.3)) }
+            // Two in three are broadleaves, with the season on.
+            let leaf = season.flatMap { Self.chance(x, 1, 85) < 0.65 ? $0.dab(UInt64(x + 700), summer: rgb(62, 98, 60), wood: rgb(114, 104, 100)).colour : nil } ?? rgb(52, 84, 58)
+            for dy in 0...r { px.fill(x - r + dy / 2, ground - 2 + dy, (r - dy / 2) * 2 + 1, 1, lit(leaf * (dy == r ? 1.2 : 1), keyTop * 0.3)) }
             x += Int.random(in: 3...7, using: &rng)
         }
         px.fill(0, taxiway + 2, w * 82 / 100, base - taxiway - 2, mix(lit(rgb(168, 166, 158), keyTop * 0.5), rgb(40, 40, 52), night * 0.8))
@@ -1996,6 +2006,11 @@ final class PixelCity: SKScene, BatteryPaced {
             var x = park.x + 4
             while x < park.x + park.width - 2 {
                 let r = Int.random(in: 3...5, using: &rng), cy = ground + 3 + r + Int.random(in: 0...2, using: &rng)
+                if let season { // the same tree, as the day of the year has it
+                    drawTree(into: &px, season, x: x, foot: ground, cy: cy, r: r, seed: UInt64(x + 5000))
+                    x += r * 2 - 1 + Int.random(in: 0...2, using: &rng)
+                    continue
+                }
                 px.fill(x, ground, 1, cy - ground, lit(rgb(84, 62, 48), .zero))
                 for dy in -r...r {
                     for dx in -r...r where dx * dx + dy * dy <= r * r + 1 {
@@ -2006,6 +2021,215 @@ final class PixelCity: SKScene, BatteryPaced {
                 x += r * 2 - 1 + Int.random(in: 0...2, using: &rng)
             }
         }
+    }
+
+    // MARK: - Seasons
+
+    /// The time of year whatever grows is drawn in, as of the last repaint: nil with Settings' Follow the seasons off,
+    /// which draws the fixed summer the city had before it. Every repaint takes it afresh, so the picture follows the
+    /// date through the weeks with nothing to rebuild, and everything in it turns over days.
+    private var season: Season?
+    /// The Waterfront's street trees as last painted, left to right, for whatever settles on them: each trunk's
+    /// column and the row its foot stands on, its crown's middle row and radius, and how much of the crown is in
+    /// leaf or blossom (0 bare to 1). Empty in every other city, and with Follow the seasons off.
+    private(set) var streetTrees: [(x: Int, foot: Int, cy: Int, r: Int, cover: Float)] = []
+    /// The city's painting as last repainted, everything but the sky and what moves, for the tests.
+    var painted: CGImage? { backdrop.texture?.cgImage() }
+    /// The keys of the rows Settings lists, with the looks that aren't ready hidden or offered, for the tests: `knobs`
+    /// itself is worked out once, from the `unfinished` default as it was then.
+    nonisolated static func rows(offeringUnfinished offered: Bool) -> [String] {
+        cityKnobs.filter { offered || !unfinished.contains($0.0) }.map(\.1.key)
+    }
+
+    /// The day Settings previews, at the time of day it is now, or at the hour Settings previews: all of the date,
+    /// so the Sun, the Moon and the stars are that day's as well as the trees. (Pixel Railway's moves its season only.)
+    private var previewed: Date {
+        let calendar = Calendar.current, today = Date(), midnight = calendar.startOfDay(for: today)
+        let newYear = calendar.date(from: calendar.dateComponents([.year], from: today)) ?? midnight
+        let day = calendar.date(byAdding: .day, value: Int(knob(.day)), to: newYear) ?? midnight
+        return day.addingTimeInterval(knob(.previewTime) > 0.5 ? knob(.previewHour) * 3600 : today.timeIntervalSince(midnight))
+    }
+
+    /// A fixed random number in 0..<1 for a place and a seed.
+    nonisolated static func chance(_ a: Int, _ b: Int, _ seed: UInt64) -> Float {
+        var z = seed &+ UInt64(truncatingIfNeeded: a) &* 0x9E37_79B9_7F4A_7C15 &+ UInt64(truncatingIfNeeded: b) &* 0xD1B5_4A32_D192_ED03
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return Float((z ^ (z >> 31)) >> 40) / 16_777_216
+    }
+
+    /// The time of year for whatever grows: a white oak's calendar moved for the latitude (`Phenology`), as Pixel
+    /// Railway takes its seasons, with its grass and two of its crops. Everything here is a smooth function of the
+    /// day, the turn of the year included, so a city left running never steps from one picture to the next.
+    struct Season {
+        /// The day of the year as a northern tree sees it (half a year on south of the equator), with the time of
+        /// day as a fraction.
+        let day: Float
+        /// The oak's buds break, its leaves reach full size, colour starts and peaks, and it's bare.
+        let breaks: Float, full: Float, onset: Float, peak: Float, bare: Float
+        /// How green the grass is, 0 dormant to 1.
+        let green: Float
+        /// Days since noon on 24 November by the calendar, whatever the hemisphere: the lights go up in the street
+        /// trees over the week from then, and come down over the week from 2 January.
+        let festive: Float
+        /// A field of winter wheat and one of maize today.
+        let wheat: RGB, maize: RGB
+        /// The Foothills' two kinds of broadleaf stand among the conifers of its nearest ridge.
+        private(set) var stands: [RGB] = []
+
+        init(_ date: Date, latitude: Double) {
+            // To the nearest degree, as Pixel Railway takes it: every location fix comes back a few metres different.
+            let latitude = latitude.rounded(), oak = Phenology.whiteOak.moved(latitude: latitude, warmer: 0)
+            let d = Phenology.day(date, latitude: latitude)
+            (day, breaks, full) = (Float(d), Float(oak.breaks), Float(oak.full))
+            (onset, peak, bare) = (Float(oak.onset), Float(oak.peak), Float(oak.bare))
+            // Where autumn comes late (south of about 36 degrees) the grass is still green at the year's end, which
+            // `greenness` forgets on 1 January: the early days of the year count as the end of the one before too.
+            green = Float(max(Phenology.greenness(day: d, oak), d <= 200 ? Phenology.greenness(day: d + 365, oak) : 0))
+            let strung = Calendar.current.nextDate(after: date, matching: DateComponents(month: 11, day: 24, hour: 12),
+                                                   matchingPolicy: .nextTime, direction: .backward)
+            festive = strung.map { Float(date.timeIntervalSince($0) / 86400) } ?? 999
+            // Pixel Railway's crop years (`RailSeason.field`), which are northern Illinois': moved with the oak's
+            // spring in the first half of the year and its autumn in the second, the one easing into the other
+            // through the summer (its own switch on 19 July un-harvests the wheat for a week).
+            let moved = d - Double(mix(Float(oak.breaks - 115), Float(oak.bare - 318), smoothstep(160, 240, Float(d))))
+            let fields = RailSeason(day: (moved + 365).truncatingRemainder(dividingBy: 365), breaks: 115, full: 144, onset: 278, peak: 301,
+                                    bare: 318, green: 1, snow: false)
+            (wheat, maize) = (fields.field(maize: false) / 255, fields.field(maize: true) / 255)
+            stands = ([0.9, 0.6] as [Float]).map { dab(7, summer: rgb(78, 106, 74), wood: rgb(124, 112, 102), hue: $0, blossoms: false).colour }
+        }
+
+        /// A broadleaf on this day: the colour of its leaves and how much of its crown they fill (0 bare to 1), and
+        /// the colour of its blossom and how much of the crown that fills. Each tree runs up to six days early or
+        /// late and turns its own colour (wine, orange or yellow, as Pixel Railway's do, unless `hue` picks); one in
+        /// three blossoms pink or white for a fortnight before its leaves break. A leaf that is `summer`'s green
+        /// opens lime, and browns as it falls.
+        func crown(_ seed: UInt64, summer: RGB, hue pick: Float? = nil, blossoms: Bool? = nil) -> (leaf: RGB, cover: Float, blossom: RGB, bloom: Float) {
+            var d = day - (PixelCity.chance(1, 0, seed) - 0.5) * 12
+            if d < breaks - 20 { d += 365 } // the start of the year is the end of the autumn before it
+            let blossom = PixelCity.chance(4, 0, seed) < 0.6 ? rgb(236, 170, 192) : rgb(246, 204, 216)
+            guard d > (full + onset) / 2 else {
+                let bloom = blossoms ?? (PixelCity.chance(3, 0, seed) < 0.34) ? smoothstep(breaks - 14, breaks - 9, d) * (1 - smoothstep(breaks + 1, breaks + 7, d)) : 0
+                return (mix(rgb(140, 156, 62), summer, smoothstep(full - 8, full + 20, d)), smoothstep(breaks, breaks + 18, d), blossom, bloom)
+            }
+            let h = pick ?? PixelCity.chance(2, 0, seed), hue = h < 0.4 ? rgb(164, 54, 40) : h < 0.75 ? rgb(206, 108, 36) : rgb(220, 172, 52)
+            let turned = mix(mix(summer, hue, smoothstep(onset, peak, d)), rgb(152, 122, 90), 0.6 * smoothstep(peak, bare + 6, d))
+            return (turned, 1 - smoothstep(peak - 4, bare, d), blossom, 0)
+        }
+
+        /// A broadleaf too small or too far off for a crown of its own, as one colour: its leaves', greyed toward
+        /// its bare `wood` as they thin, or its blossom's; and how much of it is out, 0 bare to 1.
+        func dab(_ seed: UInt64, summer: RGB, wood: RGB, hue: Float? = nil, blossoms: Bool? = nil) -> (colour: RGB, out: Float) {
+            let c = crown(seed, summer: summer, hue: hue, blossoms: blossoms)
+            return (mix(mix(wood, c.leaf, c.cover), c.blossom, c.bloom), max(c.cover, c.bloom))
+        }
+
+        /// Grass that is `lush` in summer: dormant straw greening with the season, olive through autumn's colour,
+        /// which whatever is left of it keeps into the new year, until spring's begins.
+        func grass(_ lush: RGB) -> RGB {
+            let autumn = day > 200 ? smoothstep(onset - 10, peak, day) : day < breaks - 24 ? 1 : 0
+            return mix(mix(rgb(160, 148, 104), lush, green), rgb(128, 136, 76), autumn * green)
+        }
+
+        /// A field of the Foothills' valley through its year, from the colour it has in the fixed summer: the pale
+        /// gold is winter wheat and the tan maize; the two greens are pasture and meadow, which go as grass does.
+        // ponytail: the crops are known by `drawPlain`'s own two colours; a field given another there goes as grass does
+        func field(_ summer: RGB) -> RGB { summer == rgb(176, 166, 100) ? wheat : summer == rgb(152, 132, 88) ? maize : grass(summer) }
+
+        /// How far up the Foothills' mountains the snow line stands, as a share of the sky above the ground (0.47 in
+        /// the fixed picture): lowest at the start of March, when the winter's snow is deepest, and highest at the
+        /// end of August, when only the tops keep any.
+        var snowLine: Float { mix(0.2, 0.64, 0.5 - 0.5 * cos(2 * .pi * (day - 60) / 365)) }
+
+        /// What stands on the Foothills' forested ridge at this column, this many rows up it, where the fixed
+        /// picture has only conifers: one of the two broadleaf stands, or winter's snow lying in the trees above
+        /// `snowAt`. Nil for the conifers themselves.
+        func forest(_ x: Int, _ row: Int, snowAt: Float) -> RGB? {
+            let f = Float(x), g = Float(row)
+            if g > snowAt - 22 { return rgb(170, 184, 188) }
+            guard sin(f * 0.09 + 1.3 * sin(g * 0.21)) * sin(g * 0.17 + f * 0.05 + 2) > 0.3 else { return nil }
+            return stands[sin(f * 0.031 + g * 0.07) > 0 ? 0 : 1]
+        }
+
+        /// Whether this street tree carries a string of lights: through December by the calendar, each strung at
+        /// noon on a day of its own in the week before and taken down at noon in the week after New Year's Day, so
+        /// none ever appears or goes out in the dark.
+        // ponytail: only a bare tree shows them, so there are none south of the equator, where December's are in leaf
+        func strung(_ seed: UInt64) -> Bool {
+            let own = (PixelCity.chance(5, 0, seed) * 7).rounded(.down)
+            return festive >= own && festive < 39 + own
+        }
+    }
+
+    /// A round tree as the season has it, its trunk standing at (`x`, `foot`) and its crown `r` round `cy`, lit from
+    /// the Sun's side and from above as the parks' trees always were. Leaves come and go two pixels by two, in
+    /// clumps (one at a time they read as dither, not as a thinning crown), and so does blossom, over a fan of bare
+    /// limbs. One on the `street` takes a little of the street lamps' light after dark, as the walkers do, and in
+    /// its weeks of the year carries a string of warm lights through its bare crown. Returns how much of the crown
+    /// is out, 0 bare to 1.
+    @discardableResult
+    private func drawTree(into px: inout Pixels, _ season: Season, x: Int, foot: Int, cy: Int, r: Int, seed: UInt64,
+                          leaf: RGB = rgb(72, 118, 70), street: Bool = false) -> Float {
+        let fromRight = keyRight.sum() >= keyLeft.sum(), look = season.crown(seed, summer: leaf)
+        // ponytail: the same lamp light on every street tree, however far it stands from a lamp, as the walkers have it
+        let lamps = rgb(255, 214, 150) * (street ? 0.3 * night : 0)
+        func tone(_ colour: RGB, _ key: RGB, shade: Float = 1) -> RGB { pointwiseMin(lit(colour, key, shade: shade) + colour * lamps, .one) }
+        px.fill(x, foot, 1, cy - foot, tone(rgb(84, 62, 48), .zero))
+        if look.cover < 1 {
+            let twig = tone(rgb(98, 80, 68), .zero), limbs = r >= 5 ? 7 : 5
+            for limb in 0..<limbs { // from a fork half way down the crown out to its rim, no two trees' quite alike
+                let angle = (10 + 160 * (Float(limb) + (Self.chance(limb, 7, seed) - 0.5) * 0.5) / Float(limbs - 1)) * .pi / 180
+                let reach = Float(r) * (0.8 + 0.2 * Self.chance(limb, 8, seed))
+                let (ex, ey) = (reach * cos(angle), reach * sin(angle) + Float(r / 2))
+                for step in 0...r * 2 {
+                    let t = Float(step) / Float(r * 2), tx = x + Int((ex * t).rounded()), ty = cy - r / 2 + Int((ey * t).rounded())
+                    px.plot(tx, ty, twig)
+                }
+            }
+            // The lights, coming on through dusk: one pixel in five of the crown's upper three quarters, none beside
+            // another (side by side or corner to corner they read as a checkerboard, not as points of light).
+            let glow = street && season.strung(seed) ? smoothstep(0.2, 0.6, night) : 0, turn = Int(seed % 5)
+            for dy in -r / 2...r where glow > 0 {
+                for dx in -r...r where dx * dx + dy * dy <= r * r && (dx + 2 * dy + turn + 40) % 5 == 0 { px.plot(x + dx, cy + dy, rgb(255, 222, 150), glow) }
+            }
+        }
+        guard max(look.cover, look.bloom) > 0 else { return 0 }
+        // Blossom shades to a deeper pink, not to the grey a leaf's shade would make of it, which read as a boulder.
+        let leaves = (tone(look.leaf, keyTop, shade: 1.1), tone(look.leaf * 0.85, .zero), tone(look.leaf * 0.62, .zero))
+        let petals = (tone(mix(look.blossom, .one, 0.4), keyTop * 0.5), tone(look.blossom, keyTop * 0.2), tone(mix(look.blossom, rgb(184, 104, 140), 0.6), .zero))
+        for dy in -r...r {
+            for dx in -r...r where dx * dx + dy * dy <= r * r + 1 {
+                let clump = look.cover >= 1 ? 0 : Self.chance((dx + 16) >> 1, (dy + 16) >> 1, seed)
+                guard clump < max(look.cover, look.bloom) else { continue }
+                let (bright, mid, shade) = clump < look.cover ? leaves : petals
+                let facing = Float(fromRight ? dx : -dx) + Float(dy) * 1.2 // toward the light, and up
+                px.plot(x + dx, cy + dy, facing > Float(r) * 0.5 ? bright : facing < -Float(r) * 0.6 ? shade : mid)
+            }
+        }
+        return max(look.cover, look.bloom)
+    }
+
+    /// Trees along the Waterfront's far pavement, two between each pair of lamps, which `drawStreet` stands every
+    /// 46 pixels from column 12 (sixteen trees across a 16:10 screen): its parks alone are too small for the year to
+    /// show. They carry lights in December.
+    private func drawStreetTrees(into px: inout Pixels, _ season: Season) {
+        for lamp in stride(from: 12 - 46, to: w, by: 46) {
+            for x in [lamp + 16, lamp + 32] {
+                let r = Self.chance(x, 9, 31) < 0.6 ? 4 : 5, foot = streetBase + 23, cy = streetBase + 28 + r
+                guard x + r >= 0, x - r < w else { continue }
+                let cover = drawTree(into: &px, season, x: x, foot: foot, cy: cy, r: r, seed: UInt64(x + 9000), street: true)
+                streetTrees.append((x, foot, cy, r, cover))
+            }
+        }
+    }
+
+    /// One of the valley's far-off trees as a broadleaf, where the fixed picture's are all evergreen: a dab three
+    /// pixels wide in its season's colour, or a cross of bare twigs.
+    private func drawFarTree(into px: inout Pixels, _ season: Season, x: Int, y: Int, light: RGB) {
+        let look = season.dab(UInt64(x * 400 + y), summer: rgb(62, 104, 60), wood: rgb(98, 80, 68)), colour = lit(look.colour, light)
+        px.fill(x + 1, y, 1, 3, colour)
+        px.fill(x, y + 1, 3, 1, colour)
+        if look.out >= 0.5 { px.fill(x, y, 3, 2, colour) }
     }
 
     /// The quay wall the waterfront's street runs along: dressed stone, dark and wet where it meets the water.
@@ -2023,7 +2247,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// slopes, read from the ridge line above it over a span that widens downhill, so shadows run down from the
     /// peaks in streaks. The Sun counts as higher the higher up a face is: the tops glow after the valley is in shade.
     private func drawMountains(into px: inout Pixels, horizons: [RGB]) {
-        let tallest = ridges[0].max() ?? 1, snowLine = Float(h - ground) * 0.47
+        let tallest = ridges[0].max() ?? 1, snowLine = Float(h - ground) * (season?.snowLine ?? 0.47)
         // What the Sun and Moon add to faces at each height above the ground.
         let light = (0...Int(tallest) + 1).map { row in
             let lift = 5 * Double(row) / Double(tallest), sun = key((sunAt.elevation + lift, sunAt.azimuth), Self.sunColour(Float(sunAt.elevation + lift)))
@@ -2038,7 +2262,8 @@ final class PixelCity: SKScene, BatteryPaced {
                 for row in 0..<Int(ridge[x]) {
                     let below = ridge[x] - Float(row), reach = min(2 + Int(below * 0.3), 16)
                     let slope = ridge[min(x + reach, w - 1)] - ridge[max(x - reach, 0)] // downhill to the right when negative
-                    let stone = k < 2 && Float(row) > snowAt - below * 0.25 ? rgb(234, 238, 248) : rock[k]
+                    var stone = k < 2 && Float(row) > snowAt - below * 0.25 ? rgb(234, 238, 248) : rock[k]
+                    if k == 2, let season { stone = season.forest(x, row, snowAt: snowAt - below * 0.25) ?? stone }
                     let colour = slope < -Float(reach) * 0.25 ? lit(stone, light[row].right, shade: fromRight ? toward : away)
                         : slope > Float(reach) * 0.25 ? lit(stone, light[row].left, shade: fromRight ? away : toward)
                         : lit(stone, light[row].front, shade: 0.8)
@@ -2052,14 +2277,15 @@ final class PixelCity: SKScene, BatteryPaced {
     /// line of pines along the bottom, where the Dock sits.
     private func drawPlain(into px: inout Pixels, horizons: [RGB]) {
         var rng = SeededRandom(state: 77)
-        let grass = rgb(112, 134, 88), sunlight = keyTop * 0.5
+        let grass = season?.grass(rgb(112, 134, 88)) ?? rgb(112, 134, 88), sunlight = keyTop * 0.5
         for y in 0..<ground { // paler and hazier toward the city, in six bands
             let far = (Float(y) / Float(ground) * 6).rounded(.down) / 6
             px.fill(0, y, w, 1, mix(lit(grass * mix(0.78, 1, far), sunlight), horizons[w / 2], far * far * 0.32))
         }
         for _ in 0..<34 { // fields
             let y = Int.random(in: 24..<ground - 3, using: &rng), far = Float(y) / Float(ground)
-            let tint = [rgb(176, 166, 100), rgb(84, 116, 76), rgb(152, 132, 88), rgb(128, 150, 92)].randomElement(using: &rng)!
+            var tint = [rgb(176, 166, 100), rgb(84, 116, 76), rgb(152, 132, 88), rgb(128, 150, 92)].randomElement(using: &rng)!
+            if let season { tint = season.field(tint) }
             px.fill(Int.random(in: -20..<w, using: &rng), y, Int(Float(Int.random(in: 16...60, using: &rng)) * (1.6 - far)),
                     y > ground - 12 ? 1 : Int.random(in: 1...3, using: &rng), mix(lit(tint, sunlight), horizons[w / 2], far * far * 0.32))
         }
@@ -2070,7 +2296,9 @@ final class PixelCity: SKScene, BatteryPaced {
             let y = ground - 2 - Int(pow(Float.random(in: 0..<1, using: &rng), 1.6) * Float(ground - 36))
             let x = Int.random(in: 0..<w, using: &rng), r = Float.random(in: 0..<1, using: &rng)
             guard y < ground - 18 || y > ground - 12 else { continue } // not on the road
-            if r < 0.45 {
+            if r < 0.45, let season, Self.chance(x, y, 3) < 0.55 {
+                drawFarTree(into: &px, season, x: x, y: y, light: sunlight)
+            } else if r < 0.45 {
                 px.fill(x, y, 3, 2, lit(rgb(40, 76, 56), sunlight))
                 px.fill(x + 1, y + 2, 1, 1, lit(rgb(40, 76, 56), sunlight))
             } else {
@@ -2089,6 +2317,11 @@ final class PixelCity: SKScene, BatteryPaced {
             let f = Float(x), bank = 9 + Int(5 * sin(f * 0.021 + 2) + 3 * sin(f * 0.068))
             let height = Int.random(in: 13...24, using: &rng), half = Int.random(in: 3...5, using: &rng)
             px.fill(x - half - 2, 0, half * 2 + 5, bank + 2, shady)
+            if let season, Self.chance(x, 0, 5) < 0.3 { // a broadleaf among the pines
+                drawTree(into: &px, season, x: x, foot: bank, cy: bank + half + 5, r: half + 2, seed: UInt64(x + 300), leaf: rgb(60, 102, 58))
+                x += Int.random(in: 4...7, using: &rng)
+                continue
+            }
             for row in 0..<height {
                 let reach = half * (height - row) / height + (row % 4 == 0 && row < height - 5 ? 1 : 0) // boughs step out every few rows
                 px.fill(x - reach, bank + row, reach, 1, fromRight ? shady : sunny)
