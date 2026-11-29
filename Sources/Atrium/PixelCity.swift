@@ -2083,9 +2083,7 @@ final class PixelCity: SKScene, BatteryPaced {
             let d = Phenology.day(date, latitude: latitude)
             (day, breaks, full) = (Float(d), Float(oak.breaks), Float(oak.full))
             (onset, peak, bare) = (Float(oak.onset), Float(oak.peak), Float(oak.bare))
-            // Where autumn comes late (south of about 36 degrees) the grass is still green at the year's end, which
-            // `greenness` forgets on 1 January: the early days of the year count as the end of the one before too.
-            green = Float(max(Phenology.greenness(day: d, oak), d <= 200 ? Phenology.greenness(day: d + 365, oak) : 0))
+            green = Float(Phenology.greenness(day: d, oak))
             let strung = Calendar.current.nextDate(after: date, matching: DateComponents(month: 11, day: 24, hour: 12),
                                                    matchingPolicy: .nextTime, direction: .backward)
             festive = strung.map { Float(date.timeIntervalSince($0) / 86400) } ?? 999

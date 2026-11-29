@@ -43,7 +43,9 @@ struct Phenology: Sendable, Equatable {
     /// ponytail: no droughts; a dry spell browns unwatered grass about every other summer at 42°N, which a few weeks
     /// of Open-Meteo rain and evaporation would show.
     static func greenness(day d: Double, _ c: Phenology) -> Double {
-        guard d > 200 else { return smoothstep(c.breaks - 24, c.breaks + 10, d) }
+        // Nearer the equator than about 36° autumn runs so late that the grass is still fading at New Year, so the
+        // year's first days count as the end of the one before too: without that it went from green to straw overnight.
+        guard d > 200 else { return max(smoothstep(c.breaks - 24, c.breaks + 10, d), 1 - smoothstep(c.bare + 2, c.bare + 30, d + 365)) }
         return (1 - 0.15 * smoothstep(190, 225, d) * (1 - smoothstep(250, 290, d))) * (1 - smoothstep(c.bare + 2, c.bare + 30, d))
     }
 }

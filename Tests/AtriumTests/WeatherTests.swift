@@ -49,6 +49,20 @@ import simd
     #expect(WeatherScene.photoClouds.filter(\.tower).count == 1)
 }
 
+/// The grass never changes colour overnight, New Year included: where autumn runs late (nearer the equator than
+/// about 36°) it is still fading on 31 December, and it went to straw at midnight. At 42° nothing has changed.
+@Test func grassTurnsOverNewYear() {
+    for latitude in [28.0, 30, 34, 36, 40, 42, 50] {
+        let oak = Phenology.whiteOak.moved(latitude: latitude, warmer: 0)
+        for step in 0..<(366 * 4) { // six hours at a time, round the year and across its end
+            let d = 1 + Double(step) / 4, next = d + 0.25 > 366 ? 1 : d + 0.25
+            #expect(abs(Phenology.greenness(day: next, oak) - Phenology.greenness(day: d, oak)) < 0.05, "\(latitude)°, day \(d)")
+        }
+    }
+    #expect(Phenology.greenness(day: 1, .whiteOak) == 0 && Phenology.greenness(day: 150, .whiteOak) == 1)
+    #expect(Phenology.greenness(day: 1, .whiteOak.moved(latitude: 30, warmer: 0)) > 0.5) // it was 0
+}
+
 /// The grass's year on Weather's hills: Fort Ord's own grass (linear R/G 0.75, B/G 0.29), multiplied by `grass`,
 /// comes out as dormant straw (R/G 1.30, B/G 0.58, 1.6 times as bright) and at its peak as green (R/G 0.70, B/G 0.30).
 @MainActor @Test func weatherGrassTurnsWithTheYear() {
