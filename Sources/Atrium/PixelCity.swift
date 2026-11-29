@@ -17,6 +17,7 @@ final class PixelCity: SKScene, BatteryPaced {
         case falcon9, falconHeavy, starship, sls, shuttle, saturnV, ariane, titan, atlas, redstone, soyuz, longMarch, h3, lvm3, previewTime, previewHour
         case vulcan, newGlenn, electron, ariane6, live, fleet
         case traffic
+        case neon
     }
     /// Pixel City's settings, each with the name the scene reads it by.
     nonisolated private static let cityKnobs: [(K, Knob)] = [
@@ -27,6 +28,7 @@ final class PixelCity: SKScene, BatteryPaced {
                                shownWhen: "city.shuffle")),
         (.looking, Knob(key: "city.looking", label: "Looking", range: 0...8, standard: 0, section: "City", format: .choice(["Toward the midday Sun", "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]))),
         (.traffic, Knob(key: "city.traffic", label: "Traffic", range: 0.25...3, standard: 1, section: "City", format: .times)),
+        (.neon, Knob(key: "city.neon", label: "Neon signs", range: 0...2, standard: 1, section: "Details", format: .choice(["Off", "Warm", "Magenta and cyan"]))),
         (.flightsDay, Knob(key: "city.flightsDay", label: "Flights by day", range: 0.25...3, standard: 1, section: "Airport", format: .times)),
         (.flightsNight, Knob(key: "city.flightsNight", label: "Flights at night", range: 0.25...3, standard: 0.7, section: "Airport", format: .times)),
         (.wind, Knob(key: "city.wind", label: "Land and take off into the real wind", range: 0...1, standard: 1, section: "Airport", format: .toggle)),
@@ -69,7 +71,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
     /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = []
+    nonisolated private static let unfinished: Set<K> = [.neon]
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
     /// rows (`knobs`) takes it once, as it is at launch.
     nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
@@ -1082,6 +1084,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// its daytime frame when uncovered and snap to night up to half a minute later.
     private func redraw() {
         redrawnAt = Date()
+        let skyGlow = readNeon() // Settings' Neon signs, and what they do to the night sky's glow
         if spaceport { (pace, following) = (knob(.launches), knob(.live) > 0.5) } // a change in Settings repaints, so it still shows at once
         else { busy = knob(.traffic) }
         let now = now
@@ -1134,7 +1137,7 @@ final class PixelCity: SKScene, BatteryPaced {
                 if night > 0 { // the city's own glow in the night sky, strongest over downtown
                     let u = Float(x) / Float(w) - downtown
                     let lift = night * exp(-t * 3) * (0.5 + 0.5 * exp(-u * u / 0.08))
-                    c = mix(c, rgb(104, 76, 112), (lift * 4.4 + 0.42 + d * 0.16).rounded(.down) / 8)
+                    c = mix(c, skyGlow.tint, (lift * skyGlow.gain + 0.42 + d * 0.16).rounded(.down) / 8)
                 }
                 if glow > 0 {
                     let gx = Float(x - sunSpot.x) / (90 * reach), gy = Float(y - sunSpot.y) / (40 * reach)
@@ -1220,6 +1223,7 @@ final class PixelCity: SKScene, BatteryPaced {
             for _ in 0..<420 where night > 0.15 {
                 px.plot(Int.random(in: 0..<w, using: &lamps), Int.random(in: 14..<ground, using: &lamps), rgb(255, 214, 150), min(1, night * 1.6) * 0.85)
             }
+            if neon > 0 { neonStreets(into: &px) }
         }
         for building in skyline {
             let haze = horizons[min(max(building.x + building.width / 2, 0), w - 1)] // the horizon behind it
@@ -1227,6 +1231,14 @@ final class PixelCity: SKScene, BatteryPaced {
             case .house, .cypress: drawHouse(building, into: &px)
             case .block: drawBlock(building, into: &px, zenith: top, horizon: haze)
             default: drawTower(building, into: &px, zenith: top, horizon: haze)
+            }
+            // A far building's signs as it is painted, so nearer ones hide them; the Overlook's likewise.
+            if neon > 0, building.kind == .block { neonBlock(building, into: &px, horizon: haze) }
+            if neon > 0, building.far, building.kind != .block { neonSigns(building, into: &px, zenith: top, horizon: haze) }
+        }
+        if neon > 0 { // the Waterfront's near row last, so their light falls on the walls either side
+            for building in skyline where !building.far && building.kind != .block {
+                neonSigns(building, into: &px, zenith: top, horizon: horizons[min(max(building.x + building.width / 2, 0), w - 1)])
             }
         }
         drawParks(into: &px)
@@ -1294,6 +1306,7 @@ final class PixelCity: SKScene, BatteryPaced {
             let away = (x: -99, y: -99), sunDisc = sun.elevation > -4 ? sunSpot : away, moonDisc = moon.elevation > -3 ? moonSpot : away
             glitter[2].vectorFloat4Value = [Float(sunDisc.x), Float(sunDisc.y), Float(moonDisc.x), Float(moonDisc.y)]
         }
+        neonPavement(into: &px)
         backdrop.texture = px.texture()
         mirrored.first?.textureValue = sky.texture
         mirrored.last?.textureValue = backdrop.texture
@@ -1431,6 +1444,7 @@ final class PixelCity: SKScene, BatteryPaced {
             px.fill(fx, y, width - s, height, front)
             px.fill(onRight ? x + width - s : x, y, s, height, flank)
             px.fill(x, y + height - 1, width, 1, edge)
+            if neon > 0, !b.far, b.kind != .haze { solid.append((x, y, width, height)) } // a wall a neon sign's light falls on
             return (fx, width - s)
         }
         /// One floor's windows from `x`: `count` of them `pitch` apart, each `width` by `rows`, lit in runs.
@@ -2141,6 +2155,308 @@ final class PixelCity: SKScene, BatteryPaced {
                 }
             }
             for dy in -2...2 { for dx in -2...3 where dx * dx + dy * dy <= 5 { px.plot(lx + 2 + dx, y0 + 35 + dy, warm, 0.25 * night) } }
+        }
+    }
+
+    // MARK: - Neon signs
+    // Settings' Neon signs (docs/pixel-city/neon.md): words standing on roofs, billboards, signs down walls and lit
+    // shop fronts on the Waterfront's buildings and the Overlook's, unlit by day, each coming on at its own moment
+    // through dusk and going off through dawn, with their light on the walls, roofs and pavement beside them. All of
+    // it is painted in the repaint, so the water mirrors it and a frame costs what it did. Nothing blinks.
+
+    /// Which colours the signs wear, as of this repaint: 0 for none (Settings has them off, or the city has no
+    /// building near enough to carry a sign), 1 warm, 2 magenta and cyan.
+    private var neon = 0
+    private typealias Box = (x: Int, y: Int, w: Int, h: Int)
+    private var solid: [Box] = [] // the Waterfront's near walls, which a sign's light falls on
+    private var pools: [(x: Int, w: Int, c: RGB, a: Float)] = [] // each lit shop's light on the pavement
+    private var wordTurn = [0, 0, 0], boardTurn = 0 // whose turn it is among the words and the billboards, so neighbours differ
+
+    /// Reads Settings' Neon signs for this repaint, and returns the colour and strength of the night sky's glow over
+    /// the city: its own mauve, pulled toward the signs' colours and a little stronger while they are offered.
+    private func readNeon() -> (tint: RGB, gain: Float) {
+        neon = [City.waterfront, .overlook].contains(city) ? Int(knob(.neon)) : 0
+        (solid, pools, wordTurn, boardTurn) = ([], [], [0, 0, 0], 0)
+        let own = rgb(104, 76, 112)
+        return neon == 0 ? (own, 4.4) : (mix(own, neon == 1 ? rgb(138, 80, 78) : rgb(132, 62, 136), 0.4), 4.6)
+    }
+
+    /// The signs' colours: one listed twice is picked twice as often. Warm is the windows' own family; the other is
+    /// magenta and cyan with a little violet.
+    private var neonColours: [RGB] {
+        neon == 1 ? [rgb(255, 180, 60), rgb(255, 72, 60), rgb(255, 128, 48), rgb(255, 180, 60), rgb(255, 72, 60), rgb(255, 180, 60), rgb(255, 128, 48), rgb(255, 72, 60)]
+            : [rgb(255, 70, 170), rgb(70, 225, 255), rgb(255, 70, 170), rgb(70, 225, 255), rgb(170, 110, 255)]
+    }
+
+    /// A letter or a mark of a sign: its bottom left, and its rows of bits from the top, as `figures` has them.
+    private typealias Glyph = (x: Int, y: Int, rows: [UInt8], wide: Int)
+    /// Marks of no alphabet, three by three, for the small signs down a wall.
+    private static let marks: [[UInt8]] = [[7, 5, 7], [5, 2, 5], [7, 2, 2], [4, 7, 1], [2, 5, 2], [7, 1, 7], [5, 7, 5], [6, 3, 6]]
+    /// Emblems of nobody's, five by five, for a sign high on a glass tower: a ring, a diamond, a peak and a saltire.
+    private static let emblems: [[UInt8]] = [[14, 17, 17, 17, 14], [4, 10, 17, 10, 4], [4, 4, 10, 10, 31], [17, 10, 4, 10, 17]]
+    /// Billboards' pictures, 18 by 8 and 13 by 7: a cup, an arrow, chevrons. `a` is the ground, `b` and `c` the picture.
+    private static let boards = [
+        ["aaaaaaaaaaaaaaaaaa", "aaaabaabaaaaaaaaaa", "aaaaabaabaaacccaaa", "aaabbbbbbbaaaaaaaa",
+         "aaabbbbbbbbaacccaa", "aaabbbbbbbbaaaaaaa", "aaaabbbbbaaaccccca", "aaaaaaaaaaaaaaaaaa"],
+        ["aaaaaaaaaaaaaaaaaa", "aaaaaaaaaaabaaaaaa", "aaaaaaaaaaabbaaaaa", "aacccaabbbbbbbaaaa",
+         "aacccaabbbbbbbaaaa", "aaaaaaaaaaabbaaaaa", "aaaaaaaaaaabaaaaaa", "aaaaaaaaaaaaaaaaaa"],
+        ["aaaaaaaaaaaaaaaaaa", "aabbaaaccaaabbaaaa", "aaabbaaaccaaabbaaa", "aaaabbaaaccaaabbaa",
+         "aaaabbaaaccaaabbaa", "aaabbaaaccaaabbaaa", "aabbaaaccaaabbaaaa", "aaaaaaaaaaaaaaaaaa"],
+    ]
+    private static let smallBoards = [
+        ["aaaaaaaaaaaaa", "aaabaabaaaaaa", "aaaabaabaaaaa", "aabbbbbbaccca", "aabbbbbbbaaaa", "aaabbbbbaccca", "aaaaaaaaaaaaa"],
+        ["aaaaaaaaaaaaa", "aaaaaaaabaaaa", "aaaaaaaabbaaa", "acabbbbbbbbaa", "aaaaaaaabbaaa", "aaaaaaaabaaaa", "aaaaaaaaaaaaa"],
+        ["aaaaaaaaaaaaa", "abbaaccaabbaa", "aabbaaccaabba", "aaabbaaccaabb", "aabbaaccaabba", "abbaaccaabbaa", "aaaaaaaaaaaaa"],
+    ]
+    /// Plain trades for the lettered signs, by length: a roof takes the longest kind that fits it. No brand, no real
+    /// business, and only letters the scene's lettering has (`figures`).
+    private static let signWords = [["HOTEL", "RADIO", "BOOKS", "GRILL", "DINER", "PHOTO", "PIZZA", "OPERA", "SUSHI", "TACOS", "MUSIC", "BREAD"],
+                                    ["OPEN", "CAFE", "CLUB", "DELI", "POOL", "SODA", "LOFT", "HATS", "MAPS"],
+                                    ["BAR", "EAT", "TEA", "SPA", "ART", "GYM", "PUB"]]
+
+    /// A sign's letter: the scene's own lettering (`figures`, the countdown board's), three pixels wide, but for an
+    /// N four wide, since the board's reads as a lower-case one where it has no figures beside it.
+    private func letter(_ ch: Character) -> (rows: [UInt8], wide: Int) { ch == "N" ? ([9, 13, 11, 9, 9], 4) : (figures[ch] ?? [0, 0, 0, 0, 0], 3) }
+
+    private func span(_ word: String) -> Int { word.reduce(-1) { $0 + letter($1).wide + 1 } }
+
+    /// Where each letter of a word goes: across from its bottom left, or stacked down a wall from its top. `tall`
+    /// stretches the letters from five rows to seven, as a roof sign's are.
+    private func letters(_ word: String, x: Int, y: Int, tall: Bool = false, down: Bool = false) -> [Glyph] {
+        var at = 0
+        return word.enumerated().map { i, ch in
+            let (five, wide) = letter(ch), rows = tall ? [0, 1, 1, 2, 3, 3, 4].map { five[$0] } : five
+            defer { at += wide + 1 }
+            return down ? (x, y + (word.count - 1 - i) * (rows.count + 1), rows, wide) : (x + at, y, rows, wide)
+        }
+    }
+
+    /// Paints a sign's tubes.
+    private func tubes(_ glyphs: [Glyph], into px: inout Pixels, _ c: RGB) {
+        for g in glyphs {
+            for (r, bits) in g.rows.enumerated() {
+                for i in 0..<g.wide where bits >> UInt8(g.wide - 1 - i) & 1 == 1 { px.plot(g.x + i, g.y + g.rows.count - 1 - r, c) }
+            }
+        }
+    }
+
+    /// A sign's light on what stands round it: within `reach` of the line from `a` to `b`, in two flat steps
+    /// dithered a little where they meet (dithered ellipses, the first try, were blue puddles). Only on the walls
+    /// of `clip`: on the Waterfront the near row's, since the far towers behind a sign are a long way from it.
+    private func wash(into px: inout Pixels, from a: SIMD2<Float>, to b: SIMD2<Float>, reach: Float, _ c: RGB, _ strength: Float, clip: [Box]) {
+        let k = strength / max(ambient.max(), 0.05) // paint here is its colour times `ambient`: this undoes that
+        let lo = pointwiseMin(a, b) - reach, hi = pointwiseMax(a, b) + reach, ab = b - a, length = max((ab * ab).sum(), 0.0001)
+        for box in clip {
+            let (x0, x1) = (max(box.x, Int(lo.x.rounded(.down))), min(box.x + box.w - 1, Int(hi.x)))
+            let (y0, y1) = (max(box.y, Int(lo.y.rounded(.down))), min(box.y + box.h - 1, Int(hi.y)))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            for py in y0...y1 {
+                for qx in x0...x1 {
+                    let p = SIMD2(Float(qx) + 0.5, Float(py) + 0.5), t = min(max(((p - a) * ab).sum() / length, 0), 1)
+                    let d = simd_distance(p, a + ab * t) / reach
+                    guard d < 1 else { continue }
+                    let step = min(2, ((1 - d) * 1.9 + 0.775 + bayer(qx, py) * 0.25).rounded(.down))
+                    if step > 0 { px.light(qx, py, c * (k * step / 2)) }
+                }
+            }
+        }
+    }
+
+    /// What a sign on a building with this seed is made of in this light: eight draws of its own, all made whatever
+    /// the hour, so nothing reshuffles; its two colours through `tone` (its building's haze); whether it has come on,
+    /// each at its own moment through dusk and off again through dawn; and its unlit tubes, steel and backing.
+    private func signLook(_ seed: UInt64, tone: (RGB) -> RGB) -> (r: [Float], c1: RGB, c2: RGB, on: Bool, dull: RGB, metal: RGB, backing: RGB) {
+        var rng = SeededRandom(state: seed ^ 0x51A7 ^ 0x9E37_79B9_7F4A_7C15) // the draw picked from eight for the Waterfront's skyline
+        let r: [Float] = (0..<8).map { _ in Float.random(in: 0..<1, using: &rng) }
+        let hues = neonColours, pick = Int(r[6] * Float(hues.count))
+        return (r, tone(hues[pick]), tone(hues[(pick + 1 + Int(r[7] * Float(hues.count - 1))) % hues.count]), night > 0.3 + 0.45 * r[5],
+                tone(lit(rgb(60, 58, 68), keyFront)), tone(mix(rgb(70, 70, 80), rgb(14, 14, 22), night)),
+                tone(mix(lit(rgb(92, 90, 104), keyFront), rgb(12, 11, 18), night)))
+    }
+
+    /// Letters standing on a roof on two posts: the longest kind of word that fits the `room`, each in its turn, so
+    /// neighbours differ (drawn at random, PIZZA came up five times). Their light falls down the wall under them.
+    private func roofWord(into px: inout Pixels, x0: Int, room: Int, y: Int, tall: Bool, colour: RGB, dull: RGB, metal: RGB, on: Bool, clip: [Box]) {
+        guard let kind = Self.signWords.firstIndex(where: { $0.contains { span($0) <= room } }) else { return }
+        let list = Self.signWords[kind]
+        while span(list[wordTurn[kind] % list.count]) > room { wordTurn[kind] += 1 }
+        let word = list[wordTurn[kind] % list.count], wide = span(word)
+        wordTurn[kind] += 1
+        let x = min(max(x0 + (room - wide) / 2, 1), w - wide - 1) // never off the screen's edge
+        if on { wash(into: &px, from: [Float(x), Float(y)], to: [Float(x + wide), Float(y)], reach: 6, colour, 0.5, clip: clip) }
+        px.fill(x + 1, y, 1, 2, metal)
+        px.fill(x + wide - 2, y, 1, 2, metal)
+        tubes(letters(word, x: x, y: y + 2, tall: tall), into: &px, on ? colour : dull)
+    }
+
+    /// A billboard on two posts with its bottom left at (x, y), 20 by 10 or 15 by 9: a picture and a word by turns,
+    /// each of those in its turn too. Lit from within after dark; by day a painted board in the front's light.
+    private func billboard(small: Bool, into px: inout Pixels, x: Int, y: Int, c1: RGB, c2: RGB, on: Bool, metal: RGB, tone: (RGB) -> RGB) {
+        let arts = small ? Self.smallBoards : Self.boards, n = boardTurn, (wide, tall) = (arts[0][0].count, arts[0].count)
+        let x = min(max(x, 0), w - wide - 2) // never off the screen's edge
+        let ink = (on ? [c1 * 0.24, c1, mix(c2, .one, 0.25)] : [lit(c1 * 0.4 + 0.2, keyFront), lit(c1 * 0.7 + 0.25, keyFront), lit(c2 * 0.6 + 0.3, keyFront)]).map(tone)
+        boardTurn += 1
+        var board = Pixels(wide, tall)
+        if n % 2 == 0 {
+            board = picture(arts[n / 2 % arts.count], ["a": ink[0], "b": ink[1], "c": ink[2]])
+        } else {
+            board.fill(0, 0, wide, tall, ink[0])
+            let word = (small ? ["PIE", "ICE", "TOY", "HAM"] : ["FILM", "SHOP", "BIKE", "SOUP"])[n / 2 % 4] // none of them a roof's
+            tubes(letters(word, x: (wide - span(word)) / 2, y: (tall - 5) / 2), into: &board, ink[1])
+        }
+        px.fill(x + wide / 4, y, 1, 2, metal)
+        px.fill(x + 1 + wide * 3 / 4, y, 1, 2, metal)
+        px.fill(x, y + 2, wide + 2, tall + 2, metal)
+        px.draw(board, x: x + 1, y: y + 3)
+    }
+
+    /// The signs on one of the Waterfront's buildings, by its kind, or on a far skyline's: a far building's as it is
+    /// painted, so nearer ones hide them; the near row's after every building, so their light falls on the walls
+    /// either side.
+    private func neonSigns(_ b: Building, into px: inout Pixels, zenith: RGB, horizon: RGB) {
+        guard b.kind != .haze else { return } // too far off to carry anything
+        let haze: Float = (b.far ? mix(0.42, 0.3, night) : 0) * farHaze, distance = mix(horizon, zenith, 0.3)
+        func tone(_ c: RGB) -> RGB { mix(c, distance, haze) }
+        let s = signLook(b.seed, tone: tone), r = s.r, (c1, c2, on) = (s.c1, s.c2, s.on)
+        func glow(_ c: RGB) -> RGB { on ? c : s.dull }
+        let base = ground, top = base + b.height, room = h - ground
+        let off = Float(b.x + b.width / 2) / Float(w) - 0.5, onRight = off < 0
+        let flank = min(b.far ? min(1 + Int(abs(off) * 4), 2) : min(1 + Int(abs(off) * 9), 5), b.width / 3)
+        let fx = onRight ? b.x : b.x + flank, fw = b.width - flank // the front wall, as `drawTower` has it
+
+        if b.far {
+            let own = [(x: b.x, y: base, w: b.width, h: b.height)]
+            if b.roof == .plain, b.kind != .deco, b.width >= 17, r[2] < 0.45 { // a billboard on its roof
+                let x = b.x + (b.width - 15) / 2
+                if on { wash(into: &px, from: [Float(x), Float(top)], to: [Float(x + 15), Float(top)], reach: 5, c1, 0.4, clip: own) }
+                billboard(small: true, into: &px, x: x, y: top, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
+            } else if r[0] < 0.22 { // a lit band under the roof line
+                let wide = min(b.width - (b.kind == .deco ? 10 : 4), 4 + Int(r[1] * 4)), x = b.x + (b.width - wide) / 2
+                guard wide >= 3 else { return }
+                if on { wash(into: &px, from: [Float(x), Float(top - 4)], to: [Float(x + wide), Float(top - 4)], reach: 4, c1, 0.35, clip: own) }
+                px.fill(x, top - 5, wide, 2, glow(c1))
+            }
+            return
+        }
+
+        switch b.kind {
+        case .brick:
+            if r[0] < 0.85 { // the shop: a lit sign in its window, a tube along its fascia, its colour on the pavement
+                if on { wash(into: &px, from: [Float(fx + 2), Float(base) + 8.5], to: [Float(fx + fw - 2), Float(base) + 8.5], reach: 4, c1, 0.45, clip: solid) }
+                px.fill(r[1] < 0.5 ? fx + 2 : fx + fw - 6, base + 2, 4, 2, glow(c1))
+                px.fill(fx + 2, base + 8, fw - 4, 1, glow(c1))
+                if on { pools.append((fx, fw, c1, 1)) }
+            }
+            if r[2] < 0.65, b.height >= 22 { // a sign down the wall, in marks of no alphabet
+                let n = min(4, (b.height - 14) / 4), tall = n * 4 + 1, x = onRight ? fx : fx + fw - 5, y = top - 4 - tall
+                let marks: [Glyph] = (0..<n).map { (x + 1, y + 1 + (n - 1 - $0) * 4, Self.marks[Int((b.seed >> (8 + 3 * UInt64($0))) % 8)], 3) }
+                if on { wash(into: &px, from: [Float(x) + 2.5, Float(y)], to: [Float(x) + 2.5, Float(y + tall)], reach: 7, c2, 0.6, clip: solid) }
+                px.fill(x, y, 5, tall, s.backing)
+                tubes(marks, into: &px, glow(c2))
+            }
+            if r[3] < 0.25, b.roof != .tank, b.roof != .setback {
+                roofWord(into: &px, x0: b.x + 1, room: b.width - 7, y: top, tall: false, colour: c1, dull: s.dull, metal: s.metal, on: on, clip: solid)
+            } else if r[3] > 0.7 { // or a billboard, in front of whatever stands on the roof
+                let x = b.x + (b.width - 15) / 2
+                if on { wash(into: &px, from: [Float(x), Float(top)], to: [Float(x + 15), Float(top)], reach: 6, mix(c2, c1, 0.25), 0.6, clip: solid) }
+                billboard(small: true, into: &px, x: x, y: top, c1: c2, c2: c1, on: on, metal: s.metal, tone: tone)
+            }
+        case .slab, .glass:
+            let mid = b.height < room * 9 / 20, slant = b.kind == .glass && b.roof == .tank
+            let y = top + (b.kind == .glass && b.roof == .setback ? 4 : 0) // on the plant room, where there is one
+            if mid, !slant, r[0] < 0.45 {
+                roofWord(into: &px, x0: b.x + 1, room: b.width - 2, y: y, tall: true, colour: c1, dull: s.dull, metal: s.metal, on: on, clip: solid)
+            } else if mid, !slant, b.width >= 22, r[1] < 0.5 {
+                let x = b.x + (b.width - 20) / 2
+                if on { wash(into: &px, from: [Float(x), Float(y)], to: [Float(x + 20), Float(y)], reach: 7, mix(c1, c2, 0.25), 0.6, clip: solid) }
+                billboard(small: false, into: &px, x: x, y: y, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
+            }
+            if b.kind == .glass, b.height > 30, r[2] < 0.4 { // an emblem high on the glass
+                let x = fx + (fw - 7) / 2, y = top - 11
+                if on { wash(into: &px, from: [Float(x) + 3.5, Float(y) + 3.5], to: [Float(x) + 3.5, Float(y) + 3.5], reach: 8, c2, 0.5, clip: solid) }
+                px.fill(x, y, 7, 7, s.backing)
+                tubes([(x + 1, y + 1, Self.emblems[Int(r[4] * 4)], 5)], into: &px, glow(c2))
+            }
+            if b.kind == .glass, r[7] < 0.5 { // a tube over the lobby
+                px.fill(fx + 2, base + 6, fw - 4, 1, glow(c2))
+                if on { pools.append((fx, fw, c2, 0.5)) }
+            }
+        case .deco:
+            let tiers: [Float] = b.width >= 21 ? [0.58, 0.26, 0.16] : b.width >= 15 ? [0.68, 0.32] : [1] // as `drawTower` steps them
+            let first = tiers.count == 1 ? b.height : Int(Float(b.height) * tiers[0])
+            let fit = ["HOTEL", "CLUB", "CAFE", "BAR"].filter { $0.count * 6 + 1 <= first - 11 }.prefix(2)
+            if b.roof != .antenna, !fit.isEmpty, r[2] < 0.6 { // a word down the stone, by the corner; never on the landmark
+                let word = fit[Int(r[4] * Float(fit.count))], tall = word.count * 6 + 1, x = onRight ? fx + 1 : fx + fw - 6, y = base + first - 2 - tall
+                if on { wash(into: &px, from: [Float(x) + 2.5, Float(y)], to: [Float(x) + 2.5, Float(y + tall)], reach: 6, c1, 0.5, clip: solid) }
+                px.fill(x, y, 5, tall, s.backing)
+                tubes(letters(word, x: x + 1, y: y + 1, down: true), into: &px, glow(c1))
+            }
+        default: break
+        }
+    }
+
+    /// The signs on one of the Overlook's buildings: a billboard on its roof facing us, with its light on the roof
+    /// in front of it, or letters on its parapet with theirs down the wall; a sign down the wall; on the far bands a
+    /// dash of colour. And the street's own coloured light up the foot of its wall.
+    private func neonBlock(_ b: Building, into px: inout Pixels, horizon: RGB) {
+        let base = b.base ?? ground, top = base + b.height, depth = b.pitch, haze = Float(base) / Float(ground) * 0.5
+        func tone(_ c: RGB) -> RGB { mix(c, horizon, haze) }
+        let s = signLook(b.seed, tone: tone), r = s.r, (c1, c2, on) = (s.c1, s.c2, s.on)
+        func glow(_ c: RGB) -> RGB { on ? c : s.dull }
+        let wall = [(x: b.x, y: base, w: b.width, h: b.height)], roof = [(x: b.x, y: top, w: b.width, h: depth)]
+        if night > 0.4, b.width >= 14 { // the street's signs light the foot of the wall: one colour a stretch of street
+            let hues = neonColours, street = tone(hues[(b.x / 48 + base / 9) % hues.count])
+            wash(into: &px, from: [Float(b.x), Float(base)], to: [Float(b.x + b.width), Float(base)], reach: 6, street, 0.4, clip: wall)
+        }
+        guard b.roof != .antenna else { return } // a steaming stack has the roof
+        if b.width < 14 { // far off: a dash of colour on the roof's edge
+            if r[4] < 0.15 { px.fill(b.x + 1 + Int(r[1] * Float(max(b.width - 5, 1))), top, min(3, b.width - 2), 1, glow(c1)) }
+            return
+        }
+        if depth >= 9, b.width >= 24, r[0] < 0.3 { // a billboard, its light on the roof in front of it
+            let x = b.x + 2 + Int(r[1] * Float(b.width - 23)), y = top + depth / 2 - 1
+            if on { wash(into: &px, from: [Float(x + 2), Float(y) + 2], to: [Float(x + 20), Float(y) + 2], reach: Float(depth) / 2 + 2, mix(c1, c2, 0.25), 0.7, clip: roof) }
+            billboard(small: false, into: &px, x: x, y: y, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
+        } else if depth >= 7, b.width >= 17, b.width < 24, r[0] < 0.2 {
+            let x = b.x + 1 + Int(r[1] * Float(b.width - 17)), y = top + depth / 2 - 1
+            if on { wash(into: &px, from: [Float(x + 2), Float(y) + 2], to: [Float(x + 15), Float(y) + 2], reach: Float(depth) / 2 + 2, mix(c1, c2, 0.25), 0.7, clip: roof) }
+            billboard(small: true, into: &px, x: x, y: y, c1: c1, c2: c2, on: on, metal: s.metal, tone: tone)
+        } else if depth >= 5, r[2] < 0.25 { // letters standing on the parapet
+            roofWord(into: &px, x0: b.x + 1, room: b.width - 2, y: top, tall: b.width >= 22, colour: c1, dull: s.dull, metal: s.metal, on: on, clip: wall)
+        }
+        if b.height >= 18, b.floor >= 3, r[4] < 0.3 { // a sign down the wall
+            let n = min(5, (b.height - 6) / 4), tall = n * 4 + 1, onRight = b.x + b.width / 2 < w / 2, side = min(1 + b.width / 12, 4)
+            let x = onRight ? b.x + 1 : b.x + b.width - 6 - (onRight ? side : 0), y = top - 2 - tall
+            let marks: [Glyph] = (0..<n).map { (x + 1, y + 1 + (n - 1 - $0) * 4, Self.marks[Int((b.seed >> (8 + 3 * UInt64($0))) % 8)], 3) }
+            if on { wash(into: &px, from: [Float(x) + 2.5, Float(y)], to: [Float(x) + 2.5, Float(y + tall)], reach: 7, c2, 0.6, clip: wall) }
+            px.fill(x, y, 5, tall, s.backing)
+            tubes(marks, into: &px, glow(c2))
+        }
+    }
+
+    /// Coloured light in the Overlook's streets, wherever no building hides it, smaller the farther off: one pool to
+    /// about 620 pixels of ground, so a finer canvas has as many to the eye.
+    private func neonStreets(into px: inout Pixels) {
+        guard night > 0.3 else { return }
+        var rng = SeededRandom(state: 505)
+        let hues = neonColours, strength = min(1, night * 1.6)
+        for _ in 0..<w * ground / 620 {
+            let x = Int.random(in: 0..<w, using: &rng), y = Int.random(in: 14..<ground, using: &rng), c = hues[Int(rng.next() % UInt64(hues.count))]
+            let far = Float(y) / Float(ground), rx = mix(7, 2.5, far), ry = mix(3.5, 1.5, far)
+            for dy in -4...4 {
+                for dx in -8...8 {
+                    let d = (Float(dx) / rx) * (Float(dx) / rx) + (Float(dy) / ry) * (Float(dy) / ry)
+                    if d <= 1 { px.plot(x + dx, y + dy, c, (d < 0.35 ? 0.34 : 0.18) * strength * (1 - far * 0.4)) }
+                }
+            }
+        }
+    }
+
+    /// Each lit shop's colour on the Waterfront's pavement in front of it, in two flat steps.
+    private func neonPavement(into px: inout Pixels) {
+        for pool in pools {
+            px.fill(pool.x + 1, streetBase + 23, pool.w - 2, 3, pool.c, 0.2 * pool.a)
+            px.fill(pool.x + 3, streetBase + 21, pool.w - 6, 2, pool.c, 0.1 * pool.a)
         }
     }
 
@@ -4256,6 +4572,7 @@ private let figures: [Character: [UInt8]] = [
     "A": [2, 5, 7, 5, 5], "C": [3, 4, 4, 4, 3], "D": [6, 5, 5, 5, 6], "E": [7, 4, 6, 4, 7], "F": [7, 4, 6, 4, 4], "H": [5, 5, 7, 5, 5],
     "I": [7, 2, 2, 2, 7], "L": [4, 4, 4, 4, 7], "N": [6, 5, 5, 5, 5], "O": [7, 5, 5, 5, 7], "R": [6, 5, 6, 5, 5], "S": [3, 4, 2, 1, 6],
     "U": [5, 5, 5, 5, 7], "V": [5, 5, 5, 5, 2], "Y": [5, 5, 2, 2, 2], "Z": [7, 1, 2, 4, 7], "M": [5, 7, 7, 5, 5], "P": [6, 5, 6, 4, 4], "G": [3, 4, 5, 5, 7], "B": [6, 5, 6, 5, 6],
+    "K": [5, 5, 6, 5, 5], // for the neon signs' BOOKS
 ]
 
 // The people on the Spaceport's bank, in silhouette, and the crown of its palm.
@@ -4512,6 +4829,14 @@ struct Pixels {
 
     /// How solid the pixel at (`x`, `y`) is: 0 where nothing is painted, and off the canvas.
     func alpha(_ x: Int, _ y: Int) -> Float { x >= 0 && y >= floor && x < w && y - floor < h ? rgba[(y - floor) * w + x].w : 0 }
+
+    /// Light of this colour falling on whatever is painted here (a neon sign's): it brightens the paint by its own
+    /// colour, does nothing where the sky shows, and leaves a window with its lamp on its own colour.
+    mutating func light(_ x: Int, _ y: Int, _ c: RGB) {
+        guard x >= 0, y >= 0, x < w, y < h, rgba[y * w + x].w > 0 else { return }
+        let p = rgba[y * w + x], paint = RGB(p.x, p.y, p.z), dim = 1 - smoothstep(0.25, 0.6, paint.max())
+        rgba[y * w + x] = SIMD4(pointwiseMin(paint + pointwiseMin(paint, RGB(repeating: 0.3)) * c * dim, .one), p.w)
+    }
 
     /// Paints another canvas onto this one with its bottom left at (`x`, `y`), mirrored left to right if `flipped`.
     mutating func draw(_ other: Pixels, x: Int, y: Int, flipped: Bool = false) {
