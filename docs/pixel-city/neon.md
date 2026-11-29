@@ -23,7 +23,7 @@ Everything is painted into the city's canvas in the repaint (`redraw`, every 30 
 
 - **Which cities** (`readNeon`): the Waterfront and the Overlook, the two with buildings near enough to carry a sign. Where each city stands:
   - **Waterfront:** signs on the near row by kind of building (below), billboards and lit bands on the far row, the shops' colour on the pavement.
-  - **Overlook:** billboards and words on the roofs, signs down the walls, dashes of colour on the far bands, coloured light in the streets and up the foot of the walls; a lit band or a small billboard here and there on the far skyline.
+  - **Overlook:** billboards and words on the roofs, signs down the walls, dashes of colour on the far bands, coloured light in the streets and up the foot of the two near bands' walls; a lit band or a small billboard here and there on the far skyline.
   - **Foothills, the Long Bridge, the Airport:** nothing. Their cities are far-off bands 8 to 16 pixels a building, through a third to four fifths of the haze: a sign there is two or three pixels of colour, which reads as a stray pixel. The mock-up's report thought lit bands possible; left out rather than shipped rough.
   - **Hillside Town:** nothing. A Mediterranean town of tiled houses has no place for it.
 - **What a building carries** (`neonSigns`, the Waterfront; `neonBlock`, the Overlook), by eight draws of its own from its seed (`signLook`), all made whatever the hour so nothing reshuffles at a repaint:
@@ -41,15 +41,16 @@ Everything is painted into the city's canvas in the repaint (`redraw`, every 30 
 - **The size of the canvas:** every measure comes from the layout (`ground`, `streetBase`, a building's own box), and the Overlook's pools of street light are one to 620 pixels of ground, so a finer canvas has as many to the eye.
 
 ## The build so far
-1. **The signs, both palettes, both cities, hidden** (this commit): ported from the trial code at its fuller level, without its other levels, its mixed palette, its halo and its two kinds of blink.
+1. **The signs, both palettes, both cities, hidden**: ported from the trial code at its fuller level, without its other levels, its mixed palette, its halo and its two kinds of blink.
+2. **The repaint trimmed:** see Cost.
 
 ## Settings
 - **Neon signs** (`city.neon`, section Details, a menu stored as the index): 0 Off, the city exactly as it was before the setting; 1 Warm, the standard value; 2 Magenta and cyan. Shown whatever the city, as the Airport's rows are: it acts in two cities, and a row can be tied to one pick of the City menu, not two.
 
 ## Cost
 The debug build with `-O`, 2x, 1512 × 982, other builders' runs beside it, so differences under 0.1 ms are noise.
-- **A frame:** unchanged, since nothing is added to the scene's nodes: 0.42–0.48 ms of CPU with the signs on or off in both cities.
-- **The repaint,** the median of 21 at 21:00: the Waterfront 3.8 ms off and 3.7–4.0 on; the Overlook 3.6 off and 3.8 on. The mock-up's Overlook went from 3.3 to 4.5–5.0: what was trimmed is `wash`, which now walks only the pixels of the walls it may light (the trial walked the light's whole box and asked of every pixel which wall it was on), and the street's light up the foot of a wall, now left off the two far bands, where a wall is 3 to 14 rows tall.
+- **A frame:** unchanged, since nothing is added to the scene's nodes: 0.41–0.53 ms of CPU with the signs on or off in both cities, in the same runs.
+- **The repaint,** the median of 21, two runs of each, other builders' runs beside them: at 21:00 the Waterfront 3.4–3.6 ms off and 3.7–3.8 with either palette; the Overlook 3.35–3.5 off and 3.5–3.8 on. At 13:00, when nothing is lit, 3.1–3.2 either way on the Waterfront and 3.0–3.1 on the Overlook. So 0.1 to 0.3 ms at night, where the mock-up's Overlook went from 3.3 to 4.5–5.0. What was trimmed: `wash` walks only the pixels of the walls it may light (the trial walked the light's whole box and asked of every pixel which wall it was on); the street's light up the foot of a wall is for the two near bands only, since a far band's wall is 3 to 24 rows and mostly behind a nearer roof; and the palette is made once a repaint, not once a building.
 - **With the setting off** the repaint runs the code it ran: one read of the setting, and a sky glow from two constants held in a local.
 
 ## Checking it

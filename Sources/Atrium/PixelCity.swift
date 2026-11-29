@@ -2167,6 +2167,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// Which colours the signs wear, as of this repaint: 0 for none (Settings has them off, or the city has no
     /// building near enough to carry a sign), 1 warm, 2 magenta and cyan.
     private var neon = 0
+    private var hues: [RGB] = [] // the signs' colours, as of this repaint
     private typealias Box = (x: Int, y: Int, w: Int, h: Int)
     private var solid: [Box] = [] // the Waterfront's near walls, which a sign's light falls on
     private var pools: [(x: Int, w: Int, c: RGB, a: Float)] = [] // each lit shop's light on the pavement
@@ -2176,7 +2177,7 @@ final class PixelCity: SKScene, BatteryPaced {
     /// the city: its own mauve, pulled toward the signs' colours and a little stronger while they are offered.
     private func readNeon() -> (tint: RGB, gain: Float) {
         neon = [City.waterfront, .overlook].contains(city) ? Int(knob(.neon)) : 0
-        (solid, pools, wordTurn, boardTurn) = ([], [], [0, 0, 0], 0)
+        (solid, pools, wordTurn, boardTurn, hues) = ([], [], [0, 0, 0], 0, neonColours)
         let own = rgb(104, 76, 112)
         return neon == 0 ? (own, 4.4) : (mix(own, neon == 1 ? rgb(138, 80, 78) : rgb(132, 62, 136), 0.4), 4.6)
     }
@@ -2268,7 +2269,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func signLook(_ seed: UInt64, tone: (RGB) -> RGB) -> (r: [Float], c1: RGB, c2: RGB, on: Bool, dull: RGB, metal: RGB, backing: RGB) {
         var rng = SeededRandom(state: seed ^ 0x51A7 ^ 0x9E37_79B9_7F4A_7C15) // the draw picked from eight for the Waterfront's skyline
         let r: [Float] = (0..<8).map { _ in Float.random(in: 0..<1, using: &rng) }
-        let hues = neonColours, pick = Int(r[6] * Float(hues.count))
+        let pick = Int(r[6] * Float(hues.count))
         return (r, tone(hues[pick]), tone(hues[(pick + 1 + Int(r[7] * Float(hues.count - 1))) % hues.count]), night > 0.3 + 0.45 * r[5],
                 tone(lit(rgb(60, 58, 68), keyFront)), tone(mix(rgb(70, 70, 80), rgb(14, 14, 22), night)),
                 tone(mix(lit(rgb(92, 90, 104), keyFront), rgb(12, 11, 18), night)))
@@ -2404,8 +2405,8 @@ final class PixelCity: SKScene, BatteryPaced {
         let s = signLook(b.seed, tone: tone), r = s.r, (c1, c2, on) = (s.c1, s.c2, s.on)
         func glow(_ c: RGB) -> RGB { on ? c : s.dull }
         let wall = [(x: b.x, y: base, w: b.width, h: b.height)], roof = [(x: b.x, y: top, w: b.width, h: depth)]
-        if night > 0.4, b.width >= 14 { // the street's signs light the foot of the wall: one colour a stretch of street
-            let hues = neonColours, street = tone(hues[(b.x / 48 + base / 9) % hues.count])
+        if night > 0.4, !b.far { // the street's signs light the foot of a near wall: one colour a stretch of street
+            let street = tone(hues[(b.x / 48 + base / 9) % hues.count])
             wash(into: &px, from: [Float(b.x), Float(base)], to: [Float(b.x + b.width), Float(base)], reach: 6, street, 0.4, clip: wall)
         }
         guard b.roof != .antenna else { return } // a steaming stack has the roof
@@ -2439,7 +2440,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func neonStreets(into px: inout Pixels) {
         guard night > 0.3 else { return }
         var rng = SeededRandom(state: 505)
-        let hues = neonColours, strength = min(1, night * 1.6)
+        let strength = min(1, night * 1.6)
         for _ in 0..<w * ground / 620 {
             let x = Int.random(in: 0..<w, using: &rng), y = Int.random(in: 14..<ground, using: &rng), c = hues[Int(rng.next() % UInt64(hues.count))]
             let far = Float(y) / Float(ground), rx = mix(7, 2.5, far), ry = mix(3.5, 1.5, far)
