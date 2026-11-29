@@ -1039,7 +1039,9 @@ final class PixelCity: SKScene, BatteryPaced {
             float under = u_place0.y - p.y;
             float trail = step(-3.0, astern) * step(-0.5, under) * step(under, 1.5) * max(0.0, 1.0 - max(astern, 0.0) / (abs(u_place0.z) * (0.66 - 0.3 * under)));
             float foam = step(0.85 - trail, fract(sin(floor((p.x + shift) / 2.0) * 12.9898 + p.y * 78.233) * 43758.5453));
-            c = mix(c, u_foam, foam * ceil(trail * 3.0) * 0.2); // three flat steps, as pixel art fades
+            // In three flat steps, as pixel art fades; and always paler than the water it lies on, which at dusk mirrors
+            // a sky brighter than anything the ground's light falls on.
+            c = mix(c, max(u_foam, c + 0.2), foam * ceil(trail * 3.0) * 0.2);
         """
         let things = (0..<things).reversed().map { i in // the traffic's strip first, so what stands in front of it covers it
             "vec2 q\(i) = vec2((p.x + shift + 0.5 - u_place\(i).x) / u_place\(i).z, (floor((u_place\(i).y - 1.0 - p.y) * squash) + 0.5) / u_place\(i).w);"
