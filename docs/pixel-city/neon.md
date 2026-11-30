@@ -4,7 +4,7 @@ Signs on the buildings of [Pixel City](../pixel-city.md): words standing on roof
 
 - **Files:** `Sources/Atrium/PixelCity.swift`, the section `// MARK: - Neon signs` and its hooks in `redraw` and `drawTower`; `Tests/AtriumTests/PixelCityNeonTests.swift`.
 - **Mock-ups:** `mockups-2026-11-28/neon/` (five sheets and the mock-up agent's report). The trial code is on the branch `mock-neon`, never merged.
-- **Hidden until Dave says:** the setting is in `PixelCity.unfinished`, so it reads 0 and Settings doesn't list it unless the `unfinished` default is set (`defaults write com.dtanquary.atrium unfinished -bool true`, then relaunch).
+- **Unhidden on 2026-11-30** (0.141.0), on Dave's "unhide them all and proceed": Neon signs is a row on Settings' page, at Warm for everyone until they pick another. It was built hidden, behind a set of settings that read 0 unless the `unfinished` default was set (`PixelCity.unfinished`, gone now); As before, under Checking it, is how it was proven then that the hidden setting left the city alone.
 
 ## Dave's decisions
 From `docs/pixel-city.md`, his choice from the mock-ups (2026-11-28, evening):
@@ -12,7 +12,7 @@ From `docs/pixel-city.md`, his choice from the mock-ups (2026-11-28, evening):
 > **Neon signs:** "yes add them but allow them to be disabled via settings, again go with your own suggestions and recommendations for the settings". Asked which way the switch stands for someone who has never touched it, he picked "On, with a switch to turn off" (the recommendation had been off). Chosen for him: the warm palette is the one a new city wears, since it sits in the windows' own colour family, with magenta and cyan the other pick.
 
 What that settles:
-- **One setting, a menu:** Off, Warm, Magenta and cyan. Warm is the standard value, so a city that has never been touched wears warm signs once this is unhidden.
+- **One setting, a menu:** Off, Warm, Magenta and cyan. Warm is the standard value, so a city that has never been touched wears warm signs (from 0.141.0, when it was unhidden).
 - **How much:** the fuller level (sheet 1, tile C). Not the restrained one, which "barely changes the picture", nor the fullest, whose floodlit crown "competes with the windows".
 - **Colours:** warm is amber, red and orange (sheet 2, tile C); the other is magenta and cyan with a little violet (sheet 2, tile B). Not the mixed palette.
 - **No motion** but the signs coming on through dusk: a sign that spelled itself out was "a metronome behind someone's work" (sheet 4, tile F).
@@ -50,9 +50,11 @@ Looked at on 2026-11-28, once main's three other looks were merged in ([seasons.
 - **Fine:** the Waterfront is another draw of the skyline, with other signs in other places, and carries about as many as Standard's. The Overlook has some three times the roofs on the same screen, in nine bands, and a sign to the same share of them was 35 signs for 12: at Fine a third of the share carry one (`few` in `neonBlock`), about 17, with no word twice. The street's pools are counted by the canvas.
 
 ## The build so far
+All of it was built hidden; step 4 is the unhiding.
 1. **The signs, both palettes, both cities, hidden**: ported from the trial code at its fuller level, without its other levels, its mixed palette, its halo and its two kinds of blink.
 2. **The repaint trimmed:** see Cost.
 3. **Merged with the seasons, the pixel size and the weather:** a far sign goes in before its building's weather; the Overlook's signs are thinned to a third at Fine.
+4. **Unhidden** (2026-11-30, 0.141.0), with the other looks of 2026-11-28.
 
 ## Settings
 - **Neon signs** (`city.neon`, section Details, a menu stored as the index): 0 Off, the city exactly as it was before the setting; 1 Warm, the standard value; 2 Magenta and cyan. Shown whatever the city, as the Airport's rows are: it acts in two cities, and a row can be tied to one pick of the City menu, not two.
@@ -65,11 +67,11 @@ The debug build with `-O`, 2x, 1512 × 982, other builders' runs beside it, so d
 - **With the setting off** the repaint runs the code it ran: one read of the setting, and a sky glow from two constants held in a local.
 
 ## Checking it
-- `./test.sh PixelCity -Xswiftc -O` runs `PixelCityNeonTests.swift` with the rest: hidden without `unfinished` (Settings' rows as before, and a stored pick paints nothing); each palette paints its own city and sky by night and unlit signs by day; nothing in the other four cities or at Pixel Spaceport; every shape of screen lays out and paints.
-- **A picture:** `SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="unfinished=1,city.neon=1,city.place=0,city.previewTime=1,city.previewHour=21" ./test.sh --filter everySceneRenders`. `city.neon` 1 is warm and 2 magenta and cyan; `city.place` 0 is the Waterfront and 4 the Overlook; the hour pins the light, and the date is today's (the Sun sets at 16:35 on 28 November at the fallback location). The signs are the same at every repaint and on every display: they follow the skyline's seed.
-- **Settings' page:** `SNAPSHOT_DEFAULTS="unfinished=1,city.place=0" SETTINGS_SHOT="Pixel City" ./test.sh --filter settingsWindow` captures it: a Details section under City with Neon signs at Warm, and the signs in the page's live picture.
+- `./test.sh PixelCity -Xswiftc -O` runs `PixelCityNeonTests.swift` with the rest. `pixelCityNeonPaintsItsSigns`: Off and the two palettes are three cities under three skies by night, and by day a city with unlit signs and one without under the same sky. `pixelCityNeonKeepsToItsCities`: in the other four cities the picture with the signs picked is the one with them off, by day and by night. `pixelCityNeonFitsEveryScreen`: every shape of screen lays out and paints, with signs on it. The night comparisons store `city.life` 0, the tests' seam that holds the single windows still ([life.md](life.md)). In `PixelCityTests.swift`, `pixelCityListsItsSettings` has the row in its place on Settings' page and `pixelSpaceportIgnoresTheCitysSettings` that the Spaceport paints the same with Magenta and cyan stored. Cut at the unhiding: `pixelCityNeonIsHiddenUnfinished` (Settings' ten rows of before, and a stored pick painting nothing without the switch).
+- **A picture:** `SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="city.neon=1,city.place=0,city.previewTime=1,city.previewHour=21" ./test.sh --filter everySceneRenders`. `city.neon` 1 is warm and 2 magenta and cyan; `city.place` 0 is the Waterfront and 4 the Overlook; the hour pins the light, and the date is today's (the Sun sets at 16:35 on 28 November at the fallback location). The signs are the same at every repaint and on every display: they follow the skyline's seed.
+- **Settings' page:** `SNAPSHOT_DEFAULTS="city.place=0" SETTINGS_SHOT="Pixel City" ./test.sh --filter settingsWindow` captures it: a Details section under City with Neon signs at Warm, and the signs in the page's live picture.
 - **Looked at on 2026-11-28** (1512 × 982 unless said): both cities at 21:00 in both palettes beside Off; the Waterfront at 15:00, 16:36, 16:48 and 17:00 for the unlit signs and the coming on; in the warm palette, both cities at 21:00 on 3440 × 1440 and 1080 × 1920, and the Waterfront at 15:00 on the last; the Overlook at 15:00, unlit, and at 16:48, with about half its signs on. Nothing here moves, so there are no strips of frames.
-- **As before:** on 2026-11-28 the sky's and the city's paintings, the clouds' pictures and the water's shader were hashed for 79 looks (six cities at eight hours, the Waterfront and the Overlook on four more shapes of screen, Pixel Spaceport at eight hours) on untouched main and on this branch without `unfinished`, with nothing stored and with `city.neon=2` stored: the same in all 79.
+- **As before** (history: the setting was hidden then): on 2026-11-28 the sky's and the city's paintings, the clouds' pictures and the water's shader were hashed for 79 looks (six cities at eight hours, the Waterfront and the Overlook on four more shapes of screen, Pixel Spaceport at eight hours) on untouched main and on this branch without `unfinished`, with nothing stored and with `city.neon=2` stored: the same in all 79.
 
 ## Shortcuts
 - **Where the signs go follows the skyline's draw,** which changes with the screen's width. On a narrow canvas (a portrait display, 135 pixels across) the Waterfront has two or three buildings and may carry one emblem and no word. On a very wide one the Overlook has a dozen billboards, and each of the three pictures comes round twice or more.
@@ -79,6 +81,6 @@ The debug build with `-O`, 2x, 1512 × 982, other builders' runs beside it, so d
 - **The Overlook at Fine carries a third of the share,** a number tied to its nine bands there: another pixel size would want its own.
 
 ## Still open
-- Dave hasn't seen it built: the amount, the warm palette as the standard, and whether the sky's glow should follow the signs.
+- Dave unhid it without having said what he makes of the amount, the warm palette as the standard, or the sky's glow following the signs.
 - Signs that go off after closing time; lit bands on the far skylines of Foothills, the Long Bridge and the Airport, if they can be made to read.
 - A flicker on one letter, rarely (sheet 4, tile E), which the mock-up's report allowed and Dave wasn't asked about.

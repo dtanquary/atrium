@@ -4,11 +4,8 @@ import Testing
 
 // Pixel City's weather (docs/pixel-city/weather.md): `./test.sh PixelCity` runs these with the city's other tests.
 
-/// Runs `body` with these settings, and puts them back. `PixelCity.knobs` is read first: Settings' list of rows is
-/// made once, from the `unfinished` switch as it stands then, and a test that sets the switch must not be what
-/// decides it.
+/// Runs `body` with these settings, and puts them back.
 @MainActor private func with<T>(_ settings: [String: Double], _ body: () throws -> T) rethrows -> T {
-    _ = PixelCity.knobs
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
     for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
     return try body()
@@ -23,29 +20,18 @@ import Testing
 private let screen = CGSize(width: 800, height: 500) // Foothills' valley floor needs more than 100 rows
 private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
 
-/// While the weather is hidden as unfinished, a saved pick does nothing: Settings doesn't list the row, the scene
-/// reads Clear skies, paints what it paints with no pick at all, and adds no rain. And shown or hidden, Clear skies
-/// is the city as it was, with its eleven clouds, and Pixel Spaceport has no weather whatever is picked.
-@MainActor @Test func pixelCityWeatherIsHiddenUnfinished() {
-    if !UserDefaults.standard.bool(forKey: "unfinished") { // unhide: with the weather out of `unfinished`, this half goes
-        #expect(PixelCity.shipped.map(\.key).filter { $0.hasPrefix("city.weather") }.isEmpty) // `knobs` is made once, by whichever test asked first
-        let (plain, sprites) = with(noon) {
+/// Clear skies, the standard pick, is the city with no weather in it: nothing for the scene to ease toward, no rain
+/// and no snow falling, and its eleven clouds. With nothing stored it is the same. And Pixel Spaceport has no
+/// weather whatever is picked.
+@MainActor @Test func pixelCityClearSkiesHaveNoWeather() {
+    for settings in [noon, noon.merging(["city.weather": 0]) { $1 }] {
+        with(settings) {
             let scene = PixelCity(size: screen)
-            return (paintings(scene), scene.children.first?.children.count)
+            #expect(scene.elements == nil && !scene.rainFalling && !scene.snowFalling && scene.cloudsShowing == 11)
         }
-        with(noon.merging(["city.weather": 4]) { $1 }) {
-            let scene = PixelCity(size: screen)
-            #expect(scene.elements == nil && !scene.rainFalling && scene.cloudsShowing == 11)
-            #expect(scene.children.first?.children.count == sprites) // nothing added to the canvas
-            #expect(paintings(scene) == plain && plain.count == 2)
-        }
-    }
-    with(noon.merging(["unfinished": 1, "city.weather": 0]) { $1 }) {
-        let scene = PixelCity(size: screen)
-        #expect(scene.elements == nil && !scene.rainFalling && !scene.snowFalling && scene.cloudsShowing == 11)
     }
     let pad = with(["spaceport.previewTime": 1, "spaceport.previewHour": 12.5]) { paintings(PixelCity(size: screen, spaceport: true)) }
-    with(["spaceport.previewTime": 1, "spaceport.previewHour": 12.5, "unfinished": 1, "city.weather": 5]) {
+    with(["spaceport.previewTime": 1, "spaceport.previewHour": 12.5, "city.weather": 5]) {
         let scene = PixelCity(size: screen, spaceport: true)
         #expect(scene.elements == nil && !scene.snowFalling && paintings(scene) == pad)
     }
@@ -55,7 +41,7 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
 /// on a wet street, snow falling and lying, each a different picture from clear skies.
 @MainActor @Test func pixelCityWeatherShowsEachPick() {
     for place in 0...5 {
-        let settings = noon.merging(["unfinished": 1, "city.place": Double(place), "city.wind": 0]) { $1 }
+        let settings = noon.merging(["city.place": Double(place), "city.wind": 0]) { $1 }
         let clear = with(settings) { paintings(PixelCity(size: screen)) }
         for pick in 2...5 {
             with(settings.merging(["city.weather": Double(pick)]) { $1 }) {
@@ -72,7 +58,7 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
     for size in [CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
         for place in 0...5 {
             for pick in 3...5 {
-                with(noon.merging(["unfinished": 1, "city.place": Double(place), "city.wind": 0, "city.weather": Double(pick)]) { $1 }) {
+                with(noon.merging(["city.place": Double(place), "city.wind": 0, "city.weather": Double(pick)]) { $1 }) {
                     #expect(PixelCity(size: size).elements == PixelCity.Elements.picks[pick - 2])
                 }
             }
@@ -83,7 +69,7 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
 /// Switched back to Clear skies while it runs, the city is as it was: no rain, its eleven clouds, its own ceiling
 /// on battery, as many sprites on the canvas, and the pictures a scene paints that never had weather.
 @MainActor @Test func pixelCityWeatherGoesWhenSwitchedOff() {
-    let settings = noon.merging(["unfinished": 1, "city.place": 1]) { $1 }
+    let settings = noon.merging(["city.place": 1]) { $1 }
     let (plain, sprites) = with(settings.merging(["city.previewHour": 12.75]) { $1 }) {
         let scene = PixelCity(size: screen)
         return (paintings(scene), scene.children.first?.children.count)
@@ -101,7 +87,7 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
 /// Rain falls 80 and 120 pixels a second, which 15 frames a second can't show: while it rains the battery's
 /// ceiling is lifted wherever a city has one, and given back with the rain. Snow needs nothing.
 @MainActor @Test func pixelCityRainLiftsTheBatteryRate() {
-    let foothills = noon.merging(["unfinished": 1, "city.place": 1]) { $1 }
+    let foothills = noon.merging(["city.place": 1]) { $1 }
     with(foothills.merging(["city.weather": 4]) { $1 }) {
         let scene = PixelCity(size: screen)
         #expect(scene.batteryRate == nil && scene.mainsRate == 30)
@@ -110,11 +96,11 @@ private let noon = ["city.previewTime": 1, "city.previewHour": 12.5]
         let scene = PixelCity(size: screen)
         #expect(scene.batteryRate == 15 && scene.mainsRate == 30)
     }
-    with(noon.merging(["unfinished": 1, "city.place": 4, "city.weather": 4]) { $1 }) { // the Overlook sets its own at every repaint
+    with(noon.merging(["city.place": 4, "city.weather": 4]) { $1 }) { // the Overlook sets its own at every repaint
         let scene = PixelCity(size: screen)
         #expect(scene.batteryRate == nil && scene.mainsRate == 60)
     }
-    with(noon.merging(["unfinished": 1, "city.place": 5, "city.weather": 4, "city.wind": 0]) { $1 }) {
+    with(noon.merging(["city.place": 5, "city.weather": 4, "city.wind": 0]) { $1 }) {
         let airport = PixelCity(size: screen)
         var rates = Set<[Int]>()
         for step in 0..<100 {

@@ -78,21 +78,11 @@ final class PixelCity: SKScene, BatteryPaced {
         (.previewHour, Knob(key: "spaceport.previewHour", label: "Time", range: 0...24, standard: 19, section: "Preview", format: .clock,
                             shownWhen: "spaceport.previewTime")),
     ]
-    nonisolated static let knobs = cityKnobs.filter { offersUnfinished || !unfinished.contains($0.0) }.map(\.1), spaceportKnobs = launchKnobs.map(\.1)
-    /// Settings that aren't ready to be seen, the looks Dave picked on 2026-11-28 while they are built: each reads 0,
-    /// which has to draw the city exactly as it was before the setting, and Settings doesn't list it, unless the
-    /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift). Unhiding one
-    /// is taking it out of this set.
-    nonisolated private static let unfinished: Set<K> = [.seasons, .previewDay, .day, .pixels, .weather, .neon, .clock]
-    /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); Settings' list of
-    /// rows (`knobs`) takes it once, as it is at launch.
-    nonisolated private static var offersUnfinished: Bool { UserDefaults.standard.bool(forKey: "unfinished") }
+    nonisolated static let knobs = cityKnobs.map(\.1), spaceportKnobs = launchKnobs.map(\.1)
     /// Which wallpaper this scene is: Pixel City, with its menu of cities, or Pixel Spaceport, which is always the launch site.
     private let spaceport: Bool
     private var mine: [Knob] { spaceport ? Self.spaceportKnobs : Self.knobs }
-    private func knob(_ k: K) -> Double {
-        Self.unfinished.contains(k) && !Self.offersUnfinished ? 0 : (spaceport ? Self.launchKnobs : Self.cityKnobs).first { $0.0 == k }?.1.value ?? 0
-    }
+    private func knob(_ k: K) -> Double { (spaceport ? Self.launchKnobs : Self.cityKnobs).first { $0.0 == k }?.1.value ?? 0 }
     private var settings: [Double] = []
     private var retired = false // it has handed over to a scene of another city, and is fading out
     private static var easing = false // the city is changing by itself, so take the fade slowly
@@ -371,12 +361,7 @@ final class PixelCity: SKScene, BatteryPaced {
     }
 
     /// Whether Settings has Pixel City at Fine (`city.pixels`). Pixel Spaceport never is.
-    private static var fineWanted: Bool {
-        (offersUnfinished || !unfinished.contains(.pixels)) && (cityKnobs.first { $0.0 == .pixels }?.1.value ?? 0) > 0.5
-    }
-    /// The rows Settings lists while `unfinished` isn't set, whatever it is at this moment, for the tests: `knobs` is
-    /// made once, from how it was set when something first asked.
-    nonisolated static var shipped: [Knob] { cityKnobs.filter { !unfinished.contains($0.0) }.map(\.1) }
+    private static var fineWanted: Bool { (cityKnobs.first { $0.0 == .pixels }?.1.value ?? 0) > 0.5 }
     /// The pixel size this scene was built at, which it keeps for good: another needs a canvas of another size.
     private let fine: Bool
     /// How many of this scene's art pixels make one of Standard's on the same screen: 1 at Standard, 4/3 at Fine on
@@ -1053,7 +1038,7 @@ final class PixelCity: SKScene, BatteryPaced {
             reflect(i, from: 0, foot: foot, size: strip.size())
         }
         if city == .bridge { reflect(things - 1, from: 0, foot: Float(footings), size: steelwork.size) } // from its own waterline, like a boat
-        let wake = Self.offersLife && (city == .bridge || city == .waterfront) // unhide: a wake behind the ferry and the freighter
+        let wake = !Self.heldStill && (city == .bridge || city == .waterfront) // a wake behind the ferry and the freighter
         foam = wake ? SKUniform(name: "u_foam", vectorFloat3: .zero) : nil
         node.shader = SKShader(source: Self.waterShader(things: things, fit: fit, wake: wake), uniforms: mirrored + waterTints + glitter + mirrors.flatMap { [$0.picture, $0.place] } + (foam.map { [$0] } ?? []) + [
             SKUniform(name: "u_canvas", vectorFloat2: [Float(w), Float(h)]),
@@ -2161,20 +2146,11 @@ final class PixelCity: SKScene, BatteryPaced {
     private(set) var streetTrees: [(x: Int, foot: Int, cy: Int, r: Int, cover: Float)] = []
     /// The city's painting as last repainted, everything but the sky and what moves, for the tests.
     var painted: CGImage? { backdrop.texture?.cgImage() }
-    /// The keys of the rows Settings lists, with the looks that aren't ready hidden or offered, for the tests: `knobs`
-    /// itself is worked out once, from the `unfinished` default as it was then.
-    nonisolated static func rows(offeringUnfinished offered: Bool) -> [String] {
-        cityKnobs.filter { offered || !unfinished.contains($0.0) }.map(\.1.key)
-    }
-    /// Every setting that isn't ready, at 0, for the tests: stored with `unfinished`, they draw the city as it was
-    /// before any of them, whichever of them stand at something else by default.
-    nonisolated static var unfinishedOff: [String: Double] {
-        Dictionary(uniqueKeysWithValues: cityKnobs.filter { unfinished.contains($0.0) }.map { ($0.1.key, 0) } + [("city.life", 0)])
-    }
-    /// Whether the life that has no setting of its own is drawn (single windows changing, a ship's wake): with the
-    /// looks that aren't ready, unless `city.life` is stored 0. Only the tests store it (`unfinishedOff`), to compare
-    /// the city with what it was; it is no row in Settings, and goes when these are unhidden.
-    nonisolated private static var offersLife: Bool { offersUnfinished && UserDefaults.standard.object(forKey: "city.life") as? Double != 0 }
+    /// A seam for the tests, and nothing else: `city.life` stored as 0 holds still the life that has no setting of its
+    /// own, the single windows that change by themselves and a ship's wake. Which windows are out of step goes by the
+    /// clock, so with them two paintings of one moment at night would never be the same to compare. It is a default
+    /// with no row in Settings, and nothing in the app stores it.
+    nonisolated private static var heldStill: Bool { UserDefaults.standard.object(forKey: "city.life") as? Double == 0 }
 
     /// The day Settings previews, at the time of day it is now, or at the hour Settings previews: all of the date,
     /// so the Sun, the Moon and the stars are that day's as well as the trees. (Pixel Railway's moves its season only.)
@@ -2529,7 +2505,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private var wordTurn = [0, 0, 0], boardTurn = 0 // whose turn it is among the words and the billboards, so neighbours differ
 
     /// Reads Settings' Neon signs for this repaint, and returns the colour and strength of the night sky's glow over
-    /// the city: its own mauve, pulled toward the signs' colours and a little stronger while they are offered.
+    /// the city: its own mauve, pulled toward the signs' colours and a little stronger while they are on.
     private func readNeon() -> (tint: RGB, gain: Float) {
         neon = [City.waterfront, .overlook].contains(city) ? Int(knob(.neon)) : 0
         (solid, pools, wordTurn, boardTurn, hues) = ([], [], [0, 0, 0], 0, neonColours)
@@ -2832,8 +2808,9 @@ final class PixelCity: SKScene, BatteryPaced {
     private var panes: [Pane] = []  // those runs
     private var turns: [UInt64: [(from: Double, to: Double, pick: UInt64)]] = [:] // the windows out of step in each building, by its seed
     /// A window that changes before the next repaint: a sprite over it in its other `colour`, which shows or goes
-    /// when the scene's clock reaches `at`. `was` is the painting under it as its building was painted.
-    private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>], colour: RGB)] = []
+    /// when the scene's clock reaches `at`. `was` is the painting under it as its building was painted, and `seed`
+    /// that building's, to find what is painted after it.
+    private var changes: [(node: SKSpriteNode, at: TimeInterval, was: [SIMD4<Float>], colour: RGB, seed: UInt64)] = []
     private var nextChange = 0
     private var foam: SKUniform? // the colour of a ship's wake, where the water draws one
     private(set) var windowsOut = 0 // how many windows are out of step with their run just now, for the tests
@@ -2859,7 +2836,7 @@ final class PixelCity: SKScene, BatteryPaced {
     private func planWindows(at t: Double) {
         changes.forEach { $0.node.removeFromParent() }
         (changes, nextChange, turns, panes, noting, windowsOut) = ([], 0, [:], [], false, 0)
-        guard Self.offersLife, !spaceport, night > 0.15 else { return } // unhide: windows one at a time. Only in the dark, when they are lit
+        guard !Self.heldStill, !spaceport, night > 0.15 else { return } // only in the dark, when windows are lit
         let walls = skyline.filter { $0.kind != .haze && $0.kind != .cypress }
         var all = 0
         let upTo = walls.map { b -> Int in
@@ -2906,28 +2883,38 @@ final class PixelCity: SKScene, BatteryPaced {
             node.position = CGPoint(x: x, y: p.y)
             node.zPosition = 2.1 // over the city's painting, under the water and all that moves
             node.isHidden = turn.from > t
-            changes.append((node, clock + (turn.from > t ? turn.from : turn.to) - t, px.patch(x..<x + p.w, p.y..<p.y + p.h), colour))
+            changes.append((node, clock + (turn.from > t ? turn.from : turn.to) - t, px.patch(x..<x + p.w, p.y..<p.y + p.h), colour, b.seed))
         }
     }
 
     /// Once the city is painted: the sprites for the windows that change before the next repaint go on, soonest
     /// first, each given its picture now, through the same bytes as the painting, so its colour is the one a repaint
     /// gives. Fog has since faded its window toward the sky behind it (`veil`): how far is read off each pixel, by
-    /// the channel that tells most, and the sprite goes as far. A window whose paint is anything else than that
-    /// has been painted over by something nearer, or lit by a sign, and gets no sprite: it changes at a repaint.
+    /// the channel that tells most, and the sprite's pixel goes as far. The sprite is clear wherever a building
+    /// painted after its own stands (by that building's box: a nearer wall in fog can be the very colour of the
+    /// window behind it), and wherever the paint is anything else than its window through the fog: painted over (a
+    /// tree, a roof's tank, the clock's stage) or with light on it (a street lamp's halo, a sign's). Such a pixel
+    /// changes at the next repaint. So does one that can't tell how far the fog has taken it, being the sky's own
+    /// colour. A sprite with no pixel left is dropped.
     private func showWindows(over px: Pixels) {
+        let foggy = (elements?.fog ?? 0) > 0
         changes = changes.filter { change in
-            let x0 = Int(change.node.position.x), y0 = Int(change.node.position.y), wide = Int(change.node.size.width)
-            var look = Pixels(wide, change.was.count / wide)
+            let x0 = Int(change.node.position.x), y0 = Int(change.node.position.y), wide = Int(change.node.size.width), tall = change.was.count / wide
+            let nearer = skyline.drop { $0.seed != change.seed }.dropFirst().map { (x: $0.x, y: $0.base ?? ground, w: $0.width, h: $0.height + ($0.kind == .block ? $0.pitch : 0)) }
+                .filter { $0.x < x0 + wide && $0.x + $0.w > x0 && $0.y < y0 + tall && $0.y + $0.h > y0 }
+            var look = Pixels(wide, tall), any = false
             for (i, was) in change.was.enumerated() {
-                let now = px[x0 + i % wide, y0 + i / wide], sky = skyBehind?[x0 + i % wide, y0 + i / wide] ?? was
+                let (x, y) = (x0 + i % wide, y0 + i / wide)
+                guard !nearer.contains(where: { x >= $0.x && x < $0.x + $0.w && y >= $0.y && y < $0.y + $0.h }) else { continue }
+                let now = px[x, y], sky = skyBehind?[x, y] ?? was
                 let k = (0..<3).max { abs(sky[$0] - was[$0]) < abs(sky[$1] - was[$1]) }!, span = sky[k] - was[k]
                 let fogged = abs(span) > 0.02 ? min(max((now[k] - was[k]) / span, 0), 1) : 0
-                guard simd_distance(was + (sky - was) * fogged, now) < 0.012 else { return false }
+                guard simd_distance(was + (sky - was) * fogged, now) < 0.012, abs(span) > 0.02 || !foggy else { continue }
                 look.plot(i % wide, i / wide, mix(change.colour, RGB(sky.x, sky.y, sky.z), fogged))
+                any = true
             }
             change.node.texture = look.texture()
-            return true
+            return any
         }.sorted { $0.at < $1.at }
         for change in changes {
             canvas.addChild(change.node)
@@ -3046,8 +3033,6 @@ final class PixelCity: SKScene, BatteryPaced {
     /// the street and how deep the snow were then (`Elements.kept`). Three numbers, written once a report. And the
     /// key a picture's weather is pinned under, which only someone checking the wallpaper sets (`Elements(pinned:)`).
     private static let keptKeys = (at: "city.weatherAt", wet: "city.weatherWet", snow: "city.weatherSnow", pin: "city.weatherPin")
-    /// Refresh Now on Pixel City's page in Settings, for Follow the weather: there once the weather is.
-    static var weatherRefresh: Refresh? { offersUnfinished ? .weather : nil } // unhide: `.weather`, on the entry in Scenes.swift itself
     private var skyBehind: Pixels?  // the sky as last painted, for fog to fade things into and a wet street to mirror
     private var snowTone = RGB.one  // settled snow in the light of the moment
     private var sunDim: Float = 1   // how much of the Sun's and the Moon's light gets through the cloud
