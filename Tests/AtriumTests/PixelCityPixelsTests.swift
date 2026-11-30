@@ -7,11 +7,11 @@ import Testing
 private let screen = CGSize(width: 1512, height: 982)
 private let shapes = [screen, CGSize(width: 1728, height: 1117), CGSize(width: 1920, height: 1080), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)]
 
-/// Runs `body` with these settings, and with the hidden ones on show if `offered`, and puts them all back.
-@MainActor private func with<T>(_ settings: [String: Double], offered: Bool = true, _ body: () throws -> T) rethrows -> T {
-    let all = settings.merging(offered ? ["unfinished": 1] : [:]) { mine, _ in mine }, before = all.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+/// Runs `body` with these settings, and puts them all back.
+@MainActor private func with<T>(_ settings: [String: Double], _ body: () throws -> T) rethrows -> T {
+    let before = settings.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
     defer { for (key, value) in before { UserDefaults.standard.set(value, forKey: key) } }
-    for (key, value) in all { UserDefaults.standard.set(value, forKey: key) }
+    for (key, value) in settings { UserDefaults.standard.set(value, forKey: key) }
     return try body()
 }
 
@@ -32,8 +32,8 @@ private struct Facts {
     var gaps = 0, middle = 0, plots = (count: 0, highest: 0), speeds: [Float] = [], widest = 0
 }
 
-@MainActor private func facts(_ settings: [String: Double], offered: Bool = true, size: CGSize = screen, spaceport: Bool = false) throws -> Facts {
-    try with(settings, offered: offered) {
+@MainActor private func facts(_ settings: [String: Double], size: CGSize = screen, spaceport: Bool = false) throws -> Facts {
+    try with(settings) {
         let scene = PixelCity(size: size, spaceport: spaceport), w = scene.columns
         return Facts(columns: w, rows: scene.rows, sky: try bytes(scene.paintings[0]), city: try bytes(scene.paintings[1]),
                      gaps: max(scene.tallest(in: w * 10 / 100...w * 19 / 100), scene.tallest(in: w * 81 / 100...w * 90 / 100)),
@@ -64,27 +64,18 @@ private struct Facts {
     }
 }
 
-/// Until Fine is ready to be seen, Settings lists the rows it always did, and a stored Fine draws Standard: the
-/// canvas the old rule gives on any shape of screen, and the same two paintings to the byte. Offered and left at
-/// Standard, the same again. Pixel Spaceport is Standard whatever is stored.
-@MainActor @Test func pixelCityOffersFineOnlyUnfinished() throws {
-    // `knobs` itself is made once, from whether `unfinished` was set when something first asked, which may have been
-    // a render with the hidden settings on: `shipped` is the same list with it unset, and never has more rows.
-    #expect(PixelCity.shipped.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay",
-                                            "city.flightsNight", "city.wind", "city.previewTime", "city.previewHour"])
-    #expect(PixelCity.knobs.count >= PixelCity.shipped.count && PixelCity.knobs.filter { PixelCity.shipped.map(\.key).contains($0.key) }.map(\.key) == PixelCity.shipped.map(\.key))
+/// Standard is the standard value, and the canvas the old rule gives on any shape of screen: with nothing stored,
+/// and with Standard stored, the same canvas and the same two paintings. Pixel Spaceport is Standard whatever is
+/// stored.
+@MainActor @Test func pixelCityStandardIsTheCanvasItWas() throws {
     let dusk = ["city.previewTime": 1.0, "city.previewHour": 16.3, "spaceport.previewTime": 1, "spaceport.previewHour": 16.3]
     for size in shapes {
         let pixel = max(2, (size.height / 240).rounded()), (wide, tall) = (Int((size.width / pixel).rounded(.up)), Int((size.height / pixel).rounded(.up)))
-        let before = try facts(dusk, offered: false, size: size)
-        #expect(before.columns == wide && before.rows == tall && before.city.contains { $0 > 0 })
-        for (pixels, offered) in [(1.0, false), (0, true)] { // stored but hidden, and offered but left at Standard
-            // the other looks that aren't ready are held off too: some stand on by default once they are offered
-            let scene = try facts(dusk.merging(PixelCity.unfinishedOff) { a, _ in a }.merging(["city.pixels": pixels]) { $1 }, offered: offered, size: size)
-            #expect(scene.columns == wide && scene.rows == tall && scene.sky == before.sky && scene.city == before.city, "\(pixels) at \(size)")
-        }
+        let unset = try facts(dusk, size: size), standard = try facts(dusk.merging(["city.pixels": 0]) { $1 }, size: size)
+        #expect(unset.columns == wide && unset.rows == tall && unset.city.contains { $0 > 0 })
+        #expect(standard.columns == wide && standard.rows == tall && standard.sky == unset.sky && standard.city == unset.city, "\(size)")
     }
-    let pad = try facts(dusk, offered: false, spaceport: true), fine = try facts(dusk.merging(["city.pixels": 1]) { a, _ in a }, spaceport: true)
+    let pad = try facts(dusk, spaceport: true), fine = try facts(dusk.merging(["city.pixels": 1]) { a, _ in a }, spaceport: true)
     #expect(pad.columns == 378 && pad.rows == 246 && fine.columns == 378 && fine.rows == 246 && fine.sky == pad.sky && fine.city == pad.city)
 }
 

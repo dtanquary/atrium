@@ -27,26 +27,16 @@ private func moment(_ day: Double, hour: Double = 12) -> Date {
     return calendar.date(byAdding: .day, value: Int(day), to: year)!.addingTimeInterval(hour * 3600)
 }
 
-/// Until the seasons are ready to be seen, Settings lists the rows it always has; nothing stored under the seasons'
-/// keys changes a pixel of any city by day or by night, and with the hidden settings on show, Follow the seasons
-/// switched off draws the same city again. Pixel Spaceport has no seasons, whatever is stored.
-@MainActor @Test func pixelCitySeasonsStayHidden() throws {
-    let shipped = ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.flightsDay", "city.flightsNight",
-                   "city.wind", "city.previewTime", "city.previewHour"]
-    let offered = PixelCity.rows(offeringUnfinished: true)
-    #expect(PixelCity.rows(offeringUnfinished: false) == shipped)
-    #expect(offered.filter(shipped.contains) == shipped && ["city.seasons", "city.previewDay", "city.day"].allSatisfy(offered.contains))
-
-    let stored = ["city.seasons": 1.0, "city.previewDay": 1, "city.day": october]
+/// With Follow the seasons off the city has no season in it: while no day is previewed, a day stored under Day
+/// changes nothing, in any city, by day or by night. (`city.life` 0 holds still the single windows, which change by
+/// the clock, so two paintings of one moment at night can be compared.)
+@MainActor @Test func pixelCitySeasonsOffHaveNoDayInThem() throws {
     for city in 0...5 {
         for hour in [12.0, 22] {
-            let at = ["city.place": Double(city), "city.previewTime": 1, "city.previewHour": hour], before = try painting(at)
-            #expect(try painting(at.merging(stored) { $1 }) == before, "city \(city) at \(hour) changed with the seasons hidden")
-            #expect(try painting(at.merging(PixelCity.unfinishedOff) { $1 }.merging(["unfinished": 1]) { $1 }) == before, "city \(city) at \(hour) changed with the seasons off")
+            let at = ["city.seasons": 0, "city.life": 0, "city.place": Double(city), "city.previewTime": 1, "city.previewHour": hour, "city.wind": 0]
+            #expect(try painting(at.merging(["city.day": october]) { $1 }) == painting(at), "city \(city) at \(hour) changed with a day stored")
         }
     }
-    let pad = ["spaceport.previewTime": 1.0, "spaceport.previewHour": 12]
-    #expect(try painting(pad.merging(stored) { $1 }.merging(["unfinished": 1]) { $1 }, spaceport: true) == painting(pad, spaceport: true))
 }
 
 /// With the seasons on, the Waterfront, Foothills and the Airport are painted by the day of the year, in all four
@@ -55,20 +45,20 @@ private func moment(_ day: Double, hour: Double = 12) -> Date {
 @MainActor @Test func pixelCityFollowsTheSeasons() throws {
     for day in [january, april, july, october] {
         for city in 0...5 {
-            let at = ["unfinished": 1.0, "city.place": Double(city), "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1, "city.day": day]
+            let at = ["city.place": Double(city), "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1, "city.day": day]
             let turns = [0, 1, 5].contains(city)
             #expect((try painting(at.merging(["city.seasons": 1]) { $1 }) != painting(at.merging(["city.seasons": 0]) { $1 })) == turns,
                     "city \(city) on day \(day)")
         }
     }
-    let noon = ["unfinished": 1.0, "city.seasons": 0, "city.place": 3, "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1]
+    let noon: [String: Double] = ["city.seasons": 0, "city.place": 3, "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1]
     #expect(try painting(noon.merging(["city.day": january]) { $1 }) != painting(noon.merging(["city.day": july]) { $1 }))
 }
 
 /// The Waterfront's street trees stand two between each pair of lamps, sixteen across a 16:10 screen and more across
 /// a wider one, in full leaf in July and bare in January; there are none with the seasons off, nor in another city.
 @MainActor @Test func pixelCityPlantsItsStreet() {
-    let on = ["unfinished": 1.0, "city.seasons": 1, "city.place": 0, "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1, "city.day": july]
+    let on = ["city.seasons": 1, "city.place": 0, "city.previewTime": 1, "city.previewHour": 12, "city.previewDay": 1, "city.day": july]
     for size in [screen, CGSize(width: 3440, height: 1440)] {
         with(on) {
             let scene = PixelCity(size: size), trees = scene.streetTrees, w = scene.columns
@@ -131,7 +121,7 @@ private func moment(_ day: Double, hour: Double = 12) -> Date {
                 "a string of lights changed in the night after day \(day)")
     }
 
-    let night = ["unfinished": 1.0, "city.seasons": 1, "city.place": 0, "city.previewTime": 1, "city.previewHour": 21, "city.previewDay": 1]
+    let night: [String: Double] = ["city.seasons": 1, "city.place": 0, "city.previewTime": 1, "city.previewHour": 21, "city.previewDay": 1]
     func lights(_ day: Double) throws -> Int {
         let bytes = try painting(night.merging(["city.day": day]) { $1 })
         return stride(from: 0, to: bytes.count, by: 4).filter { bytes[$0] == 255 && (221...222).contains(bytes[$0 + 1]) && (149...150).contains(bytes[$0 + 2]) }.count

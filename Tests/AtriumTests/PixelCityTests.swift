@@ -11,6 +11,31 @@ import Testing
     return try body()
 }
 
+/// Settings' page lists the city's rows in this order: the ones it has always had, and among them those of the looks
+/// of 2026-11-28 (the pixel size, the weather, the neon signs and the clock, the seasons and their day).
+@MainActor @Test func pixelCityListsItsSettings() {
+    #expect(PixelCity.knobs.map(\.key) == ["city.place", "city.shuffle", "city.shuffleMinutes", "city.looking", "city.traffic", "city.pixels", "city.weather",
+                                            "city.neon", "city.clock", "city.flightsDay", "city.flightsNight", "city.wind", "city.seasons",
+                                            "city.previewTime", "city.previewHour", "city.previewDay", "city.day"])
+    let standards = Dictionary(uniqueKeysWithValues: PixelCity.knobs.map { ($0.key, $0.standard) })
+    #expect(standards["city.seasons"] == 1 && standards["city.neon"] == 1 && standards["city.clock"] == 1 && standards["city.pixels"] == 0 && standards["city.weather"] == 0)
+}
+
+/// Pixel Spaceport is the same scene with settings of its own, and none of the city's reach it: by day and by
+/// night it paints the same sky and the same launch site with every one of the city's newer settings stored at
+/// something other than its standard value as with nothing stored.
+@MainActor @Test func pixelSpaceportIgnoresTheCitysSettings() throws {
+    func paintings(_ settings: [String: Double]) -> [Data?] {
+        with(settings) { PixelCity(size: CGSize(width: 1512, height: 982), spaceport: true).children[0].children.prefix(2).map { ($0 as? SKSpriteNode)?.texture?.cgImage().dataProvider?.data as Data? } }
+    }
+    let stored = ["city.seasons": 0.0, "city.previewDay": 1, "city.day": 195, "city.pixels": 1, "city.weather": 5, "city.neon": 2, "city.clock": 0, "city.life": 0]
+    #expect(stored.allSatisfy { key, value in key == "city.life" || PixelCity.knobs.first { $0.key == key }?.standard != value })
+    for hour in [13.0, 22] {
+        let pad = ["spaceport.previewTime": 1.0, "spaceport.previewHour": hour], plain = paintings(pad)
+        #expect(paintings(pad.merging(stored) { $1 }) == plain && plain.count == 2 && plain[1] != nil, "at \(hour)")
+    }
+}
+
 /// The Sun's path is framed: the end of its arc lands 12% in from either edge, the compass runs one way across the
 /// screen and reaches its edges at 130 degrees, and `bearing` undoes `across`. A polar summer has no arc, and without
 /// one (as for the Moon and the stars, or looking a way Settings picked) the compass is spread evenly.
@@ -32,11 +57,22 @@ import Testing
 
 /// The Waterfront's skyline is open where the framed Sun comes up and goes down, on any shape of screen: nothing
 /// stands between 10% and 19% of the way across, nor between 81% and 90%, and downtown still stands in the middle.
-@MainActor @Test func pixelCityLeavesTheSunItsGaps() {
+/// Nor does anything the city is painted with by default stand higher there than the park's trees always did: with
+/// the street's trees in full leaf, the neon signs and the clock on, the painting in the gaps ends within 16 rows of
+/// the street (13 to 15, with the trees and without, when the looks of 2026-11-28 were unhidden).
+@MainActor @Test func pixelCityLeavesTheSunItsGaps() throws {
     for size in [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
-        let scene = PixelCity(size: size), w = scene.columns
-        #expect(scene.tallest(in: w * 10 / 100...w * 19 / 100) == 0 && scene.tallest(in: w * 81 / 100...w * 90 / 100) == 0)
-        #expect(scene.tallest(in: w * 45 / 100...w * 60 / 100) > 60)
+        try with(["city.previewDay": 1, "city.day": 195, "city.previewTime": 1, "city.previewHour": 13]) {
+            let scene = PixelCity(size: size), (w, h) = (scene.columns, scene.rows), gaps = [w * 10 / 100...w * 19 / 100, w * 81 / 100...w * 90 / 100]
+            #expect(gaps.allSatisfy { scene.tallest(in: $0) == 0 })
+            #expect(scene.tallest(in: w * 45 / 100...w * 60 / 100) > 60)
+            let painting = [UInt8](try #require(scene.painted?.dataProvider?.data as Data?))
+            let street = Int(Float(h) * 0.21) + 32 // the row the buildings stand on: above the water, the quay's 6 rows and the street's 26
+            for gap in gaps {
+                let top = (0..<h).last { y in gap.contains { painting[((h - 1 - y) * w + $0) * 4 + 3] > 0 } } ?? 0
+                #expect(top - street <= 16 && top > street, "\(top - street) rows above the street at \(size)")
+            }
+        }
     }
 }
 
