@@ -5,14 +5,14 @@ With **Follow the seasons** on, whatever grows in [Pixel City](../pixel-city.md)
 Dave asked for it on 2026-11-28, from the review's mock-ups (`mockups-2026-11-28/seasons/`, sheets 1, 1b, 2, 3 and 3b): "yes add seasons, again go with your own suggestions and recommendations for the settings".
 
 - **Files:** its own section of `Sources/Atrium/PixelCity.swift` (`// MARK: - Seasons`, after `drawParks`) and a line or two where each painter takes the season; `RailSeason.field` in `Sources/RailLayout/Season.swift`, which hands over two of Pixel Railway's crop years; `Tests/AtriumTests/PixelCitySeasonsTests.swift`.
-- **Hidden while it is built:** its three settings are in `PixelCity.unfinished`, so they read 0 and Settings doesn't list them unless the `unfinished` default is set (`defaults write com.dtanquary.atrium unfinished -bool true`, then relaunch). At 0 every city is painted exactly as before.
+- **Unhidden on 2026-11-30** (0.141.0), on Dave's "unhide them all and proceed": Follow the seasons is on for everyone, and its three rows are on Settings' page. It was built hidden, behind a set of settings that read 0 unless the `unfinished` default was set (`PixelCity.unfinished`, gone now), and at 0 every city was painted exactly as before: As before, below, is how that was proven then.
 
 ## Dave's decisions
 From `docs/pixel-city.md`, his choice from the mock-ups (2026-11-28, evening):
 
 > **Seasons:** "yes add seasons, again go with your own suggestions and recommendations for the settings". So: on by default, by `Phenology`'s dates, with a Preview a day of the year row, street trees along the Waterfront's far pavement and lights in the bare ones in December. He was told the trees are bare from 20 November to 17 April at 40° N.
 
-And of all four looks: each a setting, hidden as unfinished while they are built and unhidden on his word; Pixel Spaceport stays as it is.
+And of all four looks: each a setting, hidden as unfinished while they are built and unhidden on his word (given on 2026-11-30: "unhide them all and proceed"); Pixel Spaceport stays as it is.
 
 The recommendation he said yes to (Mock-ups, round 1, in the same doc): on by default, by the dates Pixel Railway already follows, with its Preview a day of the year row; street trees along the Waterfront's far pavement, since its parks alone are too small for a season to register; Foothills takes it best, the Airport a little, the Overlook and the Long Bridge have nothing to show, and Hillside Town's scrub would follow a Midwestern year, "its own dates, or left out".
 
@@ -45,7 +45,7 @@ The recommendation he said yes to (Mock-ups, round 1, in the same doc): on by de
 - **f46a637** (2026-11-28): all of the above, hidden. One commit: the season, the tree, the street trees and lights, Foothills, the Airport, the three settings and the tests.
 
 ## Settings
-In `cityKnobs`, each in `unfinished` until Dave unhides them.
+In `cityKnobs`.
 - **Follow the seasons** (`city.seasons`, section Seasons): 1 by default. 0 is the city as it was before the setting: no street trees, every tree a fixed green, the snow line at 0.47.
 - **Preview a day of the year** (`city.previewDay`, section Preview): 0 by default. At 1 the scene shows `city.day` in place of today, with or without the seasons (without them only the sky changes).
 - **Day** (`city.day`, section Preview, shown while Preview a day of the year is on): a day of this year, 0 for 1 January to 364, 290 (18 October) by default, as Pixel Railway's `railway.day`. In a leap year 364 is 30 December.
@@ -60,14 +60,14 @@ Nothing a frame: all of it is painted in the repaint. Measured 2026-11-28, the d
 
 ## Checking it
 - **Tests:** `./test.sh PixelCity` runs `PixelCitySeasonsTests.swift` with the rest.
-  - `pixelCitySeasonsStayHidden`: Settings lists the ten rows it had; with the three keys stored and `unfinished` unset, and with `unfinished` set and the seasons off, each of the six cities' paintings at noon and at 22:00 is the same bytes as with nothing stored; Pixel Spaceport's is the same with everything set.
+  - `pixelCitySeasonsOffHaveNoDayInThem`: with Follow the seasons off and no day previewed, a day stored under Day changes nothing in any of the six cities' paintings at noon or at 22:00 (with `city.life` 0, the tests' seam that holds the single windows still, so two paintings of one moment at night can be compared). Until the unhiding this was `pixelCitySeasonsStayHidden`, which also checked that Settings listed the ten rows it had and that stored keys painted nothing without the switch. The rows are now checked by `pixelCityListsItsSettings` and Pixel Spaceport by `pixelSpaceportIgnoresTheCitysSettings`, both in `PixelCityTests.swift`.
   - `pixelCityFollowsTheSeasons`: on four days of the year the Waterfront's, Foothills' and the Airport's paintings differ with the seasons on, and the Long Bridge's, Hillside Town's and the Overlook's don't; the previewed day moves the Sun.
   - `pixelCityPlantsItsStreet`: sixteen street trees in view on a 16:10 screen, more on a wider one, each 16 or 32 pixels on from a lamp, in full leaf in July and bare in January; none with the seasons off or in Foothills.
   - `pixelCitySeasonsTurnOverDays`: through a year and over its turn, six hours at a time, at 28°, 34°, 40° and 50° N and 35° S, no tree's colour or cover, nor the grass, the two crops, the forest's stands or the snow line, moves by more than a tenth of its range; and the year is the right way round in both hemispheres. (It caught the grass stepping from olive to green at New Year at 28° N.)
   - `pixelCityStringsLightsInDecember`: every tree strung on 16 December and from 1 to 31 December, none on 19 November or 20 January, none changing between 16:00 and 08:00 on any night of the year; and a December night's painting has at least 80 more pixels of the lights' colour than a January night's.
 - **To see a day:** both previews pin the picture, whatever today is. `city.day` is the day of the year less one: 19 is 20 January, 107 is 18 April, 195 is 15 July, 303 is 31 October, 349 is 16 December. `city.place` is 0 for the Waterfront, 1 Foothills, 5 the Airport.
   ```sh
-  SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="unfinished=1,city.seasons=1,city.place=0,city.previewDay=1,city.day=303,city.previewTime=1,city.previewHour=12" ./test.sh --filter everySceneRenders
+  SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="city.seasons=1,city.place=0,city.previewDay=1,city.day=303,city.previewTime=1,city.previewHour=12" ./test.sh --filter everySceneRenders
   ```
   At the tests' fallback location (40° N on the time zone's own meridian) dusk, about ten minutes after sunset, is at `city.previewHour` 17.25 on 20 January, 19.85 on 18 April, 20.6 on 15 July and 18.15 on 31 October (the clock is on summer time from March to the start of November); on 16 December the lights were judged at 17.2, the mock-up's 17:12, a little over half an hour after sunset.
 - **Looked at on 2026-11-28**, each as a full frame and as a crop of the street, the valley or the tree line at two or more times its size:
@@ -76,7 +76,7 @@ Nothing a frame: all of it is painted in the repaint. Measured 2026-11-28, the d
   - the Waterfront on 16 December at noon, at 17:12 and at 21:00, for the lights;
   - the Waterfront's street at noon every three days from 7 April to 10 May and every four from 10 October to 23 November, for the turn itself;
   - all three on a canvas of 472 by 299 art pixels (a 944 × 598 point scene), in January and October, and the Waterfront there on a December evening: the nearest thing to the Fine pixel size that main can draw.
-  - Settings' page with `unfinished` set (`SNAPSHOT_DEFAULTS="unfinished=1,city.previewDay=1" SETTINGS_SHOT="Pixel City" SETTINGS_HEIGHT=1500 ./test.sh --filter settingsWindow`, run by itself: `knobs` is worked out once, so a run that builds any wallpaper first shows the page without the rows).
+  - Settings' page, taken while the rows were hidden behind the `unfinished` default (now `SNAPSHOT_DEFAULTS="city.previewDay=1" SETTINGS_SHOT="Pixel City" SETTINGS_HEIGHT=1500 ./test.sh --filter settingsWindow`).
 - **As before:** on main (f3d61e8) and on this branch, with `unfinished` unset, the sky's and the city's paintings (the two textures a repaint makes, which hold everything that doesn't move) were written out as bytes for the six cities at 7:18, 12:00, 16:30 and 22:00 and for Pixel Spaceport at 12:00, 16:30 and 22:00, on the same day: all 54 files are identical.
 - **Not checked:** a southern latitude or one below 36° as a picture (the tests' location is fixed; the calendar is tested at both); the Fine pixel size itself, which another branch adds; the real desktop.
 
@@ -88,7 +88,7 @@ Each is a `ponytail:` in the source.
 - And `Phenology`'s own, which this inherits: latitude alone sets the dates, which is six to ten weeks off in western Europe, and the grass never browns in a dry summer.
 
 ## Still open
-- **Unhiding** is taking `.seasons`, `.previewDay` and `.day` out of `unfinished` and cutting the hidden half of `pixelCitySeasonsStayHidden`, on Dave's word. On by default changes the default city's picture for everyone (bare street trees from 20 November to 17 April at 40° N), so its menu tile, Settings still and the site's pictures want retaking then.
+- **Unhidden on 2026-11-30.** On by default changes the default city's picture for everyone (bare street trees from 20 November to 17 April at 40° N), so its menu tile, Settings still and the site's pictures want retaking.
 - **The weather's snow** has to meet the trees: `streetTrees` lists each street tree as last painted (its trunk's column, its foot's row, its crown's middle row and radius, and how much of the crown is out). Snow on the pavement wants painting before `drawStreetTrees`, or it buries the trunks' feet; snow on the crowns after it.
 - **The Fine pixel size:** everything here is placed from the scene's own rows (`streetBase`, `ground`, the pines' bank) and the lamps' spacing, 46 pixels from column 12, which `drawStreetTrees` repeats from `drawStreet`. If lamps are spaced otherwise at Fine, the trees have to follow.
 - **`Phenology.greenness` steps at New Year below 36°,** where the grass is still green on 31 December and dormant on 1 January. It is mended here for Pixel City; Pixel Railway and Weather still have it.

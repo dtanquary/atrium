@@ -7,13 +7,13 @@ Dave picked it from the mock-ups of 2026-11-28 ("real weather hell yeah add it, 
 - **Source:** the section `// MARK: - Weather` in `Sources/Atrium/PixelCity.swift`, the hooks it is called from (each is one line: search for `weather`, `overcast`, `snowy` and `snow(on:` outside the section), and an extension of `Pixels` beside that type. Tests in `Tests/AtriumTests/PixelCityWeatherTests.swift`.
 - **Data:** `LiveWeather` ([weather.md](../weather.md)), the one Open-Meteo request every weather wallpaper shares, which the Airport already made for its wind. No new request and no new service.
 - **Pictures of it:** `weather/sheet1` to `sheet5` here, engine renders of the build (see The build so far). The mock-ups it was chosen from are in `mockups-2026-11-28/weather/`.
-- **Where it stands (2026-11-28):** built, tested and hidden: `K.weather` is in `PixelCity.unfinished`, so it reads Clear skies and Settings doesn't list it unless the `unfinished` default is set (`defaults write com.dtanquary.atrium unfinished -bool true`, then relaunch). Dave hasn't seen it running. Unhiding is his word.
+- **Where it stands:** unhidden on 2026-11-30 (0.141.0), on Dave's "unhide them all and proceed". Weather is a row on Settings' page, at Clear skies for everyone until they pick another, with Refresh Now beside Follow the weather. It was built and tested hidden on 2026-11-28, behind a set of settings that read 0 unless the `unfinished` default was set (`PixelCity.unfinished`, gone now).
 
 ## Dave's decisions (2026-11-28)
 From `docs/pixel-city.md`, His choice from the mock-ups:
 
 - **Real weather:** "hell yeah add it, go with your own suggestions and recommendations for the settings". So: off by default, Follow the weather and a preview of each kind by hand; rain with a wet road, fog, snow falling and settled; more and greyer clouds for an overcast day, not the flat grey sky.
-- **Hidden as unfinished** while it is built, and unhidden on his word.
+- **Hidden as unfinished** while it is built, and unhidden on his word, which he gave on 2026-11-30.
 - **Pixel Spaceport stays as it is:** it has no weather, whatever is picked.
 
 Chosen for him, as he asked ("your own suggestions"):
@@ -23,7 +23,7 @@ Chosen for him, as he asked ("your own suggestions"):
 - **Fog is a bank in two cities.** Over the Long Bridge's deck and in the Foothills' valley, with the sky, the tower tops and the mountains clear (mock-up sheet 3, C and E); in the other four it is fog all through.
 - **Snow on the ground comes from the weather, never the date.** The seasons look has nothing to do with it.
 
-Still his to decide: whether the menu's standard value stays Clear skies once it is unhidden, and whether Hillside Town, a Mediterranean town, should take snow at all.
+Still his to decide: whether the menu's standard value stays Clear skies now it is unhidden (it was unhidden at Clear skies), and whether Hillside Town, a Mediterranean town, should take snow at all.
 
 ## How it works
 - **`Elements`** is the weather as the picture needs it, seven numbers from 0 to 1: `cover` (how much of the sky is in cloud; 0.5 is the eleven clouds the city has always had), `rain` and `snow` falling, `fog`, `settled` (snow lying), `wet` (the street) and `wind` across the screen (−1 to 1, to the right when positive). `elements` is nil under Clear skies, and then nothing in the section paints, adds a node or changes a number.
@@ -67,13 +67,13 @@ Tried and changed on the way: clouds lighter than a rainy sky were outlined ghos
 - **Pixel Spaceport:** nothing, by design.
 
 ## Settings
-One knob, `K.weather`, in `cityKnobs` and in `PixelCity.unfinished`.
+One knob, `K.weather`, in `cityKnobs`.
 
 - **Weather** (`city.weather`, section Weather, a menu, standard 0):
-  - 0 **Clear skies**: the city as it was before it had weather. Hidden as unfinished, every value reads as this.
+  - 0 **Clear skies**, the standard value: the city as it was before it had weather.
   - 1 **Follow the weather**: the live report where the Mac is.
   - 2 **Cloudy**, 3 **Fog**, 4 **Rain**, 5 **Snow**: that weather, held, to see it without waiting for it.
-- **Refresh Now** is on the page (`PixelCity.weatherRefresh`, `Refresh.weather`), only while `unfinished` is set.
+- **Refresh Now** is on the page (`refresh: .weather` on Pixel City's entry in Scenes.swift).
 - **Saved by the scene, not in Settings:** `city.weatherAt`, `city.weatherWet`, `city.weatherSnow` (see What the report can't say is kept).
 - **For checking only:** `city.weatherPin` (see Checking it). Nothing in the app sets it.
 
@@ -94,16 +94,15 @@ The debug build with `-O`, 2x, 1512 × 982, 6 s at noon, on 2026-11-28 with othe
 - **Frames:** rain takes Foothills, the Long Bridge, Hillside Town and the Overlook from 15 or 20 frames a second on battery to the battery's own 30 for as long as it falls. Not measured on the desktop.
 
 ## Checking it
-- `./test.sh PixelCity -Xswiftc -O` runs the city's tests with these: `pixelCityWeatherIsHiddenUnfinished` (hidden, a saved pick paints what no pick paints and adds nothing; Clear skies has no weather; the Spaceport has none whatever is picked), `pixelCityWeatherShowsEachPick` (every pick in every city, and fog, rain and snow on a wide screen and a tall one), `pixelCityWeatherGoesWhenSwitchedOff` (back at Clear skies a running scene paints what one that never had weather paints), `pixelCityRainLiftsTheBatteryRate`, and `pixelCityWeatherReadsAReport` (a report into weather, what is kept between reports, and the easing).
-- **A test or a snapshot that wants the weather sets `unfinished=1` beside it,** and a test reads `PixelCity.knobs` before it does: Settings' rows are made once, from the switch as it stands then.
-- **A picture of a pick:** `SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="unfinished=1,city.previewTime=1,city.previewHour=18,city.place=0,city.weather=4" ./test.sh --filter everySceneRenders` (`city.place` 0 the Waterfront, 1 Foothills, 2 the Long Bridge, 3 Hillside Town, 4 the Overlook, 5 the Airport; `city.weather` as in Settings above).
+- `./test.sh PixelCity -Xswiftc -O` runs the city's tests with these: `pixelCityClearSkiesHaveNoWeather` (Clear skies, stored or not, has no weather: nothing to ease toward, no rain or snow, the eleven clouds; the Spaceport has none whatever is picked. Until the unhiding this was `pixelCityWeatherIsHiddenUnfinished`, which also checked that a saved pick painted nothing while hidden), `pixelCityWeatherShowsEachPick` (every pick in every city, and fog, rain and snow on a wide screen and a tall one), `pixelCityWeatherGoesWhenSwitchedOff` (back at Clear skies a running scene paints what one that never had weather paints), `pixelCityRainLiftsTheBatteryRate`, and `pixelCityWeatherReadsAReport` (a report into weather, what is kept between reports, and the easing).
+- **A picture of a pick:** `SNAPSHOT_SCENE="Pixel City" SNAPSHOT_DEFAULTS="city.previewTime=1,city.previewHour=18,city.place=0,city.weather=4" ./test.sh --filter everySceneRenders` (`city.place` 0 the Waterfront, 1 Foothills, 2 the Long Bridge, 3 Hillside Town, 4 the Overlook, 5 the Airport; `city.weather` as in Settings above).
 - **A picture of any other weather:** with `city.weather=1`, `city.weatherPin` holds the elements by name, as words: `city.weatherPin=settled 1 cover 0.3` is the day after snow, `rain 0.3 wet 0.5 cover 0.75` drizzle, `fog 0.4` mist, `snow 1 settled 1 cover 1 wind 0.8` a blizzard. It takes the place of the live report, so no request is needed. The date isn't pinned: the Sun's hours move with the month, as the city's own pictures do.
 - **Moving:** rain as frames 1/30 s apart and snow half a second apart, cropped round the street and tiled, by day and by night (sheet 5).
 - **Easing and the live report** were checked once on 2026-11-28 with a scratch test and one real request (overcast, 100% cloud): before the report the scene held half cover, the report was counted into the three saved keys once, one step moved the cover from 0.5 to 0.533 and brought a twelfth cloud out, and a new scene opened on full cover with 23 clouds. Not watched on a desktop.
 - **The city as before:** see the next section.
 
 ## The city as it was
-With the weather hidden, or at Clear skies, the picture must not move. On 2026-11-28 a scratch test (`scratchPaintings`, not committed) built every city at 7:18, 9:00, 12:30, 15:30, 16:30, 17:12, 21:00 and 2:00, and Pixel Spaceport at the same hours, 56 scenes, and wrote down for each the number of sprites on the canvas and, for every picture behind the traffic (the sky, the city, every cloud, the Long Bridge), its place, size and a hash of its pixels. Run on main (f3d61e8) and then on this branch with `unfinished` unset, the two files are byte for byte the same (791 lines). What moves at random (traffic, walkers, the plane, ships, aircraft) wasn't compared; nothing here touches it with the weather off. `pixelCityWeatherIsHiddenUnfinished` keeps the half of that a test can hold.
+With the weather at Clear skies the picture must not move, nor did it while the weather was hidden. On 2026-11-28, with it hidden, a scratch test (`scratchPaintings`, not committed) built every city at 7:18, 9:00, 12:30, 15:30, 16:30, 17:12, 21:00 and 2:00, and Pixel Spaceport at the same hours, 56 scenes, and wrote down for each the number of sprites on the canvas and, for every picture behind the traffic (the sky, the city, every cloud, the Long Bridge), its place, size and a hash of its pixels. Run on main (f3d61e8) and then on this branch with `unfinished` unset, the two files are byte for byte the same (791 lines). What moves at random (traffic, walkers, the plane, ships, aircraft) wasn't compared; nothing here touches it with the weather off. `pixelCityWeatherGoesWhenSwitchedOff` and `pixelCityClearSkiesHaveNoWeather` keep the half of that a test can still hold.
 
 ## Shortcuts
 - `ponytail:` **the extra clouds' rows repeat `layOut`'s** sizes and paces, written out again in `moreClouds`. Fold the two together if either changes (the Fine pixel size will want to scale both).
