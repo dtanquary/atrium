@@ -45,7 +45,12 @@ final class Canopy: SKScene, BatteryPaced {
     /// "leaves and small twigs in constant motion"), 5 ("small trees in leaf begin to sway") and 6 ("large branches
     /// in motion"), each gusting to 1.6 times it.
     nonisolated static let held = [2, 4.3, 8, 12]
-    nonisolated static let knobs = [time, holdHour, wind, season]
+    /// With the real season followed, the trees keep midsummer's leaves while the real ones are bare (`worn`), under
+    /// the real day's Sun and sky (Dave, 2026-12-02: "adjust the settings to always show something cool and not lock
+    /// to season if that creates a bad experience"). Off unless chosen: the real winter was his decision of 2026-11-16.
+    nonisolated static let inLeaf = Knob(key: "canopy.inLeaf", label: "Summer leaves while the trees are bare", range: 0...1, standard: 0,
+                                         section: "Trees", format: .toggle, shownWhen: "canopy.season", shownAt: 0)
+    nonisolated static let knobs = [time, holdHour, wind, season, inLeaf]
     /// The stand: Poly Haven's Schachen Forest straight up, its sky keyed out by docs/canopy/stand.swift, 1512 px to a
     /// unit of tan, spanning ±1.1 across and ±0.75 up.
     nonisolated static let stand = (name: "canopy-schachen.heic", perTan: 1512.0, extent: SIMD2<Double>(1.1, 0.75))
@@ -78,17 +83,17 @@ final class Canopy: SKScene, BatteryPaced {
     private var began: TimeInterval?
     private var job: Job?, fading: (start: TimeInterval, length: TimeInterval)?, ticked: TimeInterval = -.infinity
     /// The moment the latest bake shows, and the Sun's height then; whether the canopy has landed yet.
-    private var shown: (moment: Date, sun: Double), landed = false
+    private var shown: (moment: Date, sun: Double, worn: Date?), landed = false
 
     /// `place` holds one for the tests; the scene follows `Location` without it.
     init(size: CGSize, place: CLLocationCoordinate2D? = nil) {
         let defaults = UserDefaults.standard, here = place ?? Location.shared.coordinate
         var seed = UInt64(max(defaults.integer(forKey: Self.pins.seed), 0))
         if seed == 0 { seed = .random(in: 1...UInt64(UInt32.max)) }
-        let moment = Self.current(at: here)
+        let moment = Self.current(at: here), worn = Self.worn(moment, at: here)
         let camera = Camera(size: size), night = Night(), motion = Motion(camera: camera)
         let light = Light(camera: camera, date: moment, latitude: here.latitude, longitude: here.longitude)
-        (lens, self.seed, self.place, self.night, shown) = (camera, seed, place, night, (moment, light.sun.z))
+        (lens, self.seed, self.place, self.night, shown) = (camera, seed, place, night, (moment, light.sun.z, worn))
         blowing = Self.blowing()
         (breeze, self.motion, leaves) = (Breeze(seed: seed, blowing), motion, Leaves())
         (front, back) = (Picture(camera: camera, night: night, motion: motion), Picture(camera: camera, night: night, motion: motion))
@@ -103,7 +108,7 @@ final class Canopy: SKScene, BatteryPaced {
         back.sprite.isHidden = true
         for node in leaves.nodes { addChild(node) }
         front.show(light, nil, sunShows: 0) // the sky at once, the canopy as it lands
-        bake(moment, light: light, priority: .userInitiated)
+        bake(moment, worn: worn, light: light, priority: .userInitiated)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -135,7 +140,7 @@ final class Canopy: SKScene, BatteryPaced {
         eased = time
         motion.set(breeze, at: time, fps: view?.preferredFramesPerSecond ?? 30)
         leaves.step(time, breeze: breeze, camera: lens, size: size)
-        batteryRate = Self.rate(fastest: breeze.fastest(time), night: front.starlight > 0.5, falling: leaves.falling > 0, leafy: leafy)
+        batteryRate = Self.rate(fastest: breeze.fastest(time, bare: front.swings), night: front.starlight > 0.5, falling: leaves.falling > 0, leafy: leafy)
     }
 
     /// The lowest rate at which the fastest thing moves about 2 px a frame or less (at 2x on a 14" screen), which
@@ -154,7 +159,7 @@ final class Canopy: SKScene, BatteryPaced {
     /// (`LiveWeather` fetches at most every ten minutes, however often it is asked); the stars turned to where the
     /// sky is now (a second's turn is a twelfth of a pixel at the zenith),
     /// and a new bake once the moment has moved on five minutes (the clock's, or Settings' or the system's appearance
-    /// changed), except in the dark of night, when nothing but the stars changes and they turn by themselves.
+    /// changed) or the trees are to wear another day's leaves (`worn`), except in the dark of night, when nothing but the stars changes and they turn by themselves.
     private func tick() {
         blowing = Self.blowing()
         if view != nil, Self.wind.value < 0.5 {
@@ -164,23 +169,25 @@ final class Canopy: SKScene, BatteryPaced {
                 UserDefaults.standard.setIfChanged(Self.line(report, at: at), forKey: "canopy.status")
             }
         }
-        let moment = Self.current(at: here)
+        let moment = Self.current(at: here), worn = Self.worn(moment, at: here)
         let toHorizon = Sky.horizonMatrix(jd: Sky.julianDate(moment), latitude: here.latitude, longitude: here.longitude)
         if night.held { night.turn(toHorizon) }
-        guard job == nil, fading == nil, abs(moment.timeIntervalSince(shown.moment)) >= Self.every else { return }
+        guard job == nil, fading == nil, worn != shown.worn || abs(moment.timeIntervalSince(shown.moment)) >= Self.every else { return }
         let sun = normalize(toHorizon * Sky.sun(Sky.julianDate(moment))).z
         // the Sun 18° down then and now, the same night: the same picture (another season's is not)
-        if max(sun, shown.sun) < -0.31, abs(moment.timeIntervalSince(shown.moment)) < 43_200 { return }
-        bake(moment)
+        if worn == shown.worn, max(sun, shown.sun) < -0.31, abs(moment.timeIntervalSince(shown.moment)) < 43_200 { return }
+        bake(moment, worn: worn)
     }
 
-    /// Bakes the light, the canopy and (if night comes and they aren't held) the stars for `moment`, off the main thread.
-    private func bake(_ moment: Date, light: Light? = nil, priority: TaskPriority = .utility) {
+    /// Bakes the light, the canopy (in the leaves of the day `worn`, if not the moment's own) and (if night comes and
+    /// they aren't held) the stars for `moment`, off the main thread; and the bare branches' swing, until it is had.
+    private func bake(_ moment: Date, worn: Date?, light: Light? = nil, priority: TaskPriority = .utility) {
         let job = Job(), (camera, seed, here, dark, shapes) = (lens, seed, here, !night.held, leaves.nodes.first?.texture == nil)
+        let pivots = !motion.pivoted
         self.job = job
         Task.detached(priority: priority) { [owned] in
-            job.arrive(Self.bake(moment: moment, latitude: here.latitude, longitude: here.longitude, camera: camera, seed: seed,
-                                 light: light, night: dark, shapes: shapes, kept: owned))
+            job.arrive(Self.bake(moment: moment, worn: worn, latitude: here.latitude, longitude: here.longitude, camera: camera, seed: seed,
+                                 light: light, night: dark, shapes: shapes, pivots: pivots, kept: owned))
         }
     }
 
@@ -190,15 +197,16 @@ final class Canopy: SKScene, BatteryPaced {
         if night.held {
             night.turn(Sky.horizonMatrix(jd: Sky.julianDate(baked.moment), latitude: here.latitude, longitude: here.longitude))
         }
-        back.show(baked.light, baked.textures, sunShows: baked.made.sunShows)
+        if let pivots = baked.textures.pivots { motion.take(pivots: pivots) }
+        back.show(baked.light, baked.textures, sunShows: baked.made.sunShows, leafy: baked.made.leafy)
         leaves.take(baked.textures.leaves)
-        leaves.season(baked.moment, latitude: here.latitude, light: baked.light)
+        leaves.season(baked.worn ?? baked.moment, latitude: here.latitude, light: baked.light)
         back.sprite.alpha = 0
         back.sprite.isHidden = false
         (back.sprite.zPosition, front.sprite.zPosition) = (1, 0)
-        let quick = !landed || abs(baked.moment.timeIntervalSince(shown.moment)) > 900
+        let quick = !landed || baked.worn != shown.worn || abs(baked.moment.timeIntervalSince(shown.moment)) > 900
         fading = (time, quick ? Self.fade.quick : Self.fade.slow)
-        (shown, landed, leafy) = ((baked.moment, baked.light.sun.z), true, baked.made.leafy > 0.05)
+        (shown, landed, leafy) = ((baked.moment, baked.light.sun.z, baked.worn), true, baked.made.leafy > 0.05)
         owned = Kept(key: baked.made.idsKey, texture: baked.textures.ids)
     }
 
@@ -218,6 +226,32 @@ final class Canopy: SKScene, BatteryPaced {
         let pick = Int(time.value)
         return moment(time: pick, holdHour: holdHour.value, season: Int(season.value), dark: (pick == 1 || pick == 2) && systemIsDark,
                       latitude: here.latitude, longitude: here.longitude)
+    }
+
+    /// The day whose leaves the trees wear at `moment`, now, where it isn't the moment's own.
+    static func worn(_ moment: Date, at here: CLLocationCoordinate2D) -> Date? {
+        worn(at: moment, season: Int(season.value), inLeaf: inLeaf.value > 0.5, latitude: here.latitude)
+    }
+
+    /// The day whose leaves the trees wear at `moment`, where it isn't the moment's own: midsummer's, while the real
+    /// season is followed with `inLeaf` on and under half the leaves are out, or left (`CanopySeason`): at 42°N from
+    /// 9 November to 9 May. The Sun and the sky stay the moment's own, so the real day and night are kept.
+    nonisolated static func worn(at moment: Date, season: Int, inLeaf: Bool, latitude: Double) -> Date? {
+        guard season == 0, inLeaf else { return nil }
+        let real = CanopySeason(date: moment, latitude: latitude)
+        return real.out * (1 - real.fallen) < 0.5 ? day(of: 2, in: moment, latitude: latitude) : nil
+    }
+
+    /// A day of a season (1 spring to 4 winter) in `now`'s year, by the trees' own calendar where you are
+    /// (`Phenology`, half a year on south of the equator): spring with the leaves nearly all out and still pale,
+    /// midsummer, autumn at its peak of colour, midwinter.
+    nonisolated static func day(of season: Int, in now: Date, latitude: Double) -> Date? {
+        let calendar = Calendar.current
+        guard let year = calendar.dateInterval(of: .year, for: now) else { return nil }
+        let c = Phenology.whiteOak.moved(latitude: latitude, warmer: 0), length = year.duration / 86400
+        let d = [c.full - 4, 196, c.peak, 15][season - 1] - 1
+        let day = latitude < 0 ? (d + length / 2).truncatingRemainder(dividingBy: length) : d
+        return calendar.startOfDay(for: year.start + day * 86400 + 43_200)
     }
 
     /// A wind to show: its mean and its gusts, m/s at 10 m as Open-Meteo gives them (gusting to 1.6 times the mean
@@ -265,19 +299,13 @@ final class Canopy: SKScene, BatteryPaced {
     }
 
     /// The moment Settings ask for at `now`. The day: today, or with a season held (1 spring to 4 winter) a day of it
-    /// this year by the trees' own calendar where you are (`Phenology`, half a year on south of the equator): spring
-    /// with the leaves nearly all out and still pale, midsummer, autumn at its peak of colour, midwinter. The hour on
+    /// this year (`day(of:in:latitude:)`). The hour on
     /// that day's clock: now's (`time` 0), the one held (3), or by Light and Dark Mode the Sun's own that day
     /// (`sunHour`): the day, and in Dark Mode the dusk (1) or the night (2).
     nonisolated static func moment(time: Int, holdHour: Double, season: Int, dark: Bool, latitude: Double, longitude: Double, now: Date = Date()) -> Date {
         let calendar = Calendar.current
         var start = calendar.startOfDay(for: now)
-        if (1...4).contains(season), let year = calendar.dateInterval(of: .year, for: now) {
-            let c = Phenology.whiteOak.moved(latitude: latitude, warmer: 0), length = year.duration / 86400
-            let d = [c.full - 4, 196, c.peak, 15][season - 1] - 1
-            let day = latitude < 0 ? (d + length / 2).truncatingRemainder(dividingBy: length) : d
-            start = calendar.startOfDay(for: year.start + day * 86400 + 43_200)
-        }
+        if (1...4).contains(season), let held = day(of: season, in: now, latitude: latitude) { start = held }
         let hour: Double = switch time {
         case 1, 2: sunHour(dark ? (time == 1 ? .dusk : .night) : .day, from: start, latitude: latitude, longitude: longitude)
         case 3: holdHour
@@ -315,6 +343,13 @@ final class Canopy: SKScene, BatteryPaced {
     }
 
     fileprivate static let clear = SKTexture(data: Data(count: 4), size: CGSize(width: 1, height: 1))
+    /// A pivot map of nothing: every point its own pivot.
+    fileprivate static let still = SKTexture(data: Data([128, 8, 0, 0]), size: CGSize(width: 1, height: 1))
+
+    /// How bare the trees are for the motion, 0 in leaf to 1 bare, from the share of the stand in leaf: bare, the
+    /// branches swing whole (`motionSource`), and with more than `bareBelow` of the stand in leaf they rustle as in summer.
+    nonisolated static func bare(leafy: Double) -> Double { 1 - simd_smoothstep(0.03, bareBelow, leafy) }
+    nonisolated static let bareBelow = 0.2
 
     /// A bake's ids as a texture, by their key (`CanopyBake.Made.idsKey`).
     struct Kept: @unchecked Sendable { // made off the main thread, then only handed over
@@ -323,29 +358,30 @@ final class Canopy: SKScene, BatteryPaced {
 
     /// One bake: the moment, its light and canopy, and their textures, made off the main thread too.
     struct Baked: Sendable {
-        let moment: Date, light: Light, made: CanopyBake.Made, textures: Textures
+        let moment: Date, worn: Date?, light: Light, made: CanopyBake.Made, textures: Textures
     }
 
     /// A bake's textures: the sky, the canopy, its cover and its sway map, the nearest leaves, whose leaf each point
     /// is (`CanopyBake.ids`), the falling leaves' shapes if asked for, and the night's if asked for and it is night,
-    /// the stars' grid and Night Sky's photograph of the Milky Way (a 6000 × 3000 HEIC, 160 ms to decode).
+    /// the stars' grid and Night Sky's photograph of the Milky Way (a 6000 × 3000 HEIC, 160 ms to decode); and how the
+    /// bare branches swing (`CanopyBake.pivots`), if asked for and the trees are bare enough to (`bareBelow`).
     struct Textures: @unchecked Sendable { // made off the main thread, then only handed over
         let sky: SKTexture, canopy: SKTexture, cover: SKTexture, sway: SKTexture, near: SKTexture, ids: SKTexture
-        let stars: SKTexture?, photo: SKTexture?, leaves: [SKTexture]
+        let stars: SKTexture?, photo: SKTexture?, leaves: [SKTexture], pivots: SKTexture?
     }
 
     /// Everything about one moment that takes time, off the main thread: the light (unless given), the canopy grown
-    /// and lit by it for the season then, and the night's textures if `night` and the Sun is low enough for stars.
+    /// and lit by it for the season then (or the day `worn`'s), and the night's textures if `night` and the Sun is low enough for stars.
     /// `kept`: the last bake's ids, taken again if this bake's are the same.
     // ponytail: each bake grows the whole canopy again (0.8 s, about 2 s of CPU across the cores, every five minutes
     // while the light changes) when only its light has; keep the grown layers between bakes (about 120 MB) if that
     // shows on the battery
-    nonisolated static func bake(moment: Date, latitude: Double, longitude: Double, camera: Camera, seed: UInt64, light: Light?,
-                                 night: Bool, shapes: Bool = false, kept: Kept? = nil) -> Baked {
+    nonisolated static func bake(moment: Date, worn: Date? = nil, latitude: Double, longitude: Double, camera: Camera, seed: UInt64, light: Light?,
+                                 night: Bool, shapes: Bool = false, pivots: Bool = false, kept: Kept? = nil) -> Baked {
         let light = light ?? Light(camera: camera, date: moment, latitude: latitude, longitude: longitude)
         let made = CanopyBake(stand: resource(stand.name), leaves: resource("dappled-leaves.png"), perTan: stand.perTan,
                               extent: camera.extent, portrait: camera.portrait, sun: light.sun, sunlight: light.sunlight, zenith: light.zenith,
-                              season: CanopySeason(date: moment, latitude: latitude), seed: seed).make()
+                              season: CanopySeason(date: worn ?? moment, latitude: latitude), seed: seed).make(swingsBelow: pivots ? bareBelow : 0)
         func texture(_ data: Data, _ width: Int, _ height: Int, _ filter: SKTextureFilteringMode = .linear) -> SKTexture {
             let texture = SKTexture(data: data, size: CGSize(width: width, height: height))
             texture.filteringMode = filter
@@ -358,8 +394,9 @@ final class Canopy: SKScene, BatteryPaced {
                                 ids: kept.flatMap { $0.key == made.idsKey ? $0.texture : nil } ?? texture(made.ids, made.width, made.height, .nearest),
                                 stars: dark ? texture(Data(starGrid()), grid.width, grid.height, .nearest) : nil,
                                 photo: dark ? SKTexture(image: NSImage(contentsOf: resource("sky-milky-way.heic")) ?? NSImage()) : nil,
-                                leaves: shapes ? Leaves.shapes() : [])
-        return Baked(moment: moment, light: light, made: made, textures: textures)
+                                leaves: shapes ? Leaves.shapes() : [],
+                                pivots: made.pivots.isEmpty ? nil : texture(made.pivots, made.pivotsWidth, made.pivotsHeight))
+        return Baked(moment: moment, worn: worn, light: light, made: made, textures: textures)
     }
 
     /// What a bake hands over, once. `waiting` holds the caller until it has: for the render tests, which draw their
@@ -380,23 +417,32 @@ final class Canopy: SKScene, BatteryPaced {
                     cover = SKUniform(name: "u_cover", texture: Canopy.clear), sway = SKUniform(name: "u_sway", texture: Canopy.clear),
                     near = SKUniform(name: "u_near", texture: Canopy.clear), ids = SKUniform(name: "u_ids", texture: Canopy.clear)
         private let sun = SKUniform(name: "u_sun", vectorFloat3: .zero), disc = SKUniform(name: "u_disc", vectorFloat3: .zero),
-                    glow = SKUniform(name: "u_glow", vectorFloat3: .zero), stars = SKUniform(name: "u_night", float: 0)
+                    glow = SKUniform(name: "u_glow", vectorFloat3: .zero), stars = SKUniform(name: "u_night", float: 0),
+                    bare = SKUniform(name: "u_bare", float: 0)
 
-        /// Its shader by day, and by night (with the stars), each sharing its uniforms.
-        private let shaders: (day: SKShader, night: SKShader)
+        /// Its shaders, each sharing its uniforms: by day, and by night (with the stars); and each again for trees
+        /// bare enough that their branches swing (`motionSource`), so a picture in leaf is drawn by the source it
+        /// always was.
+        private let shaders: [SKShader]
 
         init(camera: Camera, night: Night, motion: Motion) {
-            let own = [sky, canopy, cover, sway, sun, disc, glow, near, ids] + motion.uniforms
-            shaders = (SKShader(source: camera.defines + Canopy.source(night: false), uniforms: own + [WallpaperTime.now]),
-                       SKShader(source: camera.defines + Canopy.source(night: true), uniforms: own + [stars] + night.uniforms))
-            sprite.shader = shaders.day
+            let own = [sky, canopy, cover, sway, sun, disc, glow, near, ids, bare] + motion.uniforms
+            let (day, dark) = (own + [WallpaperTime.now], own + [stars] + night.uniforms)
+            shaders = [(false, false), (true, false), (false, true), (true, true)].map { starry, swings in
+                SKShader(source: camera.defines + Canopy.source(night: starry, bare: swings), uniforms: starry ? dark : day)
+            }
+            sprite.shader = shaders[0]
         }
+
+        /// Whether its trees are bare enough that their branches swing.
+        var swings: Bool { bare.floatValue > 0 }
 
         /// How strongly the stars show in it: 0 by day, 1 in the dark of night.
         var starlight: Float { stars.floatValue }
 
         /// A bake's light and textures; with no textures, the sky alone, made here, as the scene starts.
-        func show(_ light: Light, _ textures: Textures?, sunShows: Double) {
+        func show(_ light: Light, _ textures: Textures?, sunShows: Double, leafy: Double = 1) {
+            bare.floatValue = Float(Canopy.bare(leafy: leafy))
             if let textures {
                 (sky.textureValue, canopy.textureValue, cover.textureValue, sway.textureValue) = (textures.sky, textures.canopy, textures.cover, textures.sway)
                 (near.textureValue, ids.textureValue) = (textures.near, textures.ids)
@@ -410,7 +456,7 @@ final class Canopy: SKScene, BatteryPaced {
             disc.vectorFloat3Value = SIMD3<Float>(light.sunlight * 4 * shows)
             glow.vectorFloat3Value = SIMD3<Float>(light.sunlight * 0.05 * shows)
             stars.floatValue = Float(light.starlight)
-            let shader = light.starlight > 0 ? shaders.night : shaders.day
+            let shader = shaders[(light.starlight > 0 ? 1 : 0) + (swings ? 2 : 0)]
             if sprite.shader !== shader { sprite.shader = shader }
         }
 
@@ -427,11 +473,13 @@ final class Canopy: SKScene, BatteryPaced {
     @MainActor final class Motion {
         let wind = SKUniform(name: "u_wind", vectorFloat4: .zero), flutter = SKUniform(name: "u_flutter", float: 0)
         /// The rustle, a corner every 200 px of the stand (`Camera.field`), each moving on its own, in px at 2x on a 14"
-        /// screen: the canopy's corners in the left third, the nearest leaves' in the middle (every 400 px: the nearer half
+        /// screen: the canopy's corners in the first quarter, the nearest leaves' in the second (every 400 px: the nearer half
         /// of that block's corners are used), each across in red and green
         /// and up in blue and alpha as 16 bits over ±64 px (high byte, low byte: a linear filter blends the two exactly,
-        /// and SpriteKit read a half-float texture as bytes); and in the right third how hard the leaves over that corner
-        /// tremble, half of `Breeze.tremble` for the wind there. The shader reads it once a pixel for each, blended smoothly
+        /// and SpriteKit read a half-float texture as bytes); in the third how hard the leaves over that corner
+        /// tremble, half of `Breeze.tremble` for the wind there; and in the fourth how far the bare branches that pivot
+        /// by that corner are turned, px for each 100 px out, as 16 bits over ±64: the wind's push in red and green
+        /// (the corner's two slow sines) and a branch's own sway in blue and alpha (its two quick ones). The shader reads it once a pixel for each, blended smoothly
         /// between corners. Worked out here every frame, a few thousand sines: in the shader, at every pixel, it cost
         /// 2.5 ms of GPU a frame.
         let field: SKMutableTexture, cells: (x: Int, y: Int), fieldMap: SKUniform
@@ -451,7 +499,12 @@ final class Canopy: SKScene, BatteryPaced {
         private var texels: [UInt8], places = [UInt8](repeating: 128, count: 512 * 4)
         /// The stand's middle, px.
         private let middle: SIMD2<Double>
-        var uniforms: [SKUniform] { [fieldMap, ownMap, wind, flutter] }
+        /// Where each point of the stand swings from when its twigs are bare (`CanopyBake.pivots`): the same for every
+        /// bake of a seed, so taken from the first.
+        let pivotMap = SKUniform(name: "u_pivot", texture: Canopy.still)
+        private(set) var pivoted = false
+        func take(pivots: SKTexture) { (pivotMap.textureValue, pivoted) = (pivots, true) }
+        var uniforms: [SKUniform] { [fieldMap, ownMap, pivotMap, wind, flutter] }
 
         /// Four sines on each axis at each corner, at random frequencies in 0.05-0.12, 0.13-0.3, 0.35-0.8 and 0.9-1.6
         /// Hz, amplitudes falling as f^-0.65, so about 82% of the displacement is below 0.5 Hz and 18% in 0.5-2 Hz,
@@ -460,13 +513,13 @@ final class Canopy: SKScene, BatteryPaced {
         init(camera: Camera) {
             cells = camera.field
             middle = Canopy.stand.perTan * camera.extent
-            field = SKMutableTexture(size: CGSize(width: cells.x * 3, height: cells.y))
+            field = SKMutableTexture(size: CGSize(width: cells.x * 4, height: cells.y))
             field.filteringMode = .linear
             fieldMap = SKUniform(name: "u_field", texture: field)
             own = SKMutableTexture(size: CGSize(width: 512, height: 1))
             own.filteringMode = .nearest
             ownMap = SKUniform(name: "u_own", texture: own)
-            texels = [UInt8](repeating: 128, count: cells.x * cells.y * 12)
+            texels = [UInt8](repeating: 128, count: cells.x * cells.y * 16)
             let (low, wide) = (SIMD4<Double>(0.05, 0.13, 0.35, 0.9), SIMD4<Double>(0.07, 0.17, 0.45, 0.7))
             corners = (0..<cells.x * cells.y * 2).map { _ in
                 let f = low + wide * SIMD4((0..<4).map { _ in Double.random(in: 0..<1) })
@@ -485,7 +538,7 @@ final class Canopy: SKScene, BatteryPaced {
             for i in 0..<n {
                 // the wind over this corner as the gusts cross the view, so how far its twigs reach and its leaves tremble
                 let spot = SIMD2(Double(i % cells.x), Double(i / cells.x)) * 200, u = breeze.wind(time, at: spot - middle)
-                let at = (i / cells.x * cells.x * 3 + i % cells.x) * 4
+                let at = (i / cells.x * cells.x * 4 + i % cells.x) * 4
                 for k in [i, i + n] { // the canopy's corner, then the nearest leaves', further and twice as far apart
                     let c = corners[k], w = 2 * .pi * c.f * time
                     var (x, y) = (0.0, 0.0)
@@ -495,6 +548,13 @@ final class Canopy: SKScene, BatteryPaced {
                     for (c, v) in [x * r, y * r].enumerated() {
                         let bits = UInt16(min(max((v + 64) / 128 * 65535, 0), 65535).rounded())
                         (texels[o + c * 2], texels[o + c * 2 + 1]) = (UInt8(bits >> 8), UInt8(bits & 255))
+                    }
+                    if k < n { // and how far the bare branches that pivot by this corner are turned: the wind's push, and their own sway
+                        let turn = Breeze.swing(u), s = SIMD4(sin(w[0] + c.across[0]), sin(w[1] + c.across[1]), sin(w[2] + c.across[2]), sin(w[3] + c.across[3]))
+                        for (c, v) in [(0.3 * s[0] + 0.45 * s[1]) * turn, (0.6 * s[2] + 0.3 * s[3]) * turn].enumerated() {
+                            let bits = UInt16(min(max((v + 64) / 128 * 65535, 0), 65535).rounded())
+                            (texels[at + cells.x * 12 + c * 2], texels[at + cells.x * 12 + c * 2 + 1]) = (UInt8(bits >> 8), UInt8(bits & 255))
+                        }
                     }
                 }
                 let leaf = UInt8(Breeze.tremble(u) / 2 * 255 + 0.5), o = at + cells.x * 8
@@ -725,15 +785,24 @@ final class Canopy: SKScene, BatteryPaced {
         /// then as U² (Jackson et al. 2021: deflection linear in the wind speed squared).
         static func crowns(_ u: Double) -> Double { crownReach * simd_smoothstep(8, 10.5, u) * (u / 12) * (u / 12) }
 
+        /// How far a bare branch is turned about its pivot in a wind of `u` m/s, px for each 100 px out from it at
+        /// the most its sway comes to (`Motion.set` sums four sines to 1.65 of it): 2 at 4.3 m/s, growing as U^1.5
+        /// and never over 5. Steeper than the leaves' rustle, since wood without leaves hardly stirs in a light wind
+        /// and swings whole in a strong one (docs/canopy.md, step (b4): the two clips; a tree's deflection goes as
+        /// U², Jackson et al. 2021).
+        static func swing(_ u: Double) -> Double { min(2 * pow(max(u, 0) / 4.3, 1.5), 5) }
+
         /// How far the limbs are freed, 0 to 1: from Beaufort 4, "small branches moved".
         static func limbsFree(_ u: Double) -> Double { simd_smoothstep(5.5, 9, u) }
 
         /// The fastest thing moving, px a second at 2x on a 14" screen: the 95th percentile of the leaves' rustle (2
         /// times its reach a second, the field simulated), twice that for the nearest leaves, and the crowns' sway at
-        /// 0.3 Hz. The leaves' own tremble isn't counted: `Canopy.rate` keeps 20 fps for it.
-        func fastest(_ time: TimeInterval) -> Double {
+        /// 0.3 Hz. The leaves' own tremble isn't counted: `Canopy.rate` keeps 20 fps for it. `bare`: or, if faster,
+        /// the tip of a bare branch 250 px long, 8 px a second for each px of `swing` (2.5 times it far, its four
+        /// sines' paces weighed as `Motion.set` weighs them, six tenths of their sum).
+        func fastest(_ time: TimeInterval, bare: Bool = false) -> Double {
             let u = wind(time)
-            return 2 * Self.rustle(u) * Self.nearer + 2.7 * Self.crowns(u)
+            return max(2 * Self.rustle(u) * Self.nearer, bare ? 8 * Self.swing(u) : 0) + 2.7 * Self.crowns(u)
         }
     }
 
@@ -806,14 +875,14 @@ final class Canopy: SKScene, BatteryPaced {
 
     /// The shader, by day, or at `night` with the Milky Way and the stars in the gaps: two sources, so that the day's
     /// frame never pays for the night's (behind a branch on a uniform, it cost three times as much).
-    static func source(night: Bool) -> String {
+    static func source(night: Bool, bare: Bool) -> String {
         shaderCommon + rustleSource + """
         float lumi(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
         void main() {
             vec2 uv = v_tex_coord;
             vec2 t = (uv * 2.0 - 1.0) * TAN;                 // tan units: x right (west), y up (north)
             vec2 q0 = t / (2.0 * EXTENT) + 0.5;              // the stand's picture
-        \(motionSource)
+        \(motionSource(bare: bare))
             // the veil: by day, the sky in a gap paled toward silver near the leaves, as a bright gap in a crown looks
             float near = texture2D(u_cover, q).r;
             vec3 gap = mix(sky, vec3(0.86, 0.89, 0.97) * lumi(sky), 0.55 * smoothstep(0.08, 0.7, near)\(night ? " * (1.0 - u_night)" : ""));
@@ -836,17 +905,25 @@ final class Canopy: SKScene, BatteryPaced {
     /// twice as far by a field of their own over the rest, so gaps open and close inside the crowns and the leaves in
     /// front change. And step (b3): where that brings a leaf, the leaf moves as one piece (`pieces`), by its spray's
     /// swing and its own tremble, its light changing with it, as hard as the wind over it blows.
-    private static let motionSource = """
+    ///
+    /// `bare`, step (b4): for trees with few leaves or none (`Canopy.bare`), where the rustle bent the twigs like
+    /// rubber with nothing to hide it. A branch swings whole about where it leaves solid wood (`CanopyBake.pivots`),
+    /// keeping its shape and its length, turned by the wind's push where its pivot is and by a sway of its own; no
+    /// further than a third of the way to the next branch, since one picture can't show two crossing. Written into
+    /// the source only for such trees: a branch on a uniform is paid for either way, and moved pixels where it never
+    /// ran (Sources/CLAUDE.md).
+    private static func motionSource(bare: Bool) -> String { """
         vec2 p = q0 * STAND;                             // stand px, as px at 2x on a 14" screen
         vec4 loose = texture2D(u_sway, q0);              // how free: the twigs (r), with the limbs (g); along the trees (b)
         float m = mix(loose.r, loose.g, u_wind.w);
         vec2 crowns = loose.b * u_wind.z * sway(p / 700.0, u_wind.x);
         vec2 fc = p / 200.0, fi = floor(fc), ff = fract(fc);
         fc = fi + ff * ff * (3.0 - 2.0 * ff) + 0.5;              // the corners blended smoothly, by the filter
-        vec2 fs = vec2(3.0 * FIELD.x, FIELD.y);
+        vec2 fs = vec2(4.0 * FIELD.x, FIELD.y);
         vec4 rustle = texture2D(u_field, fc / fs);
         float gust = 2.0 * texture2D(u_field, (fc + vec2(2.0 * FIELD.x, 0.0)) / fs).r * u_flutter; // how hard the leaves here tremble
         vec2 twig = m * ((rustle.xz * 65280.0 + rustle.yw * 255.0) / 512.0 - 64.0);
+    \(bare ? swingSource : "")
         vec2 q = q0 - (twig + crowns) / STAND;
     \(pieces("A", at: "q", of: "rb"))
         vec3 sky = texture2D(u_sky, uv).rgb;
@@ -865,6 +942,28 @@ final class Canopy: SKScene, BatteryPaced {
         vec4 n = texture2D(u_near, q0 - (twigN + crowns + gust * offB) / STAND);
         canopy = n.rgb * n.rgb * 2.0 * (1.0 + gust * lightB) + canopy * (1.0 - n.a);
         a = n.a + a * (1.0 - n.a);
+    """ }
+
+    /// The bare branches' swing, for `motionSource`.
+    private static let swingSource = """
+        vec2 block = floor(q0 * IDS / 2.0) + 0.5;                // unsmoothed: a branch ends where the next begins
+        vec3 pv = floor(texture2D(u_pivot, block / PIVOTS).rgb * 255.0 + 0.5);
+        // from its pivot to here, px: to the block's middle as baked, and on to this point of it
+        vec2 arm = vec2(pv.r * 16.0 + floor(pv.g / 16.0), mod(pv.g, 16.0) * 256.0 + pv.b) / 4.0 - 512.0;
+        arm = dot(arm, arm) > 0.0 ? arm + q0 * IDS - block * 2.0 : arm;
+        // turned by the wind's push where its pivot is, and by its own sway, from corners a third as far apart (the
+        // field folded back on itself), so neighbours part
+        vec2 rc = (p - arm) / 200.0, ri = floor(rc), rf = fract(rc);
+        vec4 push = texture2D(u_field, (ri + rf * rf * (3.0 - 2.0 * rf) + 0.5 + vec2(3.0 * FIELD.x, 0.0)) / fs);
+        vec2 fold = FIELD - 1.0, sc = fold - abs(mod(rc * 3.0, 2.0 * fold) - fold), si = floor(sc), sf = fract(sc);
+        vec4 own = texture2D(u_field, (si + sf * sf * (3.0 - 2.0 * sf) + 0.5 + vec2(3.0 * FIELD.x, 0.0)) / fs);
+        float turn = ((push.x * 65280.0 + push.y * 255.0 + own.z * 65280.0 + own.w * 255.0) / 512.0 - 128.0) / 100.0;
+        // as a body as far as 250 px out, and beyond that no further for being longer
+        vec2 swing = turn * min(1.0, 250.0 / max(length(arm), 1.0)) * vec2(-arm.y, arm.x);
+        // and never as far as the next branch: it comes to rest within a third of its room, however hard it is
+        // pushed (all of it, and the picture between the two was squeezed to a smear)
+        float give = texture2D(u_pivot, q0 * IDS / (2.0 * PIVOTS)).a * 63.75 * 0.35;
+        twig = mix(twig, swing * give / sqrt(give * give + dot(swing, swing) + 0.0001), u_bare);
     """
 
     /// The shader's lines for a leaf as a piece of its own: whose leaf is at the point `at` of a picture (its id and
@@ -979,6 +1078,7 @@ extension Canopy {
             #define STAND vec2(\(stand.perTan * 2 * extent.x), \(stand.perTan * 2 * extent.y))
             #define FIELD vec2(\(field.x).0, \(field.y).0)
             #define IDS vec2(\(Int(stand.perTan * 2 * extent.x)).0, \(Int(stand.perTan * 2 * extent.y)).0)
+            #define PIVOTS vec2(\(Int(stand.perTan * 2 * extent.x) / 2).0, \(Int(stand.perTan * 2 * extent.y) / 2).0)
             #define MILKY 0.5
 
             """

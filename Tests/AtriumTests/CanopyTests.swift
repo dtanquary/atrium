@@ -144,6 +144,56 @@ import CanopyBake
     #expect(rustle > 4, "the leaves stood still")
 }
 
+/// Bare, the branches swing whole and nothing else moves (step (b4)): over a second of a windy January afternoon, the
+/// screen's pixels on twigs with 10 px of room or more to swing in change, and those on wood with none (solid wood, a
+/// branch's first 12 px, and the tangle, where one picture can't show two twigs crossing) change by next to nothing.
+@MainActor @Test func canopyBareBranchesSwingWhole() throws {
+    let defaults = UserDefaults.standard, pins = Canopy.pins
+    defer { for key in [pins.seed, pins.date, pins.hour, pins.wind] { defaults.removeObject(forKey: key) } }
+    for (key, value) in [(pins.seed, 3 as Any), (pins.date, "2026-01-15"), (pins.hour, 13.0), (pins.wind, 8.0)] { defaults.set(value, forKey: key) }
+    let size = CGSize(width: 1512, height: 982), camera = Canopy.Camera(size: size)
+    var frames = try Frames(Canopy(size: size, place: CLLocationCoordinate2D(latitude: 42, longitude: -88)), size: size)
+    frames.draw()
+    let made = Canopy.bake(moment: Canopy.moment(day: "2026-01-15", hour: 13), latitude: 42, longitude: -88, camera: camera, seed: 3,
+                           light: nil, night: false, pivots: true).made
+    #expect(made.leafy == 0 && !made.pivots.isEmpty)
+    let before = frames.grey()
+    frames.draw(seconds: 1)
+    let after = frames.grey()
+    var (held, free): ([Float], [Float]) = ([], [])
+    for y in stride(from: 8, to: frames.h - 8, by: 3) { for x in stride(from: 8, to: frames.w - 8, by: 3) {
+        let t = (SIMD2(Double(x) + 0.5, Double(frames.h - y) - 0.5) / SIMD2(Double(frames.w), Double(frames.h)) * 2 - 1) * camera.tan
+        let q = t / (2 * camera.extent) + 0.5 // on the stand, rows bottom first as the bake's maps are
+        let (i, j) = (Int(q.x * Double(made.width)), Int(q.y * Double(made.height)))
+        func room(_ di: Int, _ dj: Int) -> UInt8 { // 4 to a px
+            made.pivots[(min(max(j / 2 + dj, 0), made.pivotsHeight - 1) * made.pivotsWidth + min(max(i / 2 + di, 0), made.pivotsWidth - 1)) * 4 + 3]
+        }
+        let wood = made.canopy[(j * made.width + i) * 4 + 3], change = abs(before[y * frames.w + x] - after[y * frames.w + x])
+        let round = [(-2, -2), (0, -2), (2, -2), (-2, 0), (0, 0), (2, 0), (-2, 2), (0, 2), (2, 2)]
+        if wood == 255, round.allSatisfy({ room($0.0, $0.1) == 0 }) { held.append(change) }
+        if wood > 128, room(0, 0) >= 40 { free.append(change) }
+    } }
+    let (still, swing) = (held.reduce(0, +) / Float(max(held.count, 1)), free.reduce(0, +) / Float(max(free.count, 1)))
+    print("Canopy bare over 1 s: \(held.count) pixels on wood with no room changed by \(still) of 255 on average, \(free.count) on twigs with room by \(swing)")
+    #expect(held.count > 500 && free.count > 500)
+    #expect(still < 1, "the wood moved")
+    #expect(swing > 4, "the branches stood still")
+}
+
+/// Summer leaves while the trees are bare, if asked for with the real season followed: midsummer's leaves in December
+/// and February at 42°N, the day's own while the trees are in leaf, and never with it off or a season held.
+@Test func canopyWearsSummerLeavesWhileBare() {
+    let calendar = Calendar.current
+    func on(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 14))! }
+    func month(_ date: Date, season: Int = 0, inLeaf: Bool = true) -> Int? {
+        Canopy.worn(at: date, season: season, inLeaf: inLeaf, latitude: 42).map { calendar.component(.month, from: $0) }
+    }
+    #expect(month(on(12, 2)) == 7 && month(on(2, 10)) == 7 && month(on(4, 30)) == 7)
+    #expect(month(on(5, 20)) == nil && month(on(7, 15)) == nil && month(on(10, 25)) == nil)
+    #expect(month(on(12, 2), inLeaf: false) == nil && month(on(12, 2), season: 4) == nil)
+    #expect(Canopy.inLeaf.standard == 0, "the real winter is the standard (Dave, 2026-11-16)")
+}
+
 /// Leaves fall only in the weeks they really fall, and only by day: none in July, some on a November afternoon at
 /// 42°N (white oak's leaves coming down fast) over 30 s, and none that night.
 @MainActor @Test func canopyLeavesFallInAutumn() throws {

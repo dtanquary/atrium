@@ -39,17 +39,21 @@ public struct CanopyBake: Sendable {
     /// (`sway`, `freedom`, the size of the cover map); and the nearest layer of leaves alone, as the canopy is stored,
     /// which the canopy then leaves out; and whose leaf each pixel is (`ids`: the leaf's id in red and its spray's in
     /// blue for the canopy, in green and alpha for the nearest leaves, 0 for none; `idsKey` a hash of it, the same
-    /// for the same map), with the share of the stand in leaf (`leafy`).
+    /// for the same map), with the share of the stand in leaf (`leafy`); and, where asked for, how its bare
+    /// branches swing (`pivots`, half the size; empty where not made).
     public struct Made: Sendable {
         public let canopy: Data, width: Int, height: Int, cover: Data, coverWidth: Int, coverHeight: Int, sunShows: Double, sway: Data
         public let near: Data, ids: Data, idsKey: UInt64, leafy: Double
+        public let pivots: Data, pivotsWidth: Int, pivotsHeight: Int
     }
 
     /// ponytail: the canopy is at the stand's own 1512 px to a unit of tan, a 14" MacBook Pro's 2x, and is drawn
     /// softer on wider screens (a Studio Display's 1.7 times); and the bake holds about 175 MB while it runs (the
     /// stand, three layers and the canopy at full size). Grow the nearest layer at the screen's size if the softness
     /// shows, and drop each layer once lit if the peak matters.
-    public func make() -> Made {
+    ///
+    /// `swingsBelow`: with less than this share of the stand in leaf, the bare branches' swing is made too (`pivots`).
+    public func make(swingsBelow: Double = 0) -> Made {
         let (sw, sh) = (Int(perTan * 2 * extent.x), Int(perTan * 2 * extent.y))
         var rng = SplitMix(state: seed)
         var wood = Self.decode(stand, sw, sh, portrait: portrait, flip: (Bool.random(using: &rng), Bool.random(using: &rng)))
@@ -176,9 +180,10 @@ public struct CanopyBake: Sendable {
         let sy = (0.5 - sun.y / max(sun.z, 1e-3) / extent.y * 0.5) * Double(sh)
         let shows = sunUp && sx > 0 && sy > 0 && sx < Double(sw) && sy < Double(sh) ? Double(1 - min(crown.at(sx, sy) * 1.4, 1)) : 0
         let ids = Self.ids(owners, cover: cover, wood: wood, canopy: out, near: nearOut, sw, sh)
+        let swings = ids.leafy < swingsBelow ? Self.pivots(wood, sw, sh) : (Data(), 0, 0)
         return Made(canopy: Data(out), width: sw, height: sh, cover: Data(near), coverWidth: ew, coverHeight: eh, sunShows: shows,
                     sway: Self.freedom(wood, sw, sh, trees: Self.trees(wood, sw, sh)), near: Data(nearOut),
-                    ids: ids.map, idsKey: ids.key, leafy: ids.leafy)
+                    ids: ids.map, idsKey: ids.key, leafy: ids.leafy, pivots: swings.0, pivotsWidth: swings.1, pivotsHeight: swings.2)
     }
 
     /// Whose leaf each pixel is, rows bottom first, so the shader can move a leaf as one piece: for the canopy, the id
@@ -235,15 +240,7 @@ public struct CanopyBake: Sendable {
     /// wood 40 px across or more, 80 px to free), for a wind that moves the limbs; in blue how far along its tree a
     /// point is (the sum of `trees`' four shares), for the crowns swaying as bodies in a strong wind.
     static func freedom(_ wood: [UInt8], _ sw: Int, _ sh: Int, trees: Data) -> Data {
-        let (w, h) = (sw / 4, sh / 4)
-        var thick = [Float](repeating: 0, count: w * h)
-        for j in 0..<h { for i in 0..<w {
-            var s = 0
-            for dj in 0..<4 { for di in 0..<4 { s += Int(wood[((j * 4 + dj) * sw + i * 4 + di) * 4 + 3]) } }
-            thick[j * w + i] = s > 16 * 255 * 85 / 100 ? 1 : 0
-        } }
-        boxBlur(&thick, w, h, 3) // a line of solid blocks 3 wide comes to 0.39, 2 wide 0.27, 1 wide 0.14, one alone 0.02
-        let solid = thick.map { $0 > 0.22 } // from 8 px across: a limb that bent along its length read as rubber
+        let (w, h) = (sw / 4, sh / 4), solid = Self.solid(wood, sw, sh)
         // trunks: solid wood whose middle is 5 blocks (20 px) or more from its edge, grown back out to its edge
         let core = distance(to: solid.map { !$0 }, w, h).map { $0 >= 5 }, trunks = distance(to: core, w, h).map { $0 <= 5 }
         let (twigs, limbs) = (distance(to: solid, w, h), distance(to: trunks, w, h))
@@ -261,6 +258,173 @@ public struct CanopyBake: Sendable {
             (out[q], out[q + 1], out[q + 2], out[q + 3]) = (UInt8(a * 255 + 0.5), UInt8(b * 255 + 0.5), UInt8(min(along, 255)), 255)
         } }
         return Data(out)
+    }
+
+    /// Where the stand's wood is solid, a quarter the size, row 0 at the top: trunks, limbs from about 8 px across and
+    /// the evergreens' masses (4 px blocks over 85% covered, blurred as `grow` blurs them, so a dense knot of twigs on
+    /// its own doesn't count).
+    static func solid(_ wood: [UInt8], _ sw: Int, _ sh: Int) -> [Bool] {
+        let (w, h) = (sw / 4, sh / 4)
+        var thick = [Float](repeating: 0, count: w * h)
+        for j in 0..<h { for i in 0..<w {
+            var s = 0
+            for dj in 0..<4 { for di in 0..<4 { s += Int(wood[((j * 4 + dj) * sw + i * 4 + di) * 4 + 3]) } }
+            thick[j * w + i] = s > 16 * 255 * 85 / 100 ? 1 : 0
+        } }
+        boxBlur(&thick, w, h, 3) // a line of solid blocks 3 wide comes to 0.39, 2 wide 0.27, 1 wide 0.14, one alone 0.02
+        return thick.map { $0 > 0.22 } // from 8 px across: a limb that bent along its length read as rubber
+    }
+
+    /// How the stand swings when its twigs are bare, half the size, rows bottom first, its colours to be read
+    /// unsmoothed: how far each point is from its pivot, across and up, 12 bits each over ±512 px in red, green and
+    /// blue; and in alpha, which a filter may smooth, how far the point may go (4 to a px, to 63.75): its room.
+    ///
+    /// A branch's pivot is where it leaves solid wood (`solid`) or comes in at the picture's edge: found by flooding
+    /// out from there along the wood, thick wood before thin, so every twig goes with the limb it is joined to by the
+    /// shortest way, and the sky round a twig goes with the nearest. Solid wood and the first 12 px of a branch stay
+    /// where they are. One picture can't show two twigs sliding over each other, so a point's room is how far it is
+    /// from the nearest point that swings about another pivot or stays: nothing where two branches cross, half the
+    /// gap between two side by side. And a branch that is short of room over much of its length is held whole,
+    /// since swinging between the places it is pinned it bent like rubber.
+    // ponytail: a twig goes with the limb it reaches by the shortest way, so where two branches cross in the picture
+    // one takes the other's far end and both are pinned there; a flood that keeps to a twig's own direction through a
+    // crossing would free them, if the held tangle reads as dead.
+    static func pivots(_ wood: [UInt8], _ sw: Int, _ sh: Int) -> (map: Data, width: Int, height: Int) {
+        let n = sw * sh, (qw, qh) = (sw / 4, sh / 4), solid = Self.solid(wood, sw, sh)
+        var cost = [UInt32](repeating: .max, count: n), from = [Int32](repeating: -1, count: n)
+        var buckets = [[Int32]](repeating: [], count: 16), ring: [Int32] = []
+        for j in 0..<sh { for i in 0..<sw {
+            let p = j * sw + i
+            guard wood[p * 4 + 3] >= 13 else { continue }
+            if i == 0 || j == 0 || i == sw - 1 || j == sh - 1 || solid[min(j / 4, qh - 1) * qw + min(i / 4, qw - 1)] {
+                (cost[p], from[p]) = (0, Int32(p))
+                buckets[0].append(Int32(p))
+            }
+        } }
+        // out along the wood, the cheapest way first (Dial's buckets: a step costs 2 to 12, by its length and how
+        // thin the wood is, so a path keeps to the branch and doesn't hop across a faint twig that crosses it)
+        var level: UInt32 = 0, live = buckets[0].count
+        wood.withUnsafeBufferPointer { W in
+            while live > 0 {
+                swap(&ring, &buckets[Int(level & 15)])
+                live -= ring.count
+                for p32 in ring where cost[Int(p32)] == level {
+                    let p = Int(p32), (i, j) = (p % sw, p / sw)
+                    for y in max(j - 1, 0)...min(j + 1, sh - 1) { for x in max(i - 1, 0)...min(i + 1, sw - 1) {
+                        let q = y * sw + x, a = UInt32(W[q * 4 + 3])
+                        guard a >= 5, q != p else { continue }
+                        let c = level + (x != i && y != j ? 3 : 2) * (1 + (255 - a) * 3 / 255)
+                        if c < cost[q] {
+                            (cost[q], from[q]) = (c, from[p])
+                            buckets[Int(c & 15)].append(Int32(q))
+                            live += 1
+                        }
+                    } }
+                }
+                ring.removeAll(keepingCapacity: true)
+                level += 1
+            }
+        }
+        // half the size: each block of wood takes its thickest pixel's pivot, and is `out` px from it (-1 for wood
+        // that stays: solid, or in a branch's first 12 px, where the fuzz along a limb's edge is)
+        let (ow, oh) = (sw / 2, sh / 2), count = ow * oh
+        var origin = [Int32](repeating: -1, count: count), out = [Float](repeating: -1, count: count)
+        var src = [Int32](repeating: -1, count: count), far = [Float](repeating: 1e9, count: count)
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i
+            var best: UInt8 = 0
+            for dj in 0..<2 { for di in 0..<2 {
+                let p = (j * 2 + dj) * sw + i * 2 + di
+                if from[p] >= 0, wood[p * 4 + 3] > best { (best, origin[k]) = (wood[p * 4 + 3], from[p]) }
+            } }
+            guard best > 0 else { continue }
+            let o = Int(origin[k]), d = hypot(Float(i * 2 + 1 - o % sw), Float(o / sw - j * 2 - 1))
+            (far[k], src[k], out[k]) = (0, Int32(k), d >= 12 ? d : -1)
+        } }
+        // Which branch each block is of: blocks side by side whose pivots are within 6 px of each other are one
+        // branch's (a twig leaves its limb over a few pixels), found by union
+        var parent = [Int32](0..<Int32(count))
+        func find(_ k: Int32) -> Int32 {
+            var r = k
+            while parent[Int(r)] != r { r = parent[Int(r)] }
+            var c = k
+            while parent[Int(c)] != r { (c, parent[Int(c)]) = (parent[Int(c)], r) }
+            return r
+        }
+        func apart(_ a: Int32, _ b: Int32) -> Int { max(abs(Int(a) % sw - Int(b) % sw), abs(Int(a) / sw - Int(b) / sw)) }
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i
+            guard out[k] >= 0 else { continue }
+            for other in [i + 1 < ow ? k + 1 : -1, j + 1 < oh ? k + ow : -1, i + 1 < ow && j + 1 < oh ? k + ow + 1 : -1, i > 0 && j + 1 < oh ? k + ow - 1 : -1]
+            where other >= 0 && out[other] >= 0 && apart(origin[k], origin[other]) <= 6 {
+                let (x, y) = (find(Int32(k)), find(Int32(other)))
+                if x != y { parent[Int(x)] = y }
+            }
+        } }
+        // a block's pivot is the mean of its branch's for 6 px round it: side by side they differ by a few px, which
+        // showed along a twig as a saw's edge
+        var pivot = [SIMD2<Float>](repeating: .zero, count: count)
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i
+            guard out[k] >= 0 else { continue }
+            let mine = find(Int32(k))
+            var (sum, n) = (SIMD2<Float>.zero, Float(0))
+            for y in max(j - 3, 0)...min(j + 3, oh - 1) { for x in max(i - 3, 0)...min(i + 3, ow - 1) {
+                let m = y * ow + x
+                if out[m] >= 0, find(Int32(m)) == mine { sum += SIMD2(Float(Int(origin[m]) % sw), Float(Int(origin[m]) / sw)); n += 1 }
+            } }
+            pivot[k] = sum / n
+        } }
+        // the sky goes with the nearest wood (a chamfer), so a twig has the sky round it to swing into
+        func take(_ k: Int, _ o: Int, _ d: Float) { if far[o] + d < far[k] { (far[k], src[k]) = (far[o] + d, src[o]) } }
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i
+            if i > 0 { take(k, k - 1, 1) }
+            if j > 0 { take(k, k - ow, 1); if i > 0 { take(k, k - ow - 1, 1.4) }; if i < ow - 1 { take(k, k - ow + 1, 1.4) } }
+        } }
+        for j in stride(from: oh - 1, through: 0, by: -1) { for i in stride(from: ow - 1, through: 0, by: -1) {
+            let k = j * ow + i
+            if i < ow - 1 { take(k, k + 1, 1) }
+            if j < oh - 1 { take(k, k + ow, 1); if i < ow - 1 { take(k, k + ow + 1, 1.4) }; if i > 0 { take(k, k + ow - 1, 1.4) } }
+        } }
+        // room: how far to the nearest edge between two blocks that go different ways (one stays, or they are of
+        // two branches, or of one that has come round to itself from pivots over 24 px apart)
+        func parted(_ a: Int, _ b: Int) -> Bool {
+            let (x, y) = (Int(src[a]), Int(src[b]))
+            guard x >= 0, y >= 0, x != y else { return false }
+            if out[x] < 0 || out[y] < 0 { return (out[x] < 0) != (out[y] < 0) }
+            return find(Int32(x)) != find(Int32(y)) || apart(origin[x], origin[y]) > 24
+        }
+        var edge = [Bool](repeating: false, count: count)
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i
+            if i + 1 < ow, parted(k, k + 1) { (edge[k], edge[k + 1]) = (true, true) }
+            if j + 1 < oh, parted(k, k + ow) { (edge[k], edge[k + ow]) = (true, true) }
+        } }
+        var room = distance(to: edge, ow, oh)
+        // and a branch short of room over much of its length (weighed by how far out, so by how far it would go) is held
+        var short = [Float](repeating: 0, count: count), all = short
+        for k in 0..<count where out[k] >= 0 {
+            let b = Int(find(Int32(k)))
+            all[b] += out[k]
+            if room[k] * 2 < 0.025 * min(out[k], 250) + 1.5 { short[b] += out[k] }
+        }
+        for k in 0..<count {
+            let x = Int(src[k])
+            guard x >= 0, out[x] >= 0 else { room[k] = 0; continue }
+            let b = Int(find(Int32(x)))
+            room[k] *= 2 * (1 - Float(simd_smoothstep(0.1, 0.45, Double(short[b] / max(all[b], 1)))))
+        }
+        var map = [UInt8](repeating: 0, count: count * 4)
+        for j in 0..<oh { for i in 0..<ow {
+            let k = j * ow + i, x = Int(src[k]), q = ((oh - 1 - j) * ow + i) * 4
+            // across, and up (rows run down here); nothing for a block that stays
+            let d = x >= 0 && out[x] >= 0 ? SIMD2(Float(i * 2 + 1) - pivot[x].x, pivot[x].y - Float(j * 2 + 1)) : SIMD2<Float>.zero
+            let bits = SIMD2<Int>(simd_clamp((d + 512) * 4, .zero, SIMD2(repeating: 4095)).rounded(.toNearestOrAwayFromZero))
+            (map[q], map[q + 1], map[q + 2]) = (UInt8(bits.x >> 4), UInt8((bits.x & 15) << 4 | bits.y >> 8), UInt8(bits.y & 255))
+            map[q + 3] = UInt8(min(room[k] * 4, 255))
+        } }
+        return (Data(map), ow, oh)
     }
 
     /// How far each cell is from the nearest cell that is `true`, in cells (a chamfer of 1 and 1.4, two passes); far off where none is.
