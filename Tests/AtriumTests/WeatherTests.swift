@@ -15,7 +15,9 @@ import simd
     #expect(conditions.highCloud == 3)
     #expect(conditions.visibility == 33200)
     #expect(conditions.temperature == 18.3)
-    #expect(conditions.summary == "Clear (WMO 1) · 49% cloud · wind 12 km/h from ENE") // what Settings shows
+    // what Settings shows, in the units of the place
+    #expect(conditions.summary(Locale(identifier: "en_CA")) == "Clear (WMO 1) · 18°C · 49% cloud · wind 12 km/h from ENE")
+    #expect(conditions.summary(Locale(identifier: "en_US")) == "Clear (WMO 1) · 65°F · 49% cloud · wind 8 mph from ENE")
     // Some weather models leave out the extras; the reply still counts.
     let bare = #"{"current":{"weather_code":3,"cloud_cover":100,"wind_speed_10m":5}}"#
     #expect(LiveWeather.conditions(from: Data(bare.utf8))?.snowDepth == 0)
@@ -73,4 +75,55 @@ import simd
         let luminance = { (c: SIMD3<Float>) in Double(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z) }
         #expect(abs(luminance(lit) / luminance(fortOrd) - bright) < 0.01)
     }
+}
+
+/// A clear night with no Moon still shows its sky and its land. The sky has its own light (`SkyLight.airglow`) and
+/// the land is never darker than starlight shows it; it was a black screen with stars on it, sky 2 of 255 and land 0.
+@Test func weatherMoonlessNightIsNotBlack() {
+    let camera = SkyCamera(aspect: 1.54, horizon: 0.45, facing: 1.5 * .pi)
+    // midnight on 9 December 2026 at 40°N 90°W, the night of the new Moon
+    let night = SkyLight.bake(camera: camera, date: Date(timeIntervalSince1970: 1_796_796_000), latitude: 40, longitude: -90)
+    #expect(night.moonPower == 0 && night.sun.z < -0.5)
+    let top = (SkyLight.height - 1) * SkyLight.width * 4, low = 12 * SkyLight.width * 4 // rows of the baked sky
+    #expect(night.pixels[top + 2] >= 12)                      // blue at the top of the screen, stored as sqrt(v / 4): 17
+    #expect(night.pixels[low + 2] > night.pixels[top + 2])    // and the sky is lighter toward the horizon
+    for brightness in [1e-9, 1e-6, 1e-3] { #expect(WeatherScene.adapted(brightness, sun: -0.8) * brightness >= 0.028 - 1e-12) }
+    #expect(WeatherScene.adapted(1, sun: 0.5) == 1) // daylight is as it was
+}
+
+/// A live report nearly always differs a little from the last, and each one rebuilt the scene with a new roll of
+/// clouds. The same kind of weather now keeps what it has: more cloud forms a few more cumulus, and only another
+/// kind of weather builds the scene again.
+@MainActor @Test func weatherKeepsItsCloudsThroughAReport() {
+    let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: 2, cloudCover: 45, wind: 12, windFrom: 250))
+    let before = scene.children
+    #expect(scene.mainsRate == 30)
+    scene.take(.init(code: 2, cloudCover: 47, wind: 14, windFrom: 240))
+    #expect(scene.children.count == before.count && zip(scene.children, before).allSatisfy { $0 === $1 })
+    scene.take(.init(code: 2, cloudCover: 60, wind: 14, windFrom: 240)) // 12 cumulus become 14
+    #expect(scene.children.count == before.count + 2 && before.allSatisfy { $0.parent === scene })
+    scene.take(.init(code: 2, cloudCover: 30, wind: 14, windFrom: 240)) // four too many dissolve in their own time
+    #expect(scene.children.count == before.count + 2)
+    scene.take(.init(code: 63, cloudCover: 100, wind: 14, windFrom: 240)) // rain
+    #expect(before.allSatisfy { $0.parent == nil })
+    #expect(scene.mainsRate == nil)
+}
+
+/// The view faces the sunrise from first light until the Sun is 10° up, and the sunset the rest of the day. At
+/// 40°N 90°W on 2 December 2026 the Sun rises a little after 13:00 UTC.
+@Test func weatherFacesTheSunriseAtDawn() {
+    let midnight = 1_796_169_600.0 // 2 December 2026, 00:00 UTC
+    for (hour, east) in [(6.0, false), (12.5, true), (13.5, true), (15, false), (18, false), (22, false)] {
+        #expect(WeatherScene.dawn(Date(timeIntervalSince1970: midnight + hour * 3600), latitude: 40, longitude: -90) == east, "\(hour) h UTC")
+    }
+}
+
+/// The hills are green all year unless Follow my local seasons is on, when January's are straw (at the tests' 40°N).
+@MainActor @Test func weatherGrassIsGreenUnlessItFollowsTheSeasons() {
+    let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init())
+    let january = Date(timeIntervalSince1970: 1_800_000_000) // 15 January 2027
+    #expect(scene.season(january) == SIMD4<Float>(1, 1, 1, 0))
+    defer { UserDefaults.standard.removeObject(forKey: "weather.seasons") }
+    UserDefaults.standard.set(1.0, forKey: "weather.seasons")
+    #expect(scene.season(january).w > 0.5)
 }
