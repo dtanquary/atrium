@@ -1,0 +1,122 @@
+# Space Tour's journey outward: every world and object its photos show, nearest first, and how far away it is (the
+# caption's words). The order of the rows is the order of the journey. Planets by their mean distance from the Sun and
+# moons by their distance from their planet (NASA's planetary and satellite fact sheets, nssdc.gsfc.nasa.gov/planetary/
+# factsheet); asteroids and the comet by their orbits' semi-major axes (JPL Small-Body Database); deep space by the
+# distance on each photo's release page (deep-facts.tsv has most of the same figures). body	how far
+The Sun	150 million km from Earth
+Mercury	58 million km from the Sun
+Venus	108 million km from the Sun
+Earth	150 million km from the Sun
+The Moon	384,400 km from Earth
+Bennu	168 million km from the Sun
+Ryugu	178 million km from the Sun
+Eros	218 million km from the Sun
+Mars	228 million km from the Sun
+Phobos	9,400 km from Mars
+Dimorphos	246 million km from the Sun
+Lutetia	364 million km from the Sun
+Ceres	414 million km from the Sun
+Comet 67P	186 to 850 million km from the Sun
+Jupiter	778 million km from the Sun
+Io	422,000 km from Jupiter
+Europa	671,000 km from Jupiter
+Ganymede	1.07 million km from Jupiter
+Callisto	1.88 million km from Jupiter
+Saturn	1.43 billion km from the Sun
+Pan	134,000 km from Saturn
+Daphnis	137,000 km from Saturn
+Atlas	138,000 km from Saturn
+Mimas	186,000 km from Saturn
+Enceladus	238,000 km from Saturn
+Tethys	295,000 km from Saturn
+Dione	377,000 km from Saturn
+Helene	377,000 km from Saturn
+Rhea	527,000 km from Saturn
+Titan	1.22 million km from Saturn
+Hyperion	1.48 million km from Saturn
+Iapetus	3.56 million km from Saturn
+Phoebe	12.9 million km from Saturn
+Uranus	2.87 billion km from the Sun
+Miranda	130,000 km from Uranus
+Ariel	191,000 km from Uranus
+Umbriel	266,000 km from Uranus
+Titania	436,000 km from Uranus
+Oberon	584,000 km from Uranus
+Neptune	4.5 billion km from the Sun
+Proteus	118,000 km from Neptune
+Triton	355,000 km from Neptune
+Pluto	5.9 billion km from the Sun
+Charon	19,600 km from Pluto
+Nix	48,700 km from Pluto
+Arrokoth	6.7 billion km from the Sun
+Rho Ophiuchi	390 light-years away
+Pleiades	445 light-years away
+Helix Nebula	650 light-years away
+Vela Supernova Remnant	800 light-years away
+Pencil Nebula	800 light-years away
+Orion Nebula	1,350 light-years away
+Horsehead Nebula	1,375 light-years away
+Herbig–Haro 46/47	1,470 light-years away
+NGC 5189	1,800 light-years away
+Sharpless 2-106	About 2,000 light-years away
+Veil Nebula	2,100 light-years away
+Ring Nebula	2,500 light-years away
+Southern Ring Nebula	2,500 light-years away
+Red Spider Nebula	About 3,000 light-years away
+NGC 6072	3,300 light-years away
+Butterfly Nebula	3,800 light-years away
+Lagoon Nebula	4,000 light-years away
+Cat's Paw Nebula	4,000 light-years away
+Cat's Eye Nebula	4,400 light-years away
+Trifid Nebula	5,000 light-years away
+Rosette Nebula	About 5,000 light-years away
+Exposed Cranium Nebula	5,000 light-years away
+Pismis 24	5,500 light-years away
+Crab Nebula	6,500 light-years away
+Pillars of Creation	6,500 light-years away
+Running Chicken Nebula	6,500 light-years away
+Carina Nebula	7,500 light-years away
+Mystic Mountain	7,500 light-years away
+Cosmic Cliffs	7,600 light-years away
+Bubble Nebula	8,000 light-years away
+Cassiopeia A	11,000 light-years away
+Tycho's Supernova Remnant	13,000 light-years away
+47 Tucanae	15,000 light-years away
+WR 124	15,000 light-years away
+Omega Centauri	17,000 light-years away
+Kepler's Supernova Remnant	17,000 light-years away
+V838 Monocerotis	20,000 light-years away
+Westerlund 2	20,000 light-years away
+NGC 3603	20,000 light-years away
+The Milky Way's center	25,000 light-years away
+The Milky Way	All around us, its center 25,000 light-years away
+Sagittarius A*	27,000 light-years away
+Tarantula Nebula	161,000 light-years away
+Large Magellanic Cloud	163,000 light-years away
+Cosmic Reef	163,000 light-years away
+R136	170,000 light-years away
+Small Magellanic Cloud	200,000 light-years away
+E0102	200,000 light-years away
+NGC 602	200,000 light-years away
+NGC 346	210,000 light-years away
+Andromeda Galaxy	2.5 million light-years away
+Triangulum Galaxy	3 million light-years away
+Centaurus A	12 million light-years away
+Cigar Galaxy	12 million light-years away
+Whirlpool Galaxy	25 million light-years away
+Pinwheel Galaxy	25 million light-years away
+Sombrero Galaxy	30 million light-years away
+M87*	55 million light-years away
+Virgo Cluster	55 million light-years away
+Antennae Galaxies	65 million light-years away
+NGC 1300	69 million light-years away
+Rubin's Galaxy	232 million light-years away
+Perseus Cluster	240 million light-years away
+Stephan's Quintet	290 million light-years away
+Arp 273	300 million light-years away
+Cartwheel Galaxy	500 million light-years away
+Pandora's Cluster	3 billion light-years away
+Bullet Cluster	3.8 billion light-years away
+Webb's First Deep Field	4.6 billion light-years away
+Hubble Ultra Deep Field	Galaxies up to 13 billion light-years away
+JADES Deep Field	Galaxies up to 13 billion light-years away

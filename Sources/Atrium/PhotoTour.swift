@@ -36,6 +36,9 @@ struct Tour: Sendable {
     /// Which photos: both sets, or one, each with a grid under it to hold the tour on one of its groups.
     static let which = Knob(key: "solar.tour", label: "Photos of", range: 0...2, standard: 0, section: "Show",
                             format: .choice(["Everything", "The Solar System", "Deep space"]))
+    /// The order of the tour: shuffled, or a journey outward from the Sun (`journey`).
+    static let order = Knob(key: "solar.order", label: "Order", range: 0...1, standard: 0, section: "Tour",
+                            format: .choice(["Shuffled", "Outward from the Sun"]))
     static let seconds = Knob(key: "solar.seconds", label: "Each view for", range: 20...300, standard: 60, section: "Tour", format: .seconds)
     static let zoom = Knob(key: "solar.zoom", label: "Zoom", range: 1...1.6, standard: 1.25, section: "Tour", format: .times)
     /// Fill the screen with every photo that's big enough (the default), or show each whole, worlds on black.
@@ -61,7 +64,7 @@ struct Tour: Sendable {
                                   shownWhen: captionLines.key)
     static let captionMargin = Knob(key: "solar.captionMargin", label: "Margin", range: 16...240, standard: 52, section: "Caption",
                                     format: .points, shownWhen: captionLines.key)
-    static let knobs = [which, seconds, zoom, framing, surface, brightness, soften, captionLines, factCount, factLayout, captionPlace, captionSize, captionMargin]
+    static let knobs = [which, order, seconds, zoom, framing, surface, brightness, soften, captionLines, factCount, factLayout, captionPlace, captionSize, captionMargin]
 
     /// The grid under Show's menu at `pick`: every group, each with its thumbnail (`<prefix>-thumb-<name>.jpg`).
     func showChoice(at pick: Double) -> PaletteChoice {
@@ -125,14 +128,38 @@ struct Tour: Sendable {
         return !fit.covers && view.pixels.x * view.pixels.y * fit.tight * fit.tight < screen.size.x * screen.size.y / 3
     }
 
-    /// The tour's next view for a scene on `screen`: from the set Show is at, or with Everything, the Solar System's
-    /// or deep space's at even odds, so neither drowns out the other. `<prefix>.photo` pins one photo by file name,
-    /// for trying one out.
-    static func next(after last: View?, on screen: Screen = Screen()) -> View? {
+    /// The journey outward: every body of both sets, nearest first, each with how far it is in the caption's words
+    /// (`tour-journey.tsv`). Where the journey has got to is kept by name under `journeyKey`.
+    static let journey: [(body: String, far: String)] = ((try? String(contentsOf: resource("tour-journey.tsv"), encoding: .utf8)) ?? "")
+        .split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { row in
+            let f = row.split(separator: "\t").map(String.init)
+            return f.count == 2 ? (f[0], f[1]) : nil
+        }
+    private static let stops = Dictionary(journey.enumerated().map { ($1.body, $0) }, uniquingKeysWith: { first, _ in first })
+    static let journeyKey = "solar.journey"
+    /// How far away a body is, as the caption says it on the journey.
+    static func far(_ body: String) -> String? { stops[body].map { journey[$0].far } }
+
+    /// The tour's next view for a scene on `screen`. Shuffled: from the set Show is at, or with Everything, the Solar
+    /// System's or deep space's at even odds, so neither drowns out the other. On the journey: the next view of the
+    /// next body outward among those Show allows, one view a stop, and from the nearest again after the farthest; a
+    /// copy that keeps its own place (`stop`: Settings', so the page doesn't take the desktop's stops) goes on from
+    /// there and leaves the shared one alone. `<prefix>.photo` pins one photo by file name, for trying one out.
+    static func next(after last: View?, on screen: Screen = Screen(), from stop: String? = nil) -> View? {
         let both = [solarSystem, deepSpace]
         if let pinned = both.lazy.compactMap({ tour in UserDefaults.standard.string(forKey: tour.prefix + ".photo").flatMap { file in
             tour.views.first { $0.file == file } } }).first { return pinned }
-        return [both, [solarSystem], [deepSpace]][Int(which.value)].randomElement()?.pickNext(after: last, on: screen)
+        let sets = [both, [solarSystem], [deepSpace]][Int(which.value)]
+        guard order.value > 0.5 else { return sets.randomElement()?.pickNext(after: last, on: screen) }
+        func place(_ body: String) -> Int { stops[body] ?? journey.count } // a body the table lacks comes last: a test keeps there from being one
+        let ahead = sets.flatMap { tour in
+            let (usable, bodies) = tour.allowed()
+            return bodies.map { (tour: tour, body: $0, usable: usable) }
+        }.sorted { place($0.body) < place($1.body) }
+        let at = stops[stop ?? UserDefaults.standard.string(forKey: journeyKey) ?? ""] ?? -1
+        guard let to = ahead.first(where: { place($0.body) > at }) ?? ahead.first else { return nil }
+        if stop == nil { UserDefaults.standard.setIfChanged(to.body, forKey: journeyKey) }
+        return to.tour.visit(to.body, of: to.usable, touring: ahead.count > 1, after: last, on: screen)
     }
 
     /// The views Settings allow now, and the bodies the tour moves between: those of the group it is held on, or all.
@@ -190,9 +217,12 @@ struct Tour: Sendable {
     }
 
     /// `count` of a body's facts, the next in its own shuffled order (the same order every launch), so none repeats
-    /// until all have shown. Where it's got to is kept per body under `<prefix>.factsSeen`.
+    /// until all have shown. Where it's got to is kept per body under `<prefix>.factsSeen`. On the journey the caption
+    /// says how far the body is, so the facts that say it too are left out.
     func nextFacts(_ body: String, count wanted: Int) -> [String] {
-        guard let all = facts[body], !all.isEmpty else { return [] }
+        let far = Tour.order.value > 0.5
+        guard let all = facts[body]?.filter({ !far || !$0.contains("light-years away") && !$0.contains("light-years from Earth") }),
+              !all.isEmpty else { return [] }
         var rng = SplitMix(state: body.utf8.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }) // FNV-1a: stable, unlike hashValue
         let order = Array(all.indices).shuffled(using: &rng)
         var seen = UserDefaults.standard.dictionary(forKey: prefix + ".factsSeen") as? [String: Int] ?? [:]
@@ -284,8 +314,14 @@ final class PhotoTour: SKScene, BatteryPaced {
     private var shownHolds = ""
     private var rush: Double?
     private var holds: String {
-        "\(Tour.which.value) \(Tour.solarSystem.held) \(Tour.deepSpace.held) \(Tour.zoom.value) \(Tour.framing.value) \(Tour.surface.value)"
+        "\(Tour.which.value) \(Tour.solarSystem.held) \(Tour.deepSpace.held) \(Tour.zoom.value) \(Tour.framing.value) \(Tour.surface.value) \(Tour.order.value)"
     }
+    /// Whether the tour is on its journey outward, to tell when it sets out.
+    private var journeying = false
+    /// Where this copy's own journey has got to, for a copy that fills no display (Settings', the render test's): it
+    /// sets out from where the desktop's is and takes none of its stops. Nil on a display, which keeps the shared one.
+    private lazy var ownStop: String? = NSScreen.screens.contains { $0.frame.size == size } ? nil
+        : UserDefaults.standard.string(forKey: Tour.journeyKey) ?? ""
     private var time = 0.0
     private var lastUpdate: TimeInterval?
     private let caption = SKNode()
@@ -314,6 +350,9 @@ final class PhotoTour: SKScene, BatteryPaced {
     private var captionView: View?
     private var shownFacts: [String] = []
     private var captionLayout: [Double] = []
+    private var captionSettings: [Double] {
+        [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin, Tour.order].map(\.value)
+    }
     private weak var host: SKView?
     /// Screen pixels per point, for how sharp a photo can be shown: those of the display this scene fills (a second
     /// display can differ from the main one), or for a copy that fills none (Settings', the render test's), the main
@@ -347,11 +386,12 @@ final class PhotoTour: SKScene, BatteryPaced {
         caption.alpha = 0
         addChild(caption)
         shownHolds = holds
+        journeying = Tour.order.value > 0.5
         applyKnobs()
         NotificationCenter.default.addObserver(self, selector: #selector(applyKnobs), name: UserDefaults.didChangeNotification, object: nil)
 
         // The first view straight away, so the wallpaper never opens on black, then the next in the background.
-        guard let first = Tour.next(after: nil, on: screen) else { return }
+        guard let first = pick(after: nil) else { return }
         var shown = Shown(view: first)
         let fills = Tour.framing.value < 0.5
         if first.kind == .live { shown.scene = liveScene(first) } else if let cut = Self.cut(first, on: screen, zoom: Tour.zoom.value, fill: fills) { shown = Shown(cut) }
@@ -370,8 +410,19 @@ final class PhotoTour: SKScene, BatteryPaced {
     @objc private func applyKnobs() {
         brightnessUniform.floatValue = Float(Tour.brightness.value)
         gainUniform.vectorFloat2Value = [gain(current), gain(next)]
-        if holds != shownHolds { shownHolds = holds; moveOn() }
-        let layout = [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin].map(\.value)
+        if holds != shownHolds {
+            shownHolds = holds
+            // Switched on, the journey sets out from the Sun, or from the nearest thing Show keeps it to.
+            if (Tour.order.value > 0.5) != journeying {
+                journeying.toggle()
+                if journeying {
+                    if ownStop != nil { ownStop = "" }
+                    UserDefaults.standard.removeObject(forKey: Tour.journeyKey)
+                }
+            }
+            moveOn()
+        }
+        let layout = captionSettings
         guard layout != captionLayout, let view = captionView else { return } // any defaults change lands here; most aren't ours
         captionLayout = layout
         if Tour.captionLines.value > 2.5, shownFacts.count != Int(Tour.factCount.value) + 1 {
@@ -444,7 +495,7 @@ final class PhotoTour: SKScene, BatteryPaced {
 
     /// Picks the next view and cuts its photo in the background, or builds its live scene, hidden until its turn.
     private func load() {
-        guard let view = Tour.next(after: current?.view, on: screen) else { return }
+        guard let view = pick(after: current?.view) else { return }
         if view.kind == .live {
             var shown = Shown(view: view)
             shown.scene = current?.view.file == view.file ? current?.scene : liveScene(view)
@@ -465,6 +516,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             show(shown, in: 1)
             next = shown
         }
+    }
+
+    /// The tour's next view for this copy, which on the journey keeps its own place if it fills no display.
+    private func pick(after last: View?) -> View? {
+        let view = Tour.next(after: last, on: screen, from: ownStop)
+        if ownStop != nil, journeying, let view { ownStop = view.body }
+        return view
     }
 
     /// A live view's scene, run inside this one: the host passes it each frame and the move to a view.
@@ -505,7 +563,7 @@ final class PhotoTour: SKScene, BatteryPaced {
     private func showCaption(_ view: View) {
         captionView = view
         shownFacts = Tour.captionLines.value > 2.5 ? Tour.of(view).nextFacts(view.body, count: Int(Tour.factCount.value) + 1) : []
-        captionLayout = [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin].map(\.value)
+        captionLayout = captionSettings
         layoutCaption()
         fadeInCaption()
     }
@@ -517,14 +575,15 @@ final class PhotoTour: SKScene, BatteryPaced {
         }]))
     }
 
-    /// Lays out the caption as Settings ask: the name (26 pt), a line on the photo (13 pt) and facts (12 pt, on one line
-    /// or one per line), all scaled by Size, in a corner or the middle of the top or bottom edge, Margin from the edges.
+    /// Lays out the caption as Settings ask: the name (26 pt), on the journey how far away it is (13 pt), a line on the
+    /// photo (13 pt) and facts (12 pt, on one line or one per line), all scaled by Size, in a corner or the middle of the top or bottom edge, Margin from the edges.
     /// It's painted once a view, each line over a soft shadow of itself thickened, which keeps the dimmer lines readable
     /// on a sunlit photo (Apollo's ground, the Moon's pale sky) and darkens nothing much beyond the words.
     private func layoutCaption() {
         caption.removeAllChildren()
         guard let view = captionView, Tour.captionLines.value > 0.5 else { caption.removeAllActions(); setCaption(0); return }
         var rows: [(text: String, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat)] = [(view.body, 26, .semibold, 0.82)]
+        if Tour.order.value > 0.5, let far = Tour.far(view.body) { rows.append((far, 13, .medium, 0.72)) }
         if Tour.captionLines.value > 1.5 { rows.append((liveCaption(view) ?? view.caption, 13, .regular, 0.6)) }
         if Tour.captionLines.value > 2.5, !shownFacts.isEmpty {
             rows += (Tour.factLayout.value > 0.5 ? shownFacts : [shownFacts.joined(separator: "  ·  ")]).map { ($0, 12, .regular, 0.45) }

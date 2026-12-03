@@ -168,3 +168,49 @@ import Testing
     #expect(PhotoTour.stay(60, small: false) == 60 && PhotoTour.stay(60, small: true) == 30)
     #expect(PhotoTour.stay(20, small: true) == 12)
 }
+
+/// The journey's table has every world and object the photos show, each once, so none is left to the end of a pass.
+@Test func spaceTourJourneyKnowsEveryBody() {
+    let bodies = Tour.solarSystem.bodies + Tour.deepSpace.bodies, stops = Tour.journey.map(\.body)
+    #expect(Set(bodies).subtracting(stops).isEmpty, "no row for \(Set(bodies).subtracting(stops).sorted())")
+    #expect(Set(stops).count == stops.count && Set(stops).subtracting(bodies).isEmpty, "rows for nothing: \(Set(stops).subtracting(bodies).sorted())")
+    #expect(stops.first == "The Sun" && Tour.far("Jupiter") == "778 million km from the Sun")
+    #expect(Tour.journey.allSatisfy { !$0.far.isEmpty })
+}
+
+/// With Order at Outward from the Sun the tour visits every body once a pass, nearest first, the Solar System and
+/// then deep space, and begins again; Show keeps it to one set or one kind of object, in the same order; and a copy
+/// that keeps its own place takes none of the shared journey's stops.
+@MainActor @Test func spaceTourJourneysOutward() {
+    let defaults = UserDefaults.standard
+    let keys = ["solar.order", "solar.tour", "deep.show", Tour.journeyKey, "solar.seen", "solar.recent", "deep.seen", "deep.recent"]
+    defer { keys.forEach(defaults.removeObject) }
+    keys.forEach(defaults.removeObject)
+    defaults.set(1.0, forKey: "solar.order")
+    func pass(_ count: Int) -> [String] {
+        var last: Tour.View?
+        return (0..<count).compactMap { _ in last = Tour.next(after: last); return last?.body }
+    }
+    let all = Tour.journey.map(\.body)
+    #expect(pass(all.count + 2) == all + all.prefix(2))
+    #expect(Tour.next(after: nil, from: "Jupiter")?.body == "Io")
+    #expect(defaults.string(forKey: Tour.journeyKey) == all[1]) // Io was the copy's own stop, not the journey's
+
+    defaults.set(2.0, forKey: "solar.tour")
+    let deep = all.filter(Tour.deepSpace.bodies.contains)
+    #expect(pass(3) == Array(deep.prefix(3))) // on from Mercury: the nearest of deep space
+    defaults.set("Galaxies", forKey: "deep.show")
+    let galaxies = Tour.deepSpace.views.filter { $0.group == "Galaxies" }.map(\.body)
+    #expect(pass(4).allSatisfy(galaxies.contains))
+}
+
+/// On the journey the caption says how far each body is, so its facts leave out the ones that say it too.
+@MainActor @Test func spaceTourFactsLeaveTheDistanceToTheJourney() {
+    let defaults = UserDefaults.standard
+    defer { ["solar.order", "deep.factsSeen"].forEach(defaults.removeObject) }
+    let all = Tour.deepSpace.facts["Crab Nebula"] ?? []
+    #expect(all.contains { $0.contains("light-years away") })
+    defaults.set(1.0, forKey: "solar.order")
+    let shown = (0..<all.count).flatMap { _ in Tour.deepSpace.nextFacts("Crab Nebula", count: 1) }
+    #expect(!shown.isEmpty && !shown.contains { $0.contains("light-years away") })
+}
