@@ -62,8 +62,8 @@ class WeatherScene: SKScene, BatteryPaced {
     /// `calmRate` under fair skies and fog, whose clouds drift under 1 px a frame at 15 fps (2 at Cloud speed 15×);
     /// none in drizzle, rain, snow and storms, whose streaks, flakes and flashes are fast. Set as each weather is built.
     private(set) var batteryRate: Int? { didSet { batteryRateChanged(from: oldValue) } }
-    /// 30 fps at most under the same calm skies on any power (Dave's call, 2026-12-02): at 60 the clouds moved a
-    /// third of a device pixel a frame, and the stars' twinkle is slower than that.
+    /// 30 fps at most under the same calm skies on any power (Dave's call, 2026-12-02): at 60 the nearest clouds
+    /// moved a sixth of a device pixel a frame, and the stars' twinkle is slower than that.
     private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
     /// The ceiling on battery in calm weather, for a wallpaper built on this one whose own motion is faster to take
     /// back (as A Tree for the Year did for its sway, until it was cut; nothing does now).
