@@ -109,3 +109,36 @@ import Testing
         #expect(out.min() == 100 && out.max() == 100, "pixels \(pixels): \(out.min() ?? 0) to \(out.max() ?? 0)")
     }
 }
+
+/// The field's blue says how hard the wind converges, for the streaks to brighten by as particles would crowd
+/// together: the middle value in even air, above it where the wind closes in, below it where it spreads.
+@MainActor @Test func windFieldMarksConvergence() {
+    let (cols, rows) = (24, 16)
+    func blue(_ u: (Float) -> Float) -> [UInt8] { // an east wind that varies across the grid, x from -1 to 1
+        let field = (0..<rows).flatMap { _ in (0..<cols).map { u(Float($0) / Float(cols - 1) * 2 - 1) } }
+        let forecast = WindField.Forecast(centre: CLLocationCoordinate2D(), cols: cols, rows: rows, times: [0], u: [field],
+                                          v: [[Float](repeating: 0, count: cols * rows)])
+        let bytes = WindField.texels(forecast, at: Date()).bytes
+        return stride(from: 2, to: bytes.count, by: 4).map { bytes[$0] }
+    }
+    let middle = 30 * WindField.texels.x + WindField.texels.x / 2
+    #expect(blue { _ in 5 }.allSatisfy { (127...128).contains($0) }) // 127.5, either side of it
+    #expect(blue { -8 * $0 }[middle] > 140) // blowing in from both sides
+    #expect(blue { 8 * $0 }[middle] < 115)
+}
+
+/// The map's tiles on disk are bounded: over the limit, the ones drawn longest ago go until three quarters of it are left.
+@Test func windTileCacheIsBounded() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "atrium-tiles-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder.appending(path: "day/6"), withIntermediateDirectories: true)
+    for (age, name) in ["day/6/new.jpeg", "day/6/older.jpeg", "day/6/oldest.jpeg"].enumerated() {
+        let file = folder.appending(path: name)
+        try Data(count: 1000).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600 * Double(age))], ofItemAtPath: file.path)
+    }
+    EarthTiles.prune(folder, over: 3500)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "day/6").path).count == 3) // under the limit, all kept
+    EarthTiles.prune(folder, over: 2500)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "day/6").path) == ["new.jpeg"]) // down to 1875 bytes or less
+}

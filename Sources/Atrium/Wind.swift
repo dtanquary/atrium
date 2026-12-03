@@ -7,7 +7,13 @@ import SpriteKit
 /// The live wind around you, drawn as streaks flowing along it, after the hint.fm wind map and earth.nullschool.
 /// The wind comes from `WindField` as a small texture. There are no particles on the CPU: every pixel traces the
 /// wind upstream and asks whether a streak has just passed it (see `source`).
-final class WindScene: SKScene {
+final class WindScene: SKScene, BatteryPaced {
+    /// On battery, its wallpaper's 20 fps.
+    let batteryRate: Int? = nil
+    /// Trial, until Dave has compared the two on his own screen: `defaults write com.dtanquary.atrium wind.cap30 -bool
+    /// true` holds it to 30 fps on mains power too, within 5 s and with no relaunch. A streak's head moves 1 to 5
+    /// device pixels a frame at 30, along its own line.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
     // half the continent nearly always has a low or a front in it, where a region on an ordinary day blows one way;
     // it's also what the menu's tile and the site show
     nonisolated static let zoom = Knob(key: "wind.zoom", label: "Zoom", range: 0...2, standard: 2, section: "Map",
@@ -46,7 +52,7 @@ final class WindScene: SKScene {
     private let uniforms = (clock: SKUniform(name: "u_clock", float: 0), vmax: SKUniform(name: "u_vmax", float: 10),
                             rect: SKUniform(name: "u_rect", vectorFloat4: .zero), trail: SKUniform(name: "u_trail", float: 2),
                             density: SKUniform(name: "u_density", float: 0.6), brush: SKUniform(name: "u_brush", float: 1),
-                            pace: SKUniform(name: "u_pace", float: 5), wash: SKUniform(name: "u_wash", float: 0.1))
+                            pace: SKUniform(name: "u_pace", float: 5), wash: SKUniform(name: "u_wash", float: 0.1), ref: SKUniform(name: "u_ref", float: 8))
     /// The background's kind (1 relief, 2 day, 3 night) and its sliders.
     private let ground = (kind: SKUniform(name: "u_kind", float: 0), opacity: SKUniform(name: "u_opacity", float: 0.35),
                           brightness: SKUniform(name: "u_brightness", float: 1), saturation: SKUniform(name: "u_saturation", float: 0.4))
@@ -81,7 +87,7 @@ final class WindScene: SKScene {
         streaks.anchorPoint = .zero
         streaks.shader = SKShader(source: Self.source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]),
-            SKUniform(name: "u_field", texture: field), uniforms.clock, uniforms.vmax, uniforms.rect, uniforms.trail, uniforms.density, uniforms.brush, uniforms.pace, uniforms.wash,
+            SKUniform(name: "u_field", texture: field), uniforms.clock, uniforms.vmax, uniforms.rect, uniforms.trail, uniforms.density, uniforms.brush, uniforms.pace, uniforms.wash, uniforms.ref,
             SKUniform(name: "u_dark", float: dark ? 1 : 0), SKUniform(name: "u_noise", texture: Self.noise),
         ] + stops.indices.map { SKUniform(name: "u_c\($0)", vectorFloat3: stops[$0]) })
         half.addChild(streaks)
@@ -107,7 +113,9 @@ final class WindScene: SKScene {
     @objc private func applyKnobs() {
         uniforms.brush.floatValue = Float(Self.look.value)
         uniforms.trail.floatValue = Float(2 * Self.length.value)
-        uniforms.density.floatValue = Float(Self.density.value)
+        // a town's streaks run three times as far across the screen as half a continent's, so fewer of them make as
+        // much ink: at the full count they were an even haze with the map lost under it
+        uniforms.density.floatValue = Float(Self.density.value) * (Int(Self.zoom.value) == 0 ? 0.4 : 1)
         uniforms.wash.floatValue = Float(Self.wash.value) * (dark ? 1 : 0.5) // ink on paper reads stronger
         ground.opacity.floatValue = Float(Self.opacity.value)
         ground.brightness.floatValue = Float(Self.brightness.value)
@@ -119,16 +127,20 @@ final class WindScene: SKScene {
         drawMap()
         fetchEarth()
         if rezoom {
-            // the grid is 1.2 screen widths across and 0.8 up, centred on you
-            let w = Float(size.width)
-            uniforms.rect.vectorFloat4Value = [w / 2 - 0.6 * w, Float(size.height) / 2 - 0.4 * w, 1.2 * w, 0.8 * w]
+            // the grid is 1.2 of the screen's longer side across and 0.8 up, centred on you
+            let across = Float(max(size.width, size.height))
+            uniforms.rect.vectorFloat4Value = [Float(size.width) / 2 - 0.6 * across, Float(size.height) / 2 - 0.4 * across, 1.2 * across, 0.8 * across]
             uniforms.pace.floatValue = [14, 8, 5][zoomShown] // pt/s per m/s: faster close up, as nullschool does, or a town looks frozen
             showField()
             if view != nil { poll() } // not from init: the render tests would fetch, from a guessed place, into the app's cache
         }
     }
 
-    private var place: WindMap { WindMap(centre: mapCentre, kmAcross: WindField.spans[zoomShown], size: size, pixels: pixels) }
+    /// The zoom's span runs along the screen's longer side, so a display stood on end shows the same map turned, with
+    /// the wind's grid covering all but its top and bottom tenth, and not a narrow one with wind for under half of it.
+    private var place: WindMap {
+        WindMap(centre: mapCentre, kmAcross: WindField.spans[zoomShown] * size.width / max(size.width, size.height), size: size, pixels: pixels)
+    }
 
     /// The relief or Earth image for the zoom and where you are, from what's on disk. A plain sprite of the
     /// background colour without one (SKRenderer, in the tests, ignores backgroundColor). Blue Marble's land, by day
@@ -156,12 +168,15 @@ final class WindScene: SKScene {
     /// light and shade on the background colour (grey 205 is level ground or water), Opacity its strength. 1 is an
     /// image (Earth by day, terrain, the satellite), laid over the background at the Opacity, or in Light Mode printed
     /// on the paper lightened, since dark greens at a third turned the paper muddy. 2 is the night's lights, added, or
-    /// in Light Mode printed as ink.
+    /// in Light Mode printed as ink: tinted amber, with two and a half times the Saturation, so that the standard 0.4
+    /// leaves them their own colour (at 0.4 of it they were lavender grey on the navy ground).
     private static let mapSource = """
     void main() {
         vec3 raw = texture2D(u_texture, v_tex_coord).rgb;
         vec3 t = raw * u_brightness;
-        t = max(mix(vec3(dot(t, vec3(0.2126, 0.7152, 0.0722))), t, u_saturation), 0.0);
+        // the night's lights are sodium amber, and keep their colour at the Saturation that greys the day's land
+        if (u_kind > 1.5) { t *= vec3(1.0, 0.84, 0.58); }
+        t = max(mix(vec3(dot(t, vec3(0.2126, 0.7152, 0.0722))), t, u_kind > 1.5 ? u_saturation * 2.5 : u_saturation), 0.0);
         vec3 c;
         if (u_kind < 0.5) {
             float s = clamp((raw.r - 0.804) * 5.0, -1.0, 1.0) * u_opacity / 0.35;
@@ -182,6 +197,7 @@ final class WindScene: SKScene {
 
     /// The wind now, blended between forecast hours, into the texture.
     private func showField() {
+        mainsRate = UserDefaults.standard.bool(forKey: "wind.cap30") ? 30 : nil // read here, every 5 s, so `defaults write` shows while it runs
         let centre = WindField.shared.forecast(zoom: zoomShown).centre
         if centre.latitude != mapCentre.latitude || centre.longitude != mapCentre.longitude {
             drawMap()
@@ -189,6 +205,10 @@ final class WindScene: SKScene {
         }
         let (bytes, vmax) = WindField.shared.texels(zoom: zoomShown, at: Date())
         uniforms.vmax.floatValue = vmax
+        // what counts as strong: the forecast's strongest wind, or a fresh breeze if it has none. A town's wind is
+        // much the same across the screen, so there it takes a strong breeze: a gentle day is drawn gentle, where
+        // against its own modest best every day was drawn at full brightness.
+        uniforms.ref.floatValue = max(vmax, zoomShown == 0 ? 12 : 8)
         field.modifyPixelData { data, length in bytes.withUnsafeBytes { data?.copyMemory(from: $0.baseAddress!, byteCount: min(length, $0.count)) } }
     }
 
@@ -223,7 +243,8 @@ final class WindScene: SKScene {
     static let source = shaderCommon + """
     void main() {
         vec2 pts = v_tex_coord * u_size;
-        vec2 here = (texture2D(u_field, (pts - u_rect.xy) / u_rect.zw).rg - 0.5) * 2.0 * u_vmax;
+        vec4 field = texture2D(u_field, (pts - u_rect.xy) / u_rect.zw);
+        vec2 here = (field.rg - 0.5) * 2.0 * u_vmax;
         float windHere = length(here);
         // Comets live 2.25 tails and their whole tail fades as they die; brush strokes stop after 0.45–1.5 tails
         // and the stroke then fades where it lies, as hint.fm's do
@@ -231,11 +252,14 @@ final class WindScene: SKScene {
         float period = 3600.0 / floor(3600.0 / (life + (u_brush > 0.5 ? 3.0 * u_trail : 0.5))); // divides an hour, where the clock wraps
         float cellSize = 5.0, margin = 0.28;
         mat2 turn = mat2(0.921, 0.389, -0.389, 0.921);
+        // where the wind converges particles would crowd together, so streaks there are brighter, and dimmer where it
+        // spreads: how much it does is in the field's blue (`WindField.texels`)
+        float gain = 2.2 * (1.0 + 0.8 * (field.b * 2.0 - 1.0));
         vec2 q = pts;
         vec2 vel = vec2(0.0);
         float tau = 0.0, dist = 0.0, sum = 0.0, film = 0.0;
         for (int k = 0; k < 64; k++) {
-            if (k - 2 * (k / 2) == 0) { vel = (texture2D(u_field, (q - u_rect.xy) / u_rect.zw).rg - 0.5) * 2.0 * u_vmax * u_pace; }
+            if (k - 4 * (k / 4) == 0) { vel = (texture2D(u_field, (q - u_rect.xy) / u_rect.zw).rg - 0.5) * 2.0 * u_vmax * u_pace; }
             float speed = max(length(vel), 0.3);
             vec2 dir = vel / speed;
             float h = clamp(speed * 0.06, 0.8, 1.5);
@@ -250,30 +274,31 @@ final class WindScene: SKScene {
                     float x = u_clock + period * r.w - ts;
                     float a = x - period * floor(x / period);
                     float lived = life * (0.3 + 0.7 * fract(r.w * 13.7));
+                    float passed = u_brush > 0.5 ? smoothstep(lived, lived * 0.85, ts) : step(ts, life);
                     float b = exp(-a / u_trail) * smoothstep(0.0, 0.4, ts) * (u_brush > 0.5
-                            ? smoothstep(lived, lived * 0.85, ts) * smoothstep(reach, reach * 0.7, dist + along)
+                            ? passed * smoothstep(reach, reach * 0.7, dist + along)
                             : smoothstep(life, life * 0.6, ts + a) * smoothstep(reach, reach * 0.7, dist + along + a * windHere * u_pace));
-                    float line = smoothstep(0.85, 0.25, length(rel + dir * along)) * (0.55 + 0.45 * r.x / (u_density * 0.3));
-                    sum += b * line;
+                    float bright = 0.55 + 0.45 * r.x / (u_density * 0.3);
+                    // how much of this pixel the line covers, a point wide: the streak's brightness is worked out
+                    // first and the cover multiplies it, so a line lying between two rows of pixels is two rows at
+                    // half strength and not two at three quarters, which beaded shallow lines into dashes
+                    float line = max(1.0 - length(rel + dir * along), 0.0);
+                    sum += line * (1.0 - exp(-gain * b * bright));
                     // a faint film where streaks have passed, like the residue 8-bit fading leaves on the references
-                    film += line * exp(-a / (6.0 * u_trail));
+                    film += line * bright * exp(-a / (6.0 * u_trail)) * passed;
                 }
             }
             tau += h / speed;
             dist += h;
             q -= dir * h;
+            if (tau > life) { break; } // no streak lives long enough to have come from further upstream
         }
-        // colour and brightness by speed, against the strongest wind in the forecast (hint.fm scales to the day's too)
-        float s = sqrt(clamp(windHere / max(u_vmax, 8.0), 0.0, 1.0)) * 3.0;
-        // where the wind converges particles would crowd together, so streaks there are brighter, and dimmer where it spreads
-        vec2 e = vec2(20.0, 0.0);
-        float div = texture2D(u_field, (pts + e.xy - u_rect.xy) / u_rect.zw).r - texture2D(u_field, (pts - e.xy - u_rect.xy) / u_rect.zw).r
-                  + texture2D(u_field, (pts + e.yx - u_rect.xy) / u_rect.zw).g - texture2D(u_field, (pts - e.yx - u_rect.xy) / u_rect.zw).g;
-        float crowd = clamp(-div * 2.0 * u_vmax / max(windHere, 1.0), -1.0, 1.0);
-        // brightness saturates at half the day's strongest wind, as hint.fm's does, so every day has highlights
-        float fast = clamp(windHere / (0.5 * max(u_vmax, 8.0)), 0.0, 1.0);
+        // colour and brightness by speed, against `u_ref`, the strongest wind in the forecast (hint.fm scales to the day's too)
+        float s = sqrt(clamp(windHere / u_ref, 0.0, 1.0)) * 3.0;
+        // brightness saturates at half of that, as hint.fm's does, so every day has highlights
+        float fast = clamp(windHere / (0.5 * u_ref), 0.0, 1.0);
         // a soft wash of the speed's colour, so windy regions sit in a faint pool of it and calm ones stay dark
-        float glow = (1.0 - exp(-2.2 * sum * (1.0 + 0.8 * crowd))) * (0.4 + 0.6 * fast) + 0.06 * min(film, 1.0) + u_wash * fast * fast;
+        float glow = min(sum, 1.0) * (0.4 + 0.6 * fast) + 0.06 * min(film, 1.0) + u_wash * fast * fast;
         glow = min(glow, 1.0);
         vec3 c = s < 1.0 ? mix(u_c0, u_c1, s) : (s < 2.0 ? mix(u_c1, u_c2, s - 1.0) : mix(u_c2, u_c3, s - 2.0));
         if (u_dark < 0.5) { c = c / max(max(c.r, c.g), c.b) * (0.6 - 0.08 * s); } // ink, deeper where it's windier
@@ -284,7 +309,12 @@ final class WindScene: SKScene {
 
 /// The 10 m wind on a grid around you, from Open-Meteo's hourly forecast (free, no key, CC BY 4.0), over 1.2 screen
 /// widths by 0.8 at the zoom's span, in one request: the next 24 hours, fetched every 6 hours for the zoom on screen
-/// (or now, with Refresh Now), serving every display. Open-Meteo counts each point as one of its free 10,000 calls a
+/// (or now, with Refresh Now), serving every display. For a town or a region it is Open-Meteo's best model for the
+/// place (HRRR's 3 km in the US); for half the continent, where the points are 180 km apart, it is NOAA's global GFS
+/// alone: the best-model mix changes model at each one's border (HRRR stops in mid-Canada) and a point of a 3 km
+/// model that falls on a lake or an estuary reads twice its neighbours, so the map was blotches the size of a grid
+/// cell and rings round them, where GFS's 13 km cells give the lows, fronts and lake winds as they lie (both rendered
+/// from the same hour, 2026-12-03). Open-Meteo counts each point as one of its free 10,000 calls a
 /// day, so the grid is as coarse as each zoom allows: 12 × 8 for a town (points 9 km apart, as fine as the models
 /// there), and 24 × 16 for a region or half the continent, where 12 × 8 lost real structure: a low's tight spiral
 /// became a broad bend, and a region's eddies and fast lanes over lakes smoothed away (both checked side by side,
@@ -310,8 +340,8 @@ final class WindScene: SKScene {
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
 
-    /// Where a zoom's last reply is kept. `-2` since 2026-12-03, when the grid's rows moved onto the map's Mercator:
-    /// the replies before, named without it, are for other points.
+    /// Where a zoom's last reply is kept. `-2` since 2026-12-03, when the grid's rows moved onto the map's Mercator
+    /// and half the continent went to one model: the replies before, named without it, are for other points.
     private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-2.json") }
 
     /// Fetches the forecast for a zoom once what we have is `every` old or for somewhere else, at most every 10 minutes
@@ -335,7 +365,7 @@ final class WindScene: SKScene {
             URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "24"),
             URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "cell_selection", value: "nearest"),
-        ]
+        ] + (zoom == 2 ? [URLQueryItem(name: "models", value: "gfs_global")] : []) // one model for half a continent, see the type's note
         Task {
             guard let (data, _) = try? await URLSession.shared.data(from: url.url!), let forecast = Self.forecast(from: data, zoom: zoom)
             else { return }
@@ -415,9 +445,12 @@ final class WindScene: SKScene {
     }
 
     /// The wind at a moment, blended between forecast hours, smoothly upsampled (Catmull–Rom) to `texels` as
-    /// RGBA bytes: east and north in red and green, 0.5 for calm, ±1 for `vmax`, the strongest wind in the forecast.
-    func texels(zoom: Int, at date: Date) -> (bytes: [UInt8], vmax: Float) {
-        let forecast = forecast(zoom: zoom), t = date.timeIntervalSince1970, times = forecast.times
+    /// RGBA bytes: east and north in red and green, 0.5 for calm, ±1 for `vmax`, the strongest wind in the forecast;
+    /// and in blue how hard it converges there, which the shader took four more reads a pixel to find.
+    func texels(zoom: Int, at date: Date) -> (bytes: [UInt8], vmax: Float) { Self.texels(forecast(zoom: zoom), at: date) }
+
+    static func texels(_ forecast: Forecast, at date: Date) -> (bytes: [UInt8], vmax: Float) {
+        let t = date.timeIntervalSince1970, times = forecast.times
         let h = max((times.lastIndex { $0 <= t } ?? 0), 0), next = min(h + 1, times.count - 1)
         let f = Float(next > h ? min(max((t - times[h]) / (times[next] - times[h]), 0), 1) : 0)
         let u = zip(forecast.u[h], forecast.u[next]).map { $0 + ($1 - $0) * f }
@@ -425,13 +458,22 @@ final class WindScene: SKScene {
         var vmax: Float = 3
         for k in forecast.u.indices { for i in forecast.u[k].indices { vmax = max(vmax, hypot(forecast.u[k][i], forecast.v[k][i])) } }
 
-        let (tx, ty) = Self.texels
-        var bytes = [UInt8](repeating: 255, count: tx * ty * 4)
+        let (tx, ty) = texels
+        var bytes = [UInt8](repeating: 255, count: tx * ty * 4), fine = (u: [Float](repeating: 0, count: tx * ty), v: [Float](repeating: 0, count: tx * ty))
         for y in 0..<ty { for x in 0..<tx {
             let gx = (Float(x) + 0.5) / Float(tx) * Float(forecast.cols - 1), gy = (Float(y) + 0.5) / Float(ty) * Float(forecast.rows - 1)
             let o = (y * tx + x) * 4, size = (forecast.cols, forecast.rows)
-            bytes[o] = UInt8((min(max(0.5 + 0.5 * Self.catmullRom(u, size, gx, gy) / vmax, 0), 1) * 255).rounded())
-            bytes[o + 1] = UInt8((min(max(0.5 + 0.5 * Self.catmullRom(v, size, gx, gy) / vmax, 0), 1) * 255).rounded())
+            fine.u[y * tx + x] = catmullRom(u, size, gx, gy)
+            fine.v[y * tx + x] = catmullRom(v, size, gx, gy)
+            bytes[o] = UInt8((min(max(0.5 + 0.5 * fine.u[y * tx + x] / vmax, 0), 1) * 255).rounded())
+            bytes[o + 1] = UInt8((min(max(0.5 + 0.5 * fine.v[y * tx + x] / vmax, 0), 1) * 255).rounded())
+        } }
+        // where the wind converges, particles would crowd together: how much it does, against its own speed, from
+        // -1 where it spreads to 1 (0.5 is neither), for the streaks to brighten by
+        for y in 0..<ty { for x in 0..<tx {
+            let (l, r, d, t) = (y * tx + max(x - 1, 0), y * tx + min(x + 1, tx - 1), max(y - 1, 0) * tx + x, min(y + 1, ty - 1) * tx + x)
+            let converging = -(fine.u[r] - fine.u[l] + fine.v[t] - fine.v[d]) / max(hypot(fine.u[y * tx + x], fine.v[y * tx + x]), 1)
+            bytes[(y * tx + x) * 4 + 2] = UInt8((min(max(0.5 + 0.5 * converging, 0), 1) * 255).rounded())
         } }
         return (bytes, vmax)
     }
@@ -564,11 +606,19 @@ struct WindMap {
         let images: [(Double, Int, Int, CGImage)] = earthTiles(layers).compactMap { tile in
             guard let source = CGImageSourceCreateWithURL(tile.file as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: tile.file.path) // drawn now: the last to go (`EarthTiles.prune`)
             // a finer layer's black is where it has no data (Landsat's sea), so the layer under it shows there
             return (288 / pow(2, Double(tile.level)), tile.column, tile.row,
                     tile.base ? image : image.copy(maskingColorComponents: [0, 6, 0, 6, 0, 6]) ?? image)
         }
-        guard !images.isEmpty, let image = draw(grey: false, fill: 0, tiles: images) else { return nil }
+        guard !images.isEmpty, var image = draw(grey: false, fill: 0, tiles: images) else { return nil }
+        // a layer magnified many times over with nothing finer on top (the night's lights in a town, 7 points to each
+        // of their pixels) is blurred by half a pixel of its own, or its lights are squares
+        let magnified = scale / Self.radius(at: centre.latitude) * 111.32 * 288 / 512 / pow(2, Double(layers[0].finest))
+        if layers.count == 1, magnified > 2 {
+            let soft = CIImage(cgImage: image).clampedToExtent().applyingGaussianBlur(sigma: 0.5 * magnified * pixels)
+            image = Self.imaging.createCGImage(soft, from: CGRect(x: 0, y: 0, width: image.width, height: image.height)) ?? image
+        }
         return SKTexture(cgImage: detail ? Self.sharpened(image, radius: 8 * pixels) ?? image : image) // 8 points wide
     }
 
@@ -584,7 +634,7 @@ struct WindMap {
 
 /// NASA imagery from GIBS, the Global Imagery Browse Services (public domain; no key), in geographic tiles of 512 px:
 /// a level-n tile is 288/2ⁿ degrees across, counted from 180° W and 90° N. Most of it never changes, so tiles are kept
-/// for good; the satellite's are kept for its one day.
+/// until there are 200 MB of them (`EarthTiles.prune`); the satellite's are kept for its one day.
 struct Imagery {
     let name: String, path: String, format: String, finest: Int
     /// Drawn over the layer under it at every zoom, not only where that one runs out of detail.
@@ -654,10 +704,29 @@ struct Imagery {
                     }
                 }
             }
+            Task.detached(priority: .utility) { Self.prune() }
             pending.subtract(wanted.map(\.file))
             let calls = waiting
             waiting = []
             for call in calls { call() }
+        }
+    }
+
+    /// Tiles are kept until there are 200 MB of them, about nine places at every zoom and background on a Retina
+    /// display. Past that the ones drawn longest ago go, down to 150 MB, and are fetched again if their place is
+    /// ever shown: `WindMap.earth` marks each tile it draws.
+    nonisolated static func prune(_ folder: URL = URL.cachesDirectory.appending(path: "com.dtanquary.atrium/earth"), over limit: Int = 200_000_000) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let files = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []).compactMap { file -> (file: URL, size: Int, drawn: Date)? in
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
+                  let size = values.fileSize, let drawn = values.contentModificationDate else { return nil }
+            return (file, size, drawn)
+        }
+        var total = files.reduce(0) { $0 + $1.size }
+        guard total > limit else { return }
+        for old in files.sorted(by: { $0.drawn < $1.drawn }) where total > limit * 3 / 4 {
+            try? FileManager.default.removeItem(at: old.file)
+            total -= old.size
         }
     }
 }
