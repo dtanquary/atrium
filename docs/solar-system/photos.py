@@ -150,7 +150,7 @@ PHOTOS = [
     dict(name='mars-express', saturation=0.7, src='mars/mars-disc-hrsc-tharsis-valles.png', kind='disc', body='Mars', at=(0.6, 0.55),
          credit='ESA/DLR/FU Berlin/G. Michael', licence='CC BY-SA 3.0 IGO', source='https://www.esa.int/ESA_Multimedia/Images/2023/05/Global_Mars_in_colour',
          caption="Tharsis and Valles Marineris, from Mars Express's global mosaic · enhanced color"),
-    dict(name='mars-nicholson', src='mars/mars-closeup-hrsc-nicholson-crater.jpg', kind='closeup', body='Mars', crop=(0, 0, 1, 0.96), at=(0.5, 0.55),
+    dict(name='mars-nicholson', cap=5120, src='mars/mars-closeup-hrsc-nicholson-crater.jpg', kind='closeup', body='Mars', crop=(0, 0, 1, 0.96), at=(0.5, 0.55),
          credit='ESA/DLR/FU Berlin (G. Neukum)', licence='CC BY-SA 3.0 IGO',
          source='https://commons.wikimedia.org/wiki/File:Colour_nadir_view_of_Nicholson_Crater_ESA233625.jpg', caption='Nicholson crater · Mars Express'),
     dict(name='mars-coprates', src='mars/mars-closeup-hirise-coprates-catena-PIA22331.tif', kind='closeup', body='Mars', at=(0.75, 0.32),
@@ -613,7 +613,7 @@ MOON_SURFACE = [
          source='https://www.flickr.com/photos/projectapolloarchive/21470506269', caption='Pete Conrad at Surveyor 3, landed two years before · Apollo 12, 1969'),
 ]
 OTHER_SURFACE = {
-    'Titan': [dict(name='titan-huygens', src=O + 'titan-huygens-surface-first-colour-PIA07232.jpg', kind='surface', body='Titan', quality=70,
+    'Titan': [dict(name='titan-huygens', src=O + 'titan-huygens-surface-first-colour-PIA07232.tif', kind='surface', body='Titan', quality=70,
                    crop=(0.211, 0.046, 0.789, 0.952), feather=0.1, credit='NASA/JPL/ESA/University of Arizona', licence='Public domain',
                    source='https://photojournal.jpl.nasa.gov/catalog/PIA07232',
                    caption="The only photo from its surface; the pebbles are 4 to 15 cm · Huygens, 2005 · colors from its spectra")],
