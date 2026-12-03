@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Cuts a photo tour's photos: level the black of space, crop to the subject, cap the size, save HEIC + a thumbnail.
 
-    SOLAR_ORIGINALS=/path/to/originals python3 prep.py [name ...]             # Solar System Tour (this folder's photos.py)
-    TOUR=deep SOLAR_ORIGINALS=/path/to/originals python3 prep.py [name ...]   # Deep Space Tour (../deep-space/photos.py)
-Writes Sources/Atrium/Resources/<prefix>-<name>.heic, <prefix>-thumb-<group>.jpg, and <prefix>-photos.tsv. The originals aren't
-in the repo (about 2 GB); each one's source page is in photos.py, and `src` is its path under SOLAR_ORIGINALS.
+    SOLAR_ORIGINALS=/path/to/originals/solar python3 prep.py [name ...]             # the Solar System (this folder's photos.py)
+    TOUR=deep SOLAR_ORIGINALS=/path/to/originals/solar python3 prep.py [name ...]   # deep space (../deep-space/photos.py)
+Writes Sources/Atrium/Resources/<prefix>-<name>.heic, <prefix>-thumb-<group>.jpg, and <prefix>-photos.tsv (or into TOUR_OUT,
+to look a whole run over before it replaces anything; a run into an empty folder has to cut every photo). The originals
+aren't in the repo (about 12 GB): they are kept in ~/Development/atrium-space-tour-sources, each one's address, size and
+SHA-256 are in originals.tsv beside this script, and `src` is its path under SOLAR_ORIGINALS.
 Needs numpy, Pillow, scipy, and ffmpeg for 16-bit TIFFs.
 """
-import io, json, os, subprocess, sys, tempfile
+import io, json, math, os, subprocess, sys, tempfile
 import numpy as np
 from PIL import Image, ImageCms
 from scipy import ndimage
@@ -17,31 +19,65 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PREFIX = os.environ.get('TOUR', 'solar')
 TABLES = {'solar': HERE, 'deep': os.path.join(HERE, '../deep-space')}[PREFIX]
 ORIGINALS = os.environ.get('SOLAR_ORIGINALS', os.path.join(HERE, 'originals'))
-RES = os.path.join(HERE, '../../Sources/Atrium/Resources')
+RES = os.environ.get('TOUR_OUT', os.path.join(HERE, '../../Sources/Atrium/Resources'))
+# The screen a photo is cut to stay sharp on: a 16-inch MacBook Pro's, in pixels.
+SCREEN = (3456, 2234)
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
 sys.path.insert(0, TABLES)
 from photos import PHOTOS, HEADER  # noqa: E402
 
 
-def load(path, crop=None):
-    """RGB floats 0..1, colour-managed to sRGB when the file carries a profile. `crop` (fractions) is taken before
-    converting, so a 30,000-pixel panorama never becomes gigabytes of floats; the second value says if it was."""
+def load(path, crop=None, plenty=None):
+    """RGB floats 0..1, colour-managed to sRGB when the file carries a profile, the size of the whole frame they were
+    taken from, and whether `crop` (fractions) was taken: it is taken before converting, so a 30,000-pixel panorama
+    never becomes gigabytes of floats. `plenty` says how much of the cropped photo is plenty (p -> fraction): a JPEG
+    with several times that is decoded at a half, quarter or eighth, as a 400-megapixel mosaic is 5 GB of floats
+    otherwise, and then the whole frame's size is the reduced one."""
     try:
         im = Image.open(path)
         if im.mode in ('RGB', 'RGBA', 'L', 'P', 'CMYK', 'LA'):
+            W, H = im.size
+            x0, y0, x1, y1 = crop or (0, 0, 1, 1)
+            if plenty and im.format == 'JPEG':
+                less = max(1, 2 ** int(math.log2(max(1 / plenty((x1 - x0) * W, (y1 - y0) * H), 1))))
+                if less > 1:
+                    im.draft('RGB', (W // min(less, 8), H // min(less, 8)))
+                    W, H = im.size
             if crop:
-                W, H = im.size
-                im = im.crop((int(crop[0] * W), int(crop[1] * H), int(crop[2] * W), int(crop[3] * H)))
+                im = im.crop((int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H)))
             if 'icc_profile' in im.info:
                 src = ImageCms.ImageCmsProfile(io.BytesIO(im.info['icc_profile']))
                 im = ImageCms.profileToProfile(im.convert('RGB'), src, ImageCms.createProfile('sRGB'), outputMode='RGB')
-            return np.asarray(im.convert('RGB'), dtype=np.float32) / 255, bool(crop)
+            return np.asarray(im.convert('RGB'), dtype=np.float32) / 255, (W, H), bool(crop)
     except Exception:
         pass
     probe = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
                                                 'stream=width,height', '-of', 'json', path]))['streams'][0]
     raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'])
-    return np.frombuffer(raw, dtype='<u2').reshape(probe['height'], probe['width'], 3).astype(np.float32) / 65535, False
+    return (np.frombuffer(raw, dtype='<u2').reshape(probe['height'], probe['width'], 3).astype(np.float32) / 65535,
+            (probe['width'], probe['height']), False)
+
+
+def scale(p, w, h):
+    """How much of a w × h photo to keep, as a fraction of its size. A whole world at most 3200 px (`cap`), a close-up
+    4096, a long strip 2600 on its short side: but never less than covers SCREEN a pixel to a pixel halfway through
+    its zoom, where the photo has the pixels. Capped by its long side alone, a tall photo (Webb's Pillars, 2365 px
+    wide) or a whole world filling the screen was magnified 1.3 to 1.5 times on a 14-inch MacBook Pro (2026-12-02).
+    `shrink` takes an upscaled original back toward its real sharpness, and such a one is worth no more. The 22 close-ups
+    cut before 2026-09-28 and never since carry the `cap` they were cut at, so cutting one again doesn't shrink it."""
+    f = min(1, p.get('cap', 3200 if p['kind'] == 'disc' else 4096) / max(w, h))  # close-ups at 5120 until 2026-09-28
+    if 'cap' not in p and p['kind'] in ('closeup', 'surface') and max(w, h) / min(w, h) > 2:  # a long strip: keep its short side
+        f = min(1, 2600 / min(w, h))  # 3400 until 2026-09-28
+    if 'shrink' in p:
+        return f * p['shrink']
+    k = math.sqrt(p.get('zoom', 1.25))  # the Zoom setting's default
+    edge = 0.9 if p['kind'] == 'disc' else 1  # filling the screen, a whole world stays 5% in from its edges
+    return max(f, min(1, max(k * SCREEN[0] / (w * edge), k * SCREEN[1] / (h * edge))))
+
+
+# The rule, checked on every run: Webb's Pillars keep 3864 px across, a square world 4293, and a halved original stays halved.
+assert round(8423 * scale(dict(kind='closeup'), 8423, 14589)) == 3864 and round(9000 * scale(dict(kind='disc'), 9000, 9000)) == 4293
+assert scale(dict(kind='closeup', shrink=0.5), 8192, 6000) == 0.25
 
 
 def level(a, black=None):
@@ -136,11 +172,9 @@ def thumb(a, disc, out):
 def cut(p):
     """Returns the saved name, the pixels, and the focus in the cut photo (given as fractions of the original)."""
     path = os.path.join(ORIGINALS, p['src'])
-    a, cropped = load(path, p.get('crop'))
-    if cropped:
-        W0, H0 = Image.open(path).size
-    else:
-        H0, W0 = a.shape[:2]
+    # Twice what it will be cut to is plenty to cut it from (eight times for a whole world, which is boxed first).
+    boxed = p['kind'] == 'disc' and p.get('box') != (0, 0, 1, 1)
+    a, (W0, H0), cropped = load(path, p.get('crop'), lambda w, h: scale(p, w, h) * (8 if boxed else 2))
     ox, oy = 0.0, 0.0  # where the cut photo's corner sits in the original, in original pixels
     if 'crop' in p:  # x0, y0, x1, y1 as fractions: labels, borders, neighbours
         x0, y0, x1, y1 = p['crop']
@@ -168,21 +202,17 @@ def cut(p):
         m = p.get('margin', 0.07) * max(x1 - x0, y1 - y0)
         a = pad_crop(a, int(x0 - m), int(y0 - m), int(x1 + m), int(y1 + m))
         ox, oy = ox + int(x0 - m), oy + int(y0 - m)
-        cap = p.get('cap', 3200)
     else:
         a = fade(a, p)  # a small photo from the ground, shown whole on black
-        cap = p.get('cap', 4096)  # 5120 until 2026-09-28; Dave chose 4096 to keep the app near 330 MB
     h, w = a.shape[:2]
-    f = min(1, cap / max(w, h))
-    if p['kind'] in ('closeup', 'surface') and max(w, h) / min(w, h) > 2:  # a long strip: keep its short side
-        f = min(1, 2600 / min(w, h))  # 3400 until 2026-09-28
-    f *= p.get('shrink', 1)  # an upscaled original goes back toward its real sharpness
+    f = scale(p, w, h)
     if f < 1:
         a = resize(a, round(w * f), round(h * f))
     fx, fy = p.get('at', (None, None))
     focus = (0.5, 0.5) if fx is None else ((fx * W0 - ox) / w, (fy * H0 - oy) / h)
     name = f"{PREFIX}-{p['name']}.heic"
-    save_heic(a, os.path.join(RES, name), p.get('quality', 60 if PREFIX == 'deep' else 80))
+    # Deep space was at 60 until 2026-12-02: its dark haze broke into blocks (Rho Ophiuchi), which 80 all but clears.
+    save_heic(a, os.path.join(RES, name), p.get('quality', 80))
     return name, a, focus
 
 
