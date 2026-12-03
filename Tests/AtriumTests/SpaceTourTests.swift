@@ -1,5 +1,6 @@
 import Metal
 import SpriteKit
+import Synchronization
 import Testing
 @testable import Atrium
 
@@ -53,4 +54,44 @@ import Testing
         #expect(scene.batteryRate == rate, "\(photo)")
         #expect(scene.children.first { $0.zPosition == 100 }?.isHidden == (rate == 10))
     }
+}
+
+/// A photo that only just covers the screen is at the sharpness limit already, and zooms by 8% all the same rather
+/// than sit still for its minute (with Zoom at 1 nothing zooms); a bigger one zooms by the Zoom setting; and one too
+/// small to cover is shown whole on black, at the limit at its largest.
+@Test func spaceTourZoomsEveryPhoto() {
+    let screen = Tour.Screen() // 1512 × 982 points at 2x
+    let view = Tour.View(file: "", body: "", group: "", caption: "", kind: .closeup, focus: [0.5, 0.5], zoom: 0)
+    let snug = Tour.fit(view, pixels: [2048, 1330], on: screen, zoom: 1.25, fill: true) // covers at 1.48 screen pixels to one of its own
+    #expect(snug.covers && abs(snug.tight / snug.wide - 1.08) < 1e-9)
+    #expect(Tour.fit(view, pixels: [2048, 1330], on: screen, zoom: 1, fill: true).tight == snug.wide)
+    let big = Tour.fit(view, pixels: [6000, 4000], on: screen, zoom: 1.25, fill: true)
+    #expect(big.covers && abs(big.tight / big.wide - 1.25) < 1e-9)
+    let small = Tour.fit(view, pixels: [628, 315], on: screen, zoom: 1.25, fill: true)
+    #expect(!small.covers && small.tight == 0.75 && abs(small.tight / small.wide - 1.25) < 1e-9)
+}
+
+/// A change of Framing (as of Zoom, Views from the surface or Show) moves the tour on within seconds to a view made
+/// with it, not at the end of the minute.
+@MainActor @Test func spaceTourTakesASettingAtOnce() async throws {
+    let defaults = UserDefaults.standard
+    defer { ["solar.photo", "solar.framing", "solar.factsSeen"].forEach(defaults.removeObject) }
+    defaults.set("solar-pluto-true.heic", forKey: "solar.photo")
+    let scene = try #require(spaceTour(size: CGSize(width: 1512, height: 982)) as? PhotoTour)
+    let renderer = SKRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
+    renderer.scene = scene
+    let moved = Mutex(false)
+    let token = NotificationCenter.default.addObserver(forName: .pictureChanged, object: scene, queue: nil) { _ in moved.withLock { $0 = true } }
+    defer { NotificationCenter.default.removeObserver(token) }
+    let clock = ProcessInfo.processInfo.systemUptime + 1 // after SKRenderer's own first update, as in the render test
+    var frame = 0
+    func run(_ seconds: Double) {
+        for _ in 0..<Int(seconds * 30) { frame += 1; renderer.update(atTime: clock + Double(frame) / 30) }
+    }
+    run(2)
+    defaults.set(1.0, forKey: "solar.framing")
+    run(1) // half a second after the change the next view is asked for,
+    try await Task.sleep(for: .seconds(2)) // cut in the background,
+    run(8) // and dissolved to, which takes six seconds
+    #expect(moved.withLock { $0 })
 }
