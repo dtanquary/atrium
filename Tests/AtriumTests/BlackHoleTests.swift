@@ -303,8 +303,12 @@ func blackBodyKeepsToTheLocus(kelvin: Double, x: Double, y: Double) {
 /// to the picture one built with it shows. The hole is where the view puts it, up and to the left: its shadow is
 /// dark just above there (the deck's horizon runs through the hole itself), and the shadow from afar, just above the
 /// picture's middle and dark but for its glow, is lit. The deck fills the picture's foot: lit in every
-/// pixel of the bottom row, and darker and redder there, under the camera, than just below the hole. And on battery
-/// it runs at 30.
+/// pixel of the bottom row (its darkest valley is 12 of 255 in red, and the sky here is black), and darker and
+/// redder there, under the camera, than just below the hole. Its clouds are lit by their height, the tops several
+/// times as bright as the valleys between. They stand up: a near cloud hides the one behind along a sharp edge,
+/// where a pixel differs from the two beside it by 40 of 255, and a deck lying flat has none (288 such pixels
+/// against 0). And they are smooth but for those edges: steps that overshoot came out as speckle, 10,427 of them.
+/// And on battery it runs at 30.
 @MainActor @Test func blackHoleOverTheDisc() throws {
     let defaults = UserDefaults.standard, held = ["blackhole.stars", "blackhole.milkyway", BlackHole.speed.key]
     for key in held { defaults.set(0, forKey: key) }
@@ -323,12 +327,21 @@ func blackBodyKeepsToTheLocus(kelvin: Double, x: Double, y: Double) {
     let middle = (h / 2 - 24) * w + w / 2, shadow = (down - 30) * w + across
     #expect(afar[middle].x < 30 && built[middle].x > 60, "the middle: \(afar[middle]) from afar, \(built[middle]) over the disc")
     #expect(built[shadow].x < 16, "the shadow isn't over the view's centre: \(built[shadow])")
-    #expect((0..<w).allSatisfy { built[(h - 1) * w + $0].x > 12 }, "the deck doesn't fill the bottom row")
+    #expect((0..<w).allSatisfy { built[(h - 1) * w + $0].x > 8 }, "the deck doesn't fill the bottom row")
     func average(rows: Range<Int>) -> SIMD3<Double> {
         rows.reduce(SIMD3<Double>.zero) { sum, row in (0..<w).reduce(sum) { $0 + SIMD3<Double>(built[row * w + $1]) } } / Double(rows.count * w)
     }
     let foot = average(rows: h - 20..<h), ahead = average(rows: down + 30..<down + 40)
     #expect(foot.x < 0.8 * ahead.x && foot.y / foot.x < 0.75 * ahead.y / ahead.x, "under the camera \(foot), below the hole \(ahead)")
+    let fore = down + 60..<h, reds = fore.flatMap { row in (0..<w).map { Int(built[row * w + $0].x) } }.sorted()
+    let (valleys, tops) = (reds[reds.count / 20], reds[reds.count * 19 / 20])
+    let rough = fore.reduce(0) { sum, row in
+        sum + (1..<w - 1).filter { abs(2 * Int(built[row * w + $0].x) - Int(built[row * w + $0 - 1].x) - Int(built[row * w + $0 + 1].x)) > 40 }.count
+    }
+    print("Black Hole over the disc: tops \(tops) and valleys \(valleys) of 255, \(rough) of \(reds.count) pixels rough")
+    #expect(tops > 3 * valleys, "the deck's clouds aren't lit by their height: tops \(tops), valleys \(valleys)")
+    #expect(rough > 100, "no cloud hides another, so the deck lies flat: \(rough) pixels on an edge")
+    #expect(rough * 200 < reds.count, "the deck's clouds are speckled: \(rough) of \(reds.count) pixels")
 }
 
 /// For looking at the Black Hole moving: `BLACKHOLE_STRIPS=<dir> swift test --filter blackHoleMoves` (with

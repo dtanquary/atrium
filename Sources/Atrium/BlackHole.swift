@@ -167,8 +167,8 @@ final class BlackHole: SKScene, BatteryPaced {
         /// the camera and fills the lower half of the picture as a floor of cloud, with the hole up and to the
         /// left. The picture's middle is moved there; the camera isn't turned, so the hole is still dead ahead
         /// of it and every ray is worked out as from afar. The disc's clock runs at 0.6: at the same Speed the
-        /// cloud under the camera crosses the bottom of a 3,024 px screen at 56 px a second, 16 near the horizon,
-        /// a drift and not the reference's rush (which is 25 times that).
+        /// cloud under the camera crosses the bottom of a 3,024 px screen at some 50 px a second, 6 to 18 from
+        /// the horizon to mid distance, a drift and not the reference's rush (which is 25 times that).
         static let over = View(distance: 40, tilt: 87.5, outer: 200, field: 40, centre: [0.3, 0.64], deck: true, pace: 0.6)
     }
 
@@ -420,6 +420,8 @@ final class BlackHole: SKScene, BatteryPaced {
     /// so a sky that never does is drawn by the shader it always was.
     private var drifts = false
     private let age = SKUniform(name: "u_age", vectorFloat3: .zero)
+    /// How far round the deck's clouds have gone, in turns (see `clouds` in `source`).
+    private let deckTurn = SKUniform(name: "u_deck", float: 0)
     private let seedRound = SKUniform(name: "u_seedRound", vectorFloat3: .zero), seedDeep = SKUniform(name: "u_seedDeep", vectorFloat3: .zero)
     /// The glow: the disc's light, spread (see `spread`), and how much that texture must be stretched to fit when
     /// Size has changed since it was made.
@@ -438,8 +440,8 @@ final class BlackHole: SKScene, BatteryPaced {
     /// device pixels a second at the standard Size and Speed, and Size times Speed that. So 15 fps while that is 2 px
     /// a frame or less at 15 (Size times Speed at most 1) with the sky still, and 20 past it or once Drift is on: at
     /// Drift 4× and 15 the stars are 2.4 px dashes and the Milky Way's glow steps as far each frame. Over the disc
-    /// there is no ceiling under battery's own 30: the cloud under the camera crosses 56 px a second at the standard
-    /// Size and Speed (`View.over`), 1.9 a frame at 30 and 2.8 at 20.
+    /// there is no ceiling under battery's own 30: the cloud under the camera crosses some 50 px a second at the
+    /// standard Size and Speed (`View.over`), 1.7 a frame at 30 and 2.5 at 20.
     private(set) var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
 
     /// `checks` draws the prototype's test pattern in place of the picture, for the test that compares the two:
@@ -494,7 +496,7 @@ final class BlackHole: SKScene, BatteryPaced {
             SKUniform(name: "u_catalogue", texture: Self.catalogue), SKUniform(name: "u_galaxy", texture: Self.galaxy), halo,
             SKUniform(name: "u_checks", float: checks ? 1 : 0),
             extent, aim, peak, lens, age, seedRound, seedDeep, haloFit, beat,
-        ] + (drifts ? [skyTurn, shutter] : []) + knobUniforms.values)
+        ] + (drifts ? [skyTurn, shutter] : []) + (seen.deck ? [deckTurn] : []) + knobUniforms.values)
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -525,9 +527,11 @@ final class BlackHole: SKScene, BatteryPaced {
 
     /// Moves the disc's clock on by `seconds` at speed 1, and tells the shader each streak generation's age and
     /// which stretch of the noise it's cut from. A generation is born with no weight, counts most at half its life
-    /// and has faded out by the end of it, when the next takes its place from another part of the noise.
+    /// and has faded out by the end of it, when the next takes its place from another part of the noise. The deck's
+    /// clouds go round as one, at the rate of an orbit at the camera's own distance.
     private func turnDisc(by seconds: Double) {
         discTime += seconds * Self.unitsPerSecond
+        deckTurn.floatValue = Float((discTime / (2 * .pi * (2 * pow(seen.distance, 3)).squareRoot())).truncatingRemainder(dividingBy: 1))
         var (ages, round, deep) = (SIMD3<Float>.zero, SIMD3<Float>.zero, SIMD3<Float>.zero)
         for k in 0..<3 {
             let lived = discTime / Self.life + Double(k) / 3, generation = firstGeneration + Int(lived) * 3 + k
@@ -611,71 +615,122 @@ final class BlackHole: SKScene, BatteryPaced {
             float weak\(n) = e * sin(turn\(n)) + 0.5 * e2 * (1.0 - cos(turn\(n))) * (1.0 - cos(turn\(n)));
             u\(n) = mix(u\(n), weak\(n), \(near));
             """ : "" }
-        // How much of the deck one pixel takes in, for its clouds: `calm` in the log of the distance and `span` in
-        // turns, as `grain` and `wide` are for the streaks, but from the closed form everywhere. Table A's bytes
+        // How much of the deck's far side one pixel takes in, for its clouds: `calm` in the log of the distance and
+        // `span` in turns, as `grain` and `wide` are for the streaks, but from the closed form. Table A's bytes
         // step, and a slope taken across them is ragged from one 2 × 2 block of pixels to the next: the clouds'
         // fine detail came and went with it, in dots.
-        // ponytail: near the hole the closed form is tens of percent out, so there the clouds' detail fades a
-        // little early or late. They are at half strength there; take the slopes from the table's own four
-        // entries if it ever shows.
         let slopes = deck ? """
-            float calm0 = fwidth(log(max(weak0, 1e-4)));
             float calm1 = fwidth(log(max(weak1, 1e-4)));
-            float span0 = (length(fwidth(on0 * max(u0, 1e-4))) + calm0) / 6.2831853;
             float span1 = (length(fwidth(on1 * max(u1, 1e-4))) + calm1) / 6.2831853;
             """ : ""
-        // The deck's clouds where a ray meets it (`n`: before its nearest point, which is the deck out in front of
-        // the camera, or after, the far side): `relief`, what they add to the gas, and `bands`, how much of the
-        // streaks is left under them.
+        // The deck's clouds where a ray meets it (`n`: before its nearest point to the hole, which is the deck from
+        // under the camera out to some 37 radii in front of it, or after, the rest): `relief`, what they add to the
+        // gas, and `bands`, how much of the streaks is left under them.
         //
-        // They are the gas's own noise read finer (some 270 of its cells round the disc where the streaks have
-        // 10) and with a generation's gas carried round as the streaks are. Across, a cloud is a set share of a
-        // turn. Along, it is read by `along`, which out in front stretches a cloud by its distance from the point
-        // under the camera (`foot` from the hole): seen as flat as the deck is, that leaves it as tall on screen
-        // however far off it is, 2.5 times as wide as tall under the camera. Painted flat at one size they were
-        // slivers by mid distance, and it is clouds standing up that make the reference's deck. (`lead` is how
-        // fast `along` runs against the log of the distance. The 4: nothing nearer than 4.9 radii is in view at the
-        // standard size, and without it clouds as far from the hole as the camera is, off to the sides, were
-        // squeezed to nothing.) On the far side they are left as they lie.
+        // They are the gas's own noise read finer (273 of its cells round the disc where the streaks have 10), a
+        // cloud's height by it, and they stand up: the deck is `tall` thick, 0.8 radii at the camera's distance and
+        // thinner toward the hole in proportion, and a cloud's top is somewhere in it, higher where the streaks
+        // are bright (`swell`), so banks of cloud rise and sink as the streaks pass under them. The ray is
+        // followed down through that from the deck's top (`sunk`, 0 there and 1 on the disc) to the cloud top it
+        // meets first, so a near cloud hides what is behind it and slides across it as the disc turns. Twelve
+        // steps, each a quarter of the way down to the cloud top under it: that closes on a top smoothly whatever
+        // the slope, where steps of one size left the picture in terraces, a contour line a step.
+        // ponytail: a ray that passes close over a crest slows there and may not have landed after twelve steps
+        // (`landed`). It is lit by its own height, so what shows is a soft glow behind the crest, where a cloud's
+        // thin edge would let light through; with more steps the crests would be crisper. And a thin crest
+        // between two steps is missed: the two finest octaves are kept low in the heights for that.
+        //
+        // Across, a cloud is a set share of a turn. Along, it is read by `deckAt`, which stretches a cloud by its
+        // distance from the point under the camera (`foot` from the hole): that leaves clouds as tall on screen
+        // however far off they are, 2.5 times as wide as tall under the camera, and the ray crossing the same two
+        // or so of the noise's coarsest cells on its way down wherever it is, which is what lets twelve steps do.
+        // (The 4: nothing nearer than 4.9 radii is in view at the standard size, and without it clouds as far from
+        // the hole as the camera is, off to the sides, were squeezed to nothing.) The ray is taken as straight
+        // from the camera, and as a straight line in the clouds' own (round, along) too.
         // ponytail: the stretch is by the distance along a line through the hole, which is the line of sight only
-        // straight ahead: off to the sides clouds are stretched up to a third less than would stand them up.
-        // Read them by the bearing from the camera's foot if the sides ever look flat.
+        // straight ahead. Off to the sides a ray runs across the stretched cells and would cross many more of
+        // them than twelve steps can follow (they overshot, and far clouds came out speckled), so there the deck
+        // is taken as thinner, by as much as keeps the ray to 2.5 cells: clouds stand their full height toward
+        // the hole and under the camera, less to the sides from mid distance, and lie flat where the ray is
+        // square to the way to the hole. Clouds that stood up everywhere would have to be laid out round the
+        // camera's foot, and then could not turn about the hole.
         //
-        // A cloud is lit from the hole: its relief is the slope of its top toward the hole, with a little of its
-        // height, so the side facing the hole is bright and hot and the far side dark and red. The slope is
-        // taken to a point 0.0013 further out in `along`, or 1.5 pixels where that is more, and counted as if it
-        // had been the first: over the longer step it is gentler, so toward the horizon clouds flatten into
-        // haze and don't glitter. (The gas a step further out has run less far round, by Kepler.)
-        // ponytail: shading, not shadow or parallax: no cloud hides another or shades it. That is what the
-        // reference's volume has over this; it would take a march through the noise, several reads a step.
+        // The light is the hole's, low over the deck from ahead, so a cloud is lit by how high it stands: `shade`
+        // rises a little all the way up and steeply near the top, with the top's slope along the ray added (a
+        // face turned to the camera is turned from the light) and a finer reading of the noise as wisps on it.
+        // Tops glow orange out of a deck left deep red, as the reference's do.
         //
-        // The clouds are at half strength at the hole, where they ripple the streaks, and full from 6 radii out
-        // to 22, as the streaks fall to 0.4 of theirs: left whole, the streaks ruled the deck in long stripes.
-        func clouds(_ n: String) -> String { deck ? """
+        // An octave fades as its cells shrink toward a pixel, by `grain`: how far the pixel reaches over the
+        // clouds' (round, along). Its `print` on the deck is `off`, its distance from the camera, wide, and that
+        // times off over the camera's height long, away from the camera; `radial` is how nearly that way is the
+        // way to the hole, and `lead` how fast `along` runs against the log of the distance. It is worked out
+        // from where the ray lands and not by a slope across pixels, which is ragged from one 2 × 2 block to the
+        // next: as shading that showed as dots, and as heights it broke the far cloud tops up in dots too.
+        //
+        // Where the ray lands is taken from the closed form everywhere (`calm`, and `on` by it), a few parts in a
+        // hundred out near the hole, where the clouds are faint: table A's bytes step, and a cloud top a step
+        // nearer or further is seen a good way up or down the screen, so far clouds came out hatched.
+        //
+        // The clouds go round as one (`u_deck`), not by Kepler as the streaks do: twelve steps through three
+        // generations of gas sheared apart would be 36 reads. So a cloud keeps its shape, and changes only as
+        // the streaks under it swell and sink.
+        //
+        // Past the ray's nearest point to the hole (`n` 1) they are left lying flat, one reading of the noise as
+        // light and dark. That limit has flattened the nearer clouds by there, so the two meet without a seam.
+        //
+        // The clouds begin 8 radii from the hole and are whole from 16, as the streaks fall to 0.15 of theirs:
+        // streaks left whole ruled the clouds in stripes that didn't follow their shape.
+        func clouds(_ n: String) -> String { !deck ? "" : n == "0" ? """
             float foot = u_view.y / u_view.x;
             float pitch = 2.5 * u_view.z / (6.2831853 * u_view.y);
-            \(n == "0" ? """
-            float past = (1.0 / u0 - foot) / 4.0;
-            float lead = pitch * (1.0 + 0.25 / (u0 * sqrt(past * past + 1.0)));
-            float along = pitch * (sign(past) * log(abs(past) + sqrt(past * past + 1.0)) - log(u0));
+            float calm = max(weak0, 1e-4);
+            vec2 on = on0 * u0 / calm;
+            float out = smoothstep(1.0, 1.7, -log(3.0 * calm));
+            vec2 back = vec2(0.0, foot) - on;
+            float past = (1.0 / calm - foot) / 4.0;
+            float lead = pitch * (1.0 + 0.25 / (calm * sqrt(past * past + 1.0)));
+            float aside = length(back);
+            float off = sqrt(aside * aside + u_view.z * u_view.z / (u_view.x * u_view.x));
+            vec2 print = pixel * off * calm * vec2(off * u_view.x / u_view.z, 1.0);
+            float radial = min(abs(dot(back, on)) * calm / max(aside, 1e-4), 1.0);
+            float grain = max((print.x * sqrt(1.0 - radial * radial) + print.y * radial) / 6.2831853, lead * (print.x * radial + print.y)) * fine;
+            vec4 lumps = (1.0 - smoothstep(vec4(0.2), vec4(0.55), 273.0 * grain * vec4(1.0, 2.0, 4.0, 8.0))) * vec4(1.0, 0.6, 0.3, 0.15);
+            vec4 wisps = (1.0 - smoothstep(vec4(0.2), vec4(0.55), 688.0 * grain * vec4(1.0, 2.0, 4.0, 8.0))) * vec4(1.0, 0.85, 0.7, 0.55);
+            float swell = 0.4 + 0.2 * pattern;
+            float shade = 0.5;
+            if (out > 0.0) {
+                float tall = 0.8 * out * u_view.x / (u_view.z * calm * foot);
+                vec2 low = deckAt(on, foot, pitch, u_deck);
+                vec2 high = deckAt(on + tall * back, foot, pitch, u_deck);
+                high.x -= floor(high.x - low.x + 0.5);
+                high = mix(low, high, min(2.5 / (273.0 * length(high - low)), 1.0));
+                float sunk = 0.0;
+                float last = 0.0;
+                float crest = 0.0;
+                float gap = 0.0;
+                for (int k = 0; k < 12; k++) {
+                    last = sunk;
+                    vec2 at = mix(high, low, sunk);
+                    crest = clamp(swell + 0.9 * billows(texture2D(u_gas, cloudAt(at.x, at.y, vec2(25.0, 11.0))), lumps), 0.0, 1.0);
+                    gap = 1.0 - sunk - crest;
+                    sunk = clamp(sunk + 0.25 * gap, 0.0, 1.0);
+                }
+                vec2 at = mix(high, low, last + 0.06);
+                float slope = (clamp(swell + 0.9 * billows(texture2D(u_gas, cloudAt(at.x, at.y, vec2(25.0, 11.0))), lumps), 0.0, 1.0) - crest) / 0.06;
+                at = mix(high, low, last);
+                float landed = 1.0 - smoothstep(0.0, 0.05, gap);
+                float height = 1.0 - last + 0.35 * billows(texture2D(u_gas, cloudAt(at.x, at.y, vec2(58.0, -37.0))), wisps) * landed;
+                shade = 0.12 + 0.4 * smoothstep(0.0, 1.0, height) + 0.4 * pow(smoothstep(0.25, 1.0, height), 1.5) + 0.3 * (0.5 - smoothstep(-1.0, 2.0, slope)) * landed;
+            }
+            float relief = (2.0 * shade - 1.0) * out;
+            float bands = mix(1.0, 0.15, out);
             """ : """
-            float lead = pitch;
-            float along = -pitch * log(u1);
-            """)
-            float reach = max(0.0013, 1.5 * calm\(n) * lead * fine);
-            vec3 runOn = run * exp(-1.5 * reach / lead);
-            vec3 cellsAcross = 275.0 * (span\(n) + 1.5 * run * calm\(n)) * fine;
-            float cellsAlong = 275.0 * calm\(n) * lead * fine;
-            vec3 here = vec3(billows(texture2D(u_gas, cloudAt(round + run.x + u_seedRound.x, along + u_seedDeep.x, vec2(25.0, 11.0))), max(cellsAcross.x, cellsAlong)),
-                      billows(texture2D(u_gas, cloudAt(round + run.y + u_seedRound.y, along + u_seedDeep.y, vec2(21.0, -17.0))), max(cellsAcross.y, cellsAlong)),
-                      billows(texture2D(u_gas, cloudAt(round + run.z + u_seedRound.z, along + u_seedDeep.z, vec2(27.0, 2.0))), max(cellsAcross.z, cellsAlong)));
-            vec3 beyond = vec3(billows(texture2D(u_gas, cloudAt(round + runOn.x + u_seedRound.x, along + reach + u_seedDeep.x, vec2(25.0, 11.0))), max(cellsAcross.x, cellsAlong)),
-                        billows(texture2D(u_gas, cloudAt(round + runOn.y + u_seedRound.y, along + reach + u_seedDeep.y, vec2(21.0, -17.0))), max(cellsAcross.y, cellsAlong)),
-                        billows(texture2D(u_gas, cloudAt(round + runOn.z + u_seedRound.z, along + reach + u_seedDeep.z, vec2(27.0, 2.0))), max(cellsAcross.z, cellsAlong)));
-            float out = smoothstep(0.7, 2.0, deep);
-            float relief = (1.2 * dot(weight, beyond - here) * 0.0013 / reach + 0.3 * dot(weight, here)) * mix(0.5, 1.0, out);
-            float bands = mix(1.0, 0.4, out);
-            """ : "" }
+            float pitch = 2.5 * u_view.z / (6.2831853 * u_view.y);
+            float out = smoothstep(1.0, 1.7, deep);
+            vec4 lumps = (1.0 - smoothstep(vec4(0.2), vec4(0.55), 273.0 * max(span1, calm1 * pitch) * fine * vec4(1.0, 2.0, 4.0, 8.0))) * vec4(1.0, 0.85, 0.7, 0.55);
+            float relief = 0.8 * billows(texture2D(u_gas, cloudAt(round + u_deck, -pitch * log(u1), vec2(25.0, 11.0))), lumps) * out;
+            float bands = mix(1.0, 0.15, out);
+            """ }
         // In a sky that drifts, the Milky Way's picture is mended where its two ends meet. They are the same line on
         // the sky and don't quite match (a step of 4 of 255, grey against mauve), which never showed while that
         // line stayed behind the camera; a drifting sky brings it across the screen. So half the difference between
@@ -704,19 +759,23 @@ final class BlackHole: SKScene, BatteryPaced {
         let (reach, thinned) = drifts ? ("length(from)", " * thin") : ("length(step.x * eastPx + step.y * northPx)", "")
         let deckSource = deck ? """
     // Where the deck's clouds are read in the gas's noise. `lattice` is two whole numbers that turn and scale the
-    // disc's (round, along) onto the noise: whole, so its repeats still meet round the disc, and another pair for each
-    // generation of clouds, so the noise's square grid lies at another angle in each. (All three read square on,
-    // their grids lay over one another and showed as a tiled floor.)
+    // disc's (round, along) onto the noise: whole, so its repeats still meet round the disc, and another pair for
+    // the wisps on the clouds, 2.5 times finer and with the noise's square grid at another angle.
     vec2 cloudAt(float round, float along, vec2 lattice) {
         return (fract(vec2(lattice.x * round + lattice.y * along, lattice.x * along - lattice.y * round)) * vec2(512.0, 512.0) + 0.5) / vec2(513.0, 513.0);
     }
 
-    // One generation's clouds from the noise's four octaves, as `streaks` is of the streaks: but the fine octaves
-    // count for more, a cloud being lumpy where a streak is smooth, and four parts in ten of each octave is its fold
-    // about its middle, which draws a crease along the valleys between billows.
-    float billows(vec4 n, float cells) {
-        vec4 keep = 1.0 - smoothstep(vec4(0.2), vec4(0.55), cells * vec4(1.0, 2.0, 4.0, 8.0));
-        return dot(mix(n - 0.5, abs(2.0 * n - 1.0) - 0.33, 0.4) * keep, vec4(1.0, 0.85, 0.7, 0.55));
+    // The clouds from the noise's four octaves, each counted by its `weights`. Four parts in ten of each octave
+    // is its fold about its middle, which draws a crease along the valleys between billows.
+    float billows(vec4 n, vec4 weights) {
+        return dot(mix(n - 0.5, abs(2.0 * n - 1.0) - 0.33, 0.4), weights);
+    }
+
+    // Where a point of the deck (across, toward the camera) is in the clouds' own (round, along): see `clouds`.
+    vec2 deckAt(vec2 p, float foot, float pitch, float turned) {
+        float r = length(p);
+        float past = (r - foot) / 4.0;
+        return vec2(atan(p.y, p.x) / 6.2831853 + turned, pitch * (sign(past) * log(abs(past) + sqrt(past * past + 1.0)) + log(r)));
     }
 
     // How hot the deck is at a distance: `discHeat`, with two changes to the light before its fourth root is taken.
