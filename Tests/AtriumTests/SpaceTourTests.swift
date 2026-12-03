@@ -54,3 +54,163 @@ import Testing
         #expect(scene.children.first { $0.zPosition == 100 }?.isHidden == (rate == 10))
     }
 }
+
+/// A photo alone on screen, its caption in, is drawn as often as its own drift needs and no oftener, on any power:
+/// half a screen pixel a frame at the most. Through the caption's fade (and a dissolve) it keeps 30 a second at the
+/// least, and over a live view the display's own rate.
+@MainActor @Test func spaceTourDrawsAPhotoAsOftenAsItMoves() throws {
+    #expect([3, 4, 6, 8, 12, 15, 16, 40].map { PhotoTour.rate(speed: $0) } == [15, 15, 20, 20, 30, 30, nil, nil])
+    let defaults = UserDefaults.standard
+    defer { ["solar.photo", "solar.factsSeen"].forEach(defaults.removeObject) }
+    let renderer = SKRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
+    for photo in ["solar-pluto-true.heic", "solar-mars-jezero.heic", "live-the-moon"] {
+        defaults.set(photo, forKey: "solar.photo")
+        let scene = try #require(spaceTour(size: CGSize(width: 1512, height: 982)) as? PhotoTour)
+        renderer.scene = scene
+        let clock = ProcessInfo.processInfo.systemUptime + 1 // after SKRenderer's own first update, as in the render test
+        renderer.update(atTime: clock)
+        #expect(scene.mainsRate.map { $0 >= 30 } ?? true, "\(photo)") // the caption is still to fade in
+        for frame in 1...180 { renderer.update(atTime: clock + Double(frame) / 30) }
+        #expect(scene.mainsRate == scene.drift.flatMap { PhotoTour.rate(speed: $0) }, "\(photo)")
+        #expect((scene.drift == nil) == (photo == "live-the-moon"))
+        if let drift = scene.drift { #expect(drift > 1 && drift < 80, "\(photo): \(drift) px a second") }
+    }
+}
+
+/// A photo that only just covers the screen is at the sharpness limit already, and zooms by 8% all the same rather
+/// than sit still for its minute (with Zoom at 1 nothing zooms); a bigger one zooms by the Zoom setting; and one too
+/// small to cover is shown whole on black, at the limit at its largest.
+@Test func spaceTourZoomsEveryPhoto() {
+    let screen = Tour.Screen() // 1512 × 982 points at 2x
+    let view = Tour.View(file: "", body: "", group: "", caption: "", kind: .closeup, focus: [0.5, 0.5], zoom: 0)
+    let snug = Tour.fit(view, pixels: [2048, 1330], on: screen, zoom: 1.25, fill: true) // covers at 1.48 screen pixels to one of its own
+    #expect(snug.covers && abs(snug.tight / snug.wide - 1.08) < 1e-9)
+    #expect(Tour.fit(view, pixels: [2048, 1330], on: screen, zoom: 1, fill: true).tight == snug.wide)
+    let big = Tour.fit(view, pixels: [6000, 4000], on: screen, zoom: 1.25, fill: true)
+    #expect(big.covers && abs(big.tight / big.wide - 1.25) < 1e-9)
+    let small = Tour.fit(view, pixels: [628, 315], on: screen, zoom: 1.25, fill: true)
+    #expect(!small.covers && small.tight == 0.75 && abs(small.tight / small.wide - 1.25) < 1e-9)
+}
+
+/// A change of Framing (as of Zoom, Views from the surface or Show) has the tour choose a view made with it half a
+/// second later, to dissolve to as soon as it is cut, where it would have waited for the view after next. (No waiting
+/// for the cut here: a test that waits lets its settings into whichever test runs meanwhile.)
+@MainActor @Test func spaceTourTakesASettingAtOnce() throws {
+    let defaults = UserDefaults.standard
+    defer { ["solar.framing", "solar.seen", "solar.recent", "deep.seen", "deep.recent", "solar.factsSeen", "deep.factsSeen"].forEach(defaults.removeObject) }
+    let scene = try #require(spaceTour(size: CGSize(width: 1512, height: 982)) as? PhotoTour)
+    let renderer = SKRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
+    renderer.scene = scene
+    let clock = ProcessInfo.processInfo.systemUptime + 1 // after SKRenderer's own first update, as in the render test
+    var frame = 0
+    func run(_ seconds: Double) {
+        for _ in 0..<Int(seconds * 30) { frame += 1; renderer.update(atTime: clock + Double(frame) / 30) }
+    }
+    func chosen() -> [String] { ["solar.recent", "deep.recent"].flatMap { defaults.stringArray(forKey: $0) ?? [] } }
+    run(2)
+    let before = chosen() // the first view only: the next isn't chosen until six seconds in
+    defaults.set(1.0, forKey: "solar.framing")
+    run(0.3)
+    #expect(chosen() == before) // not yet: a slider is still being dragged
+    run(0.7)
+    #expect(chosen() != before)
+}
+
+/// The photo tables say how big each photo is, which the tour chooses by before a photo is opened: each matches its
+/// file (prep.py writes them; a photo swapped by hand would leave one stale).
+@Test func spaceTourTablesHaveEachPhotosSize() throws {
+    for view in Tour.solarSystem.views + Tour.deepSpace.views where view.kind != .live {
+        let source = try #require(CGImageSourceCreateWithURL(resource(view.file) as CFURL, nil), "\(view.file)")
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(view.pixels == [properties[kCGImagePropertyPixelWidth] as? Double ?? 0, properties[kCGImagePropertyPixelHeight] as? Double ?? 0], "\(view.file)")
+    }
+}
+
+/// On a tour of many worlds the Sun and the Moon are live at every other visit, with their photos in turn between;
+/// held on one of them, its live view takes one turn among its photos.
+@MainActor @Test func spaceTourShowsTheLiveSunEveryOtherVisit() {
+    let tour = Tour.solarSystem
+    for body in ["The Sun", "The Moon"] {
+        let own = tour.views.filter { $0.body == body }, photos = own.filter { $0.kind != .live }
+        let touring = tour.playlist(own, touring: true, on: Tour.Screen())
+        #expect(touring.count == 2 * photos.count && touring.indices.allSatisfy { (touring[$0].kind == .live) == ($0 % 2 == 0) }, "\(body)")
+        #expect(Set(touring.map(\.file)) == Set(own.map(\.file)))
+        #expect(tour.playlist(own, touring: false, on: Tour.Screen()).map(\.file) == own.map(\.file))
+    }
+}
+
+/// A view that can't take a third of the screen comes up a third as often: among its world's other views it has one
+/// turn to their three, and a world with nothing else (Umbriel) is a third as likely to be next as one with a single
+/// big view. The live Sun and Moon come up several times as often as their one turn in 7 and in 25 gave them.
+@MainActor @Test func spaceTourShowsSmallViewsLess() throws {
+    let defaults = UserDefaults.standard, tour = Tour.solarSystem, screen = Tour.Screen() // a 14-inch MacBook Pro
+    defer { ["solar.tour", "solar.seen", "solar.recent"].forEach(defaults.removeObject) }
+    func views(_ body: String) -> [Tour.View] { tour.views.filter { $0.body == body } }
+    let titan = views("Titan"), turns = tour.playlist(titan, touring: true, on: screen)
+    #expect(titan.contains { Tour.small($0, on: screen) } && titan.contains { !Tour.small($0, on: screen) })
+    for view in titan { #expect(turns.filter { $0.file == view.file }.count == (Tour.small(view, on: screen) ? 1 : 3), "\(view.file)") }
+    let umbriel = views("Umbriel")
+    #expect(umbriel.count == 1 && Tour.small(umbriel[0], on: screen) && tour.playlist(umbriel, touring: true, on: screen).map(\.file) == umbriel.map(\.file))
+    #expect(!Tour.small(umbriel[0], on: Tour.Screen(size: [400, 260], pixelScale: 1))) // it is small only on a screen it can't fill a third of
+    #expect([views("Umbriel"), views("Phobos"), views("Saturn")].map { Tour.weight($0, on: screen) } == [1, 6, 9])
+
+    defaults.set(1.0, forKey: "solar.tour")
+    var last: Tour.View?, live = 0
+    for _ in 0..<3000 {
+        last = Tour.next(after: last, on: screen)
+        if last?.kind == .live { live += 1 }
+    }
+    #expect(live > 45, "\(live) live views in 3000") // about 87, where it was about 15
+}
+
+/// A small view stays half as long, and never less than two dissolves.
+@Test func spaceTourKeepsASmallViewHalfAsLong() {
+    #expect(PhotoTour.stay(60, small: false) == 60 && PhotoTour.stay(60, small: true) == 30)
+    #expect(PhotoTour.stay(20, small: true) == 12)
+}
+
+/// The journey's table has every world and object the photos show, each once, so none is left to the end of a pass.
+@Test func spaceTourJourneyKnowsEveryBody() {
+    let bodies = Tour.solarSystem.bodies + Tour.deepSpace.bodies, stops = Tour.journey.map(\.body)
+    #expect(Set(bodies).subtracting(stops).isEmpty, "no row for \(Set(bodies).subtracting(stops).sorted())")
+    #expect(Set(stops).count == stops.count && Set(stops).subtracting(bodies).isEmpty, "rows for nothing: \(Set(stops).subtracting(bodies).sorted())")
+    #expect(stops.first == "The Sun" && Tour.far("Jupiter") == "778 million km from the Sun")
+    #expect(Tour.journey.allSatisfy { !$0.far.isEmpty })
+}
+
+/// With Order at Outward from the Sun the tour visits every body once a pass, nearest first, the Solar System and
+/// then deep space, and begins again; Show keeps it to one set or one kind of object, in the same order; and a copy
+/// that keeps its own place takes none of the shared journey's stops.
+@MainActor @Test func spaceTourJourneysOutward() {
+    let defaults = UserDefaults.standard
+    let keys = ["solar.order", "solar.tour", "deep.show", Tour.journeyKey, "solar.seen", "solar.recent", "deep.seen", "deep.recent"]
+    defer { keys.forEach(defaults.removeObject) }
+    keys.forEach(defaults.removeObject)
+    defaults.set(1.0, forKey: "solar.order")
+    func pass(_ count: Int) -> [String] {
+        var last: Tour.View?
+        return (0..<count).compactMap { _ in last = Tour.next(after: last); return last?.body }
+    }
+    let all = Tour.journey.map(\.body)
+    #expect(pass(all.count + 2) == all + all.prefix(2))
+    #expect(Tour.next(after: nil, from: "Jupiter")?.body == "Io")
+    #expect(defaults.string(forKey: Tour.journeyKey) == all[1]) // Io was the copy's own stop, not the journey's
+
+    defaults.set(2.0, forKey: "solar.tour")
+    let deep = all.filter(Tour.deepSpace.bodies.contains)
+    #expect(pass(3) == Array(deep.prefix(3))) // on from Mercury: the nearest of deep space
+    defaults.set("Galaxies", forKey: "deep.show")
+    let galaxies = Tour.deepSpace.views.filter { $0.group == "Galaxies" }.map(\.body)
+    #expect(pass(4).allSatisfy(galaxies.contains))
+}
+
+/// On the journey the caption says how far each body is, so its facts leave out the ones that say it too.
+@MainActor @Test func spaceTourFactsLeaveTheDistanceToTheJourney() {
+    let defaults = UserDefaults.standard
+    defer { ["solar.order", "deep.factsSeen"].forEach(defaults.removeObject) }
+    let all = Tour.deepSpace.facts["Crab Nebula"] ?? []
+    #expect(all.contains { $0.contains("light-years away") })
+    defaults.set(1.0, forKey: "solar.order")
+    let shown = (0..<all.count).flatMap { _ in Tour.deepSpace.nextFacts("Crab Nebula", count: 1) }
+    #expect(!shown.isEmpty && !shown.contains { $0.contains("light-years away") })
+}

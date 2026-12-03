@@ -10,11 +10,13 @@ struct Tour: Sendable {
     /// Show holds it on (the same world; a kind of object). A `disc` is a whole world on black, shown whole and never
     /// larger than its pixels allow; a `closeup` always fills the screen; a `surface` view is a close-up from the ground,
     /// which a switch can leave out; `live` is `TheSun` or `TheMoon`. `focus` is where the zoom heads, as fractions of
-    /// the photo's width and height from its top left; `zoom` is how far, or 0 for the Zoom setting.
+    /// the photo's width and height from its top left; `zoom` is how far, or 0 for the Zoom setting. `pixels` is the
+    /// photo's width and height as the table has them, to choose by before it is opened (zero for a live view).
     struct View: Sendable {
         enum Kind: String, Sendable { case disc, closeup, surface, live }
         let file: String, body: String, group: String, caption: String, kind: Kind
         let focus: SIMD2<Double>, zoom: Double
+        var pixels = SIMD2<Double>()
     }
 
     static let solarSystem = Tour(prefix: "solar", show: "solar.body")
@@ -34,6 +36,9 @@ struct Tour: Sendable {
     /// Which photos: both sets, or one, each with a grid under it to hold the tour on one of its groups.
     static let which = Knob(key: "solar.tour", label: "Photos of", range: 0...2, standard: 0, section: "Show",
                             format: .choice(["Everything", "The Solar System", "Deep space"]))
+    /// The order of the tour: shuffled, or a journey outward from the Sun (`journey`).
+    static let order = Knob(key: "solar.order", label: "Order", range: 0...1, standard: 0, section: "Tour",
+                            format: .choice(["Shuffled", "Outward from the Sun"]))
     static let seconds = Knob(key: "solar.seconds", label: "Each view for", range: 20...300, standard: 60, section: "Tour", format: .seconds)
     static let zoom = Knob(key: "solar.zoom", label: "Zoom", range: 1...1.6, standard: 1.25, section: "Tour", format: .times)
     /// Fill the screen with every photo that's big enough (the default), or show each whole, worlds on black.
@@ -59,7 +64,7 @@ struct Tour: Sendable {
                                   shownWhen: captionLines.key)
     static let captionMargin = Knob(key: "solar.captionMargin", label: "Margin", range: 16...240, standard: 52, section: "Caption",
                                     format: .points, shownWhen: captionLines.key)
-    static let knobs = [which, seconds, zoom, framing, surface, brightness, soften, captionLines, factCount, factLayout, captionPlace, captionSize, captionMargin]
+    static let knobs = [which, order, seconds, zoom, framing, surface, brightness, soften, captionLines, factCount, factLayout, captionPlace, captionSize, captionMargin]
 
     /// The grid under Show's menu at `pick`: every group, each with its thumbnail (`<prefix>-thumb-<name>.jpg`).
     func showChoice(at pick: Double) -> PaletteChoice {
@@ -79,8 +84,10 @@ struct Tour: Sendable {
         views = rows("\(prefix)-photos.tsv").compactMap { f in
             guard f.count >= 8, let kind = View.Kind(rawValue: f[6]) else { return nil }
             let n = f[7].split(separator: ",").compactMap { Double($0) }
+            let across = f.count > 9 ? f[9].split(separator: "x").compactMap { Double($0) } : []
             return View(file: f[0], body: f[1], group: f.count > 8 && !f[8].isEmpty ? f[8] : f[1], caption: f[5], kind: kind,
-                        focus: n.count >= 2 ? [n[0], n[1]] : [0.5, 0.5], zoom: n.count >= 3 ? n[2] : 0)
+                        focus: n.count >= 2 ? [n[0], n[1]] : [0.5, 0.5], zoom: n.count >= 3 ? n[2] : 0,
+                        pixels: across.count == 2 ? [across[0], across[1]] : .zero)
         }
         bodies = unique(views.map(\.body))
         groups = unique(views.map(\.group))
@@ -88,45 +95,134 @@ struct Tour: Sendable {
         showKey = show
     }
 
-    /// The tour's next view: from the set Show is at, or with Everything, the Solar System's or deep space's at even
-    /// odds, so neither drowns out the other. `<prefix>.photo` pins one photo by file name, for trying one out.
-    static func next(after last: View?) -> View? {
+    /// A screen the tour shows on: its size in points, and its pixels per point.
+    struct Screen: Sendable {
+        var size = SIMD2<Double>(1512, 982), pixelScale = 2.0
+    }
+
+    /// The most a photo is ever magnified, in screen pixels per photo pixel: past this it would look soft.
+    static let maxMagnification = 1.5
+
+    /// How a photo of `pixels` sits on `screen`: the scales of its widest and tightest moments, in points per photo
+    /// pixel, and whether it covers the screen throughout or is shown whole on black. With Framing on Fill (`fill`),
+    /// every photo covers, unless covering would magnify it past the limit; then, as with Show the whole photo, a
+    /// whole world fits 86% of the height, a little smaller and sharper if the photo is small. Close-ups always cover
+    /// when they can. One that only just covers is at the limit already: it zooms by 8% all the same, since a picture
+    /// that fits the screen's shape can't pan either and would sit still for its whole minute.
+    static func fit(_ view: View, pixels: SIMD2<Double>, on screen: Screen, zoom: Double, fill: Bool) -> (covers: Bool, wide: Double, tight: Double) {
+        let z = view.zoom > 0 ? view.zoom : zoom, limit = maxMagnification / screen.pixelScale
+        // Filling, a whole world stays 5% in from its edges: its black margin, or the fade baked into a deep-sky photo.
+        let edge = view.kind == .disc ? 0.05 * pixels.min() : 0
+        let cover = (screen.size / (pixels - 2 * edge)).max()
+        if view.kind != .disc || fill, cover <= limit * 1.05 { return (true, cover, max(min(cover * z, limit), cover * min(z, 1.08))) }
+        let tight = min((SIMD2(0.94, 0.86) * screen.size / pixels).min() * z, limit)
+        return (false, tight / z, tight)
+    }
+
+    /// Whether a view is small on `screen`: a photo that can't cover it and, shown whole at its largest, takes under a
+    /// third of it (Voyager's Umbriel, Huygens on Titan: sixteen views on a 14-inch MacBook Pro, more on a bigger
+    /// display). Small views come up a third as often and stay half as long.
+    static func small(_ view: View, on screen: Screen) -> Bool {
+        guard view.kind != .live, view.pixels.x > 0 else { return false }
+        let fit = fit(view, pixels: view.pixels, on: screen, zoom: zoom.value, fill: framing.value < 0.5)
+        return !fit.covers && view.pixels.x * view.pixels.y * fit.tight * fit.tight < screen.size.x * screen.size.y / 3
+    }
+
+    /// The journey outward: every body of both sets, nearest first, each with how far it is in the caption's words
+    /// (`tour-journey.tsv`). Where the journey has got to is kept by name under `journeyKey`.
+    static let journey: [(body: String, far: String)] = ((try? String(contentsOf: resource("tour-journey.tsv"), encoding: .utf8)) ?? "")
+        .split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { row in
+            let f = row.split(separator: "\t").map(String.init)
+            return f.count == 2 ? (f[0], f[1]) : nil
+        }
+    private static let stops = Dictionary(journey.enumerated().map { ($1.body, $0) }, uniquingKeysWith: { first, _ in first })
+    static let journeyKey = "solar.journey"
+    /// How far away a body is, as the caption says it on the journey.
+    static func far(_ body: String) -> String? { stops[body].map { journey[$0].far } }
+
+    /// The tour's next view for a scene on `screen`. Shuffled: from the set Show is at, or with Everything, the Solar
+    /// System's or deep space's at even odds, so neither drowns out the other. On the journey: the next view of the
+    /// next body outward among those Show allows, one view a stop, and from the nearest again after the farthest; a
+    /// copy that keeps its own place (`stop`: Settings', so the page doesn't take the desktop's stops) goes on from
+    /// there and leaves the shared one alone. `<prefix>.photo` pins one photo by file name, for trying one out.
+    static func next(after last: View?, on screen: Screen = Screen(), from stop: String? = nil) -> View? {
         let both = [solarSystem, deepSpace]
         if let pinned = both.lazy.compactMap({ tour in UserDefaults.standard.string(forKey: tour.prefix + ".photo").flatMap { file in
             tour.views.first { $0.file == file } } }).first { return pinned }
-        return [both, [solarSystem], [deepSpace]][Int(which.value)].randomElement()?.pickNext(after: last)
+        let sets = [both, [solarSystem], [deepSpace]][Int(which.value)]
+        guard order.value > 0.5 else { return sets.randomElement()?.pickNext(after: last, on: screen) }
+        func place(_ body: String) -> Int { stops[body] ?? journey.count } // a body the table lacks comes last: a test keeps there from being one
+        let ahead = sets.flatMap { tour in
+            let (usable, bodies) = tour.allowed()
+            return bodies.map { (tour: tour, body: $0, usable: usable) }
+        }.sorted { place($0.body) < place($1.body) }
+        let at = stops[stop ?? UserDefaults.standard.string(forKey: journeyKey) ?? ""] ?? -1
+        guard let to = ahead.first(where: { place($0.body) > at }) ?? ahead.first else { return nil }
+        if stop == nil { UserDefaults.standard.setIfChanged(to.body, forKey: journeyKey) }
+        return to.tour.visit(to.body, of: to.usable, touring: ahead.count > 1, after: last, on: screen)
     }
 
-    /// The next body and which of its views: one in the group held in Settings, or else one not seen lately, likelier
-    /// the more views it has (up to three times); then that body's next view, in the order of the table, remembered
-    /// across launches.
-    func pickNext(after last: View?) -> View? {
-        let defaults = UserDefaults.standard
+    /// The views Settings allow now, and the bodies the tour moves between: those of the group it is held on, or all.
+    private func allowed() -> (views: [View], bodies: [String]) {
         var usable = Tour.surface.value > 0.5 ? views : views.filter { $0.kind != .surface }
         let held = held
         // Held on a world seen only from the ground (Eros, Dimorphos), the switch gives way rather than show nothing.
         if groups.contains(held), !usable.contains(where: { $0.group == held }) { usable = views }
-        let candidates = groups.contains(held) ? unique(usable.filter { $0.group == held }.map(\.body)) : unique(usable.map(\.body))
-        let recent = defaults.stringArray(forKey: prefix + ".recent") ?? []
+        return (usable, unique((groups.contains(held) ? usable.filter { $0.group == held } : usable).map(\.body)))
+    }
+
+    /// A body's views in the order its visits show them: its photos in the table's order, three times round, with
+    /// each small one (`small`) in only one of the three, unless all of them are small. On a tour of several bodies
+    /// (`touring`), one with a live view shows it every other visit: at one visit in seven the live Sun came up once
+    /// in 260 views of the Solar System, and the live Moon once in 900. Held on one body, the live view takes one turn.
+    func playlist(_ own: [View], touring: Bool, on screen: Screen) -> [View] {
+        let photos = own.filter { $0.kind != .live }, small = photos.filter { Tour.small($0, on: screen) }.map(\.file)
+        let turns = small.isEmpty || small.count == photos.count ? photos
+            : (0..<3).flatMap { round in photos.filter { small.firstIndex(of: $0.file).map { $0 % 3 == round } ?? true } }
+        guard let live = own.first(where: { $0.kind == .live }) else { return turns }
+        return touring && !turns.isEmpty ? turns.flatMap { [live, $0] } : [live] + turns
+    }
+
+    /// The next body and which of its views: one in the group held in Settings, or else one not seen lately, likelier
+    /// the more views it has (up to three times, a small view counting for a third of one); then that body's next
+    /// view (`visit`).
+    func pickNext(after last: View?, on screen: Screen = Screen()) -> View? {
+        let (usable, candidates) = allowed()
+        let recent = UserDefaults.standard.stringArray(forKey: prefix + ".recent") ?? []
         // Two live views never meet: both show through, so their dissolve would be a double exposure.
         let live = Set(views.filter { $0.kind == .live }.map(\.body))
         let fresh = candidates.filter { !recent.suffix(candidates.count / 2).contains($0) && $0 != last?.body && !(last?.kind == .live && live.contains($0)) }
-        let weighted = (fresh.isEmpty ? candidates : fresh).flatMap { b in Array(repeating: b, count: min(usable.filter { $0.body == b }.count, 3)) }
-        guard let body = weighted.randomElement() else { return nil }
-        let own = usable.filter { $0.body == body }
+        let weighted = (fresh.isEmpty ? candidates : fresh).flatMap { body in
+            Array(repeating: body, count: Tour.weight(usable.filter { $0.body == body }, on: screen))
+        }
+        return weighted.randomElement().flatMap { visit($0, of: usable, touring: candidates.count > 1, after: last, on: screen) }
+    }
+
+    /// How likely a body with these views is to be next, in thirds of a view: three for each, one for a small one, and
+    /// nine at the most.
+    static func weight(_ own: [View], on screen: Screen) -> Int { min(own.reduce(0) { $0 + (small($1, on: screen) ? 1 : 3) }, 9) }
+
+    /// A body's next view, in the order of its `playlist`, remembered across launches.
+    private func visit(_ body: String, of usable: [View], touring: Bool, after last: View?, on screen: Screen) -> View? {
+        let defaults = UserDefaults.standard, own = playlist(usable.filter { $0.body == body }, touring: touring, on: screen)
+        guard !own.isEmpty else { return nil }
         var seen = defaults.dictionary(forKey: prefix + ".seen") as? [String: Int] ?? [:]
         var index = seen[body, default: 0] % own.count
         if own.count > 1, own[index].file == last?.file { index = (index + 1) % own.count }
         seen[body] = index + 1
         defaults.setIfChanged(seen, forKey: prefix + ".seen")
+        let recent = defaults.stringArray(forKey: prefix + ".recent") ?? []
         defaults.setIfChanged(Array((recent.filter { $0 != body } + [body]).suffix(bodies.count / 2)), forKey: prefix + ".recent")
         return own[index]
     }
 
     /// `count` of a body's facts, the next in its own shuffled order (the same order every launch), so none repeats
-    /// until all have shown. Where it's got to is kept per body under `<prefix>.factsSeen`.
+    /// until all have shown. Where it's got to is kept per body under `<prefix>.factsSeen`. On the journey the caption
+    /// says how far the body is, so the facts that say it too are left out.
     func nextFacts(_ body: String, count wanted: Int) -> [String] {
-        guard let all = facts[body], !all.isEmpty else { return [] }
+        let far = Tour.order.value > 0.5
+        guard let all = facts[body]?.filter({ !far || !$0.contains("light-years away") && !$0.contains("light-years from Earth") }),
+              !all.isEmpty else { return [] }
         var rng = SplitMix(state: body.utf8.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }) // FNV-1a: stable, unlike hashValue
         let order = Array(all.indices).shuffled(using: &rng)
         var seen = UserDefaults.standard.dictionary(forKey: prefix + ".factsSeen") as? [String: Int] ?? [:]
@@ -156,8 +252,6 @@ final class PhotoTour: SKScene, BatteryPaced {
 
     /// Seconds each dissolve takes; a view's motion runs on through its dissolve into the next.
     nonisolated private static let fade = 6.0
-    /// The most a photo is ever magnified, in screen pixels per photo pixel: past this it would look soft.
-    nonisolated private static let maxMagnification = 1.5
     /// How far in a close-up or a view from the ground shown whole on black fades out, as a fraction of its short side,
     /// so its edges melt into the black rather than showing a lighter square (Dimorphos from 68 km, whose background is
     /// a dark grey; on a 5K screen, Juno's close-ups of Jupiter).
@@ -174,6 +268,10 @@ final class PhotoTour: SKScene, BatteryPaced {
         var feather = 0.0
         /// What Soften bright photos dims it by (`glare`).
         var gain = 1.0
+        /// Whether it takes under a third of the screen (`Tour.small`), and so stays half as long.
+        var small = false
+        /// How far the fastest thing in it moves from one end of its motion to the other, in screen pixels.
+        var travel = 0.0
         var scene: SKScene?
         /// When it began to show, in scene seconds; nil while it waits its turn.
         var start: Double?
@@ -183,13 +281,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             view = cut.view
             texture = SKTexture(cgImage: cut.image)
             region = cut.region
-            (from, to, feather, gain) = (cut.from, cut.to, cut.feather, cut.gain)
+            (from, to, feather, gain, small, travel) = (cut.from, cut.to, cut.feather, cut.gain, cut.small, cut.travel)
         }
     }
 
     /// A photo planned and cut in the background, ready for `Shown`.
     private struct Cut: @unchecked Sendable { // ponytail: CGImage is immutable, so safe to hand across
-        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double
+        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double, small: Bool, travel: Double
     }
 
     // SpriteKit leaves a texture uniform undeclared while it's nil, so both start black.
@@ -210,29 +308,62 @@ final class PhotoTour: SKScene, BatteryPaced {
     private var loading = false
     /// Counts the cuts begun, so one begun before Show changed is dropped.
     private var cuts = 0
-    /// What Show keeps the tour to, and whether a change of it should move the tour on as soon as the next view is ready.
+    /// The settings a view is chosen and framed by (what Show keeps the tour to, Zoom, Framing, Views from the surface),
+    /// and when a change of them moves the tour on to a view made with the new ones: half a second after the last
+    /// change, so a slider dragged through twenty values asks for one view, not twenty.
     private var shownHolds = ""
-    private var rush = false
-    private var holds: String { "\(Tour.which.value) \(Tour.solarSystem.held) \(Tour.deepSpace.held)" }
+    private var rush: Double?
+    private var holds: String {
+        "\(Tour.which.value) \(Tour.solarSystem.held) \(Tour.deepSpace.held) \(Tour.zoom.value) \(Tour.framing.value) \(Tour.surface.value) \(Tour.order.value)"
+    }
+    /// Whether the tour is on its journey outward, to tell when it sets out.
+    private var journeying = false
+    /// Where this copy's own journey has got to, for a copy that fills no display (Settings', the render test's): it
+    /// sets out from where the desktop's is and takes none of its stops. Nil on a display, which keeps the shared one.
+    private lazy var ownStop: String? = NSScreen.screens.contains { $0.frame.size == size } ? nil
+        : UserDefaults.standard.string(forKey: Tour.journeyKey) ?? ""
     private var time = 0.0
     private var lastUpdate: TimeInterval?
     private let caption = SKNode()
     /// The photos, in one full-screen shader over the live views.
     private let photos = SKSpriteNode(color: .black, size: .zero)
-    /// Its ceiling on battery: 20 fps for the photos' pans, the dissolves and the caption's fades; with a live view
-    /// alone on screen, 15 for the Sun (its plasma moves about 7 px a second, its eruptions up to 17) and 10 for the
-    /// Moon, lit again once a minute and turning with the sky by a few degrees an hour.
+    /// Its ceiling on battery: 20 fps for the photos' pans, the dissolves and the caption's fades, and less for a photo
+    /// that drifts slowly enough (`rate`); with a live view alone on screen, 15 for the Sun (its plasma moves about
+    /// 7 px a second, its eruptions up to 17) and 10 for the Moon, lit again once a minute and turning with the sky
+    /// by a few degrees an hour.
     var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
+    /// Its ceiling on any power: what the photo on screen needs by its own drift (`rate`), and 30 at the least through
+    /// a dissolve or the caption's fade. None over a live view, or for a photo that pans fast.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
+    /// `defaults write com.dtanquary.atrium solar.fullRate -bool true` leaves every photo at the display's own rate,
+    /// to compare with; read as the scene is built.
+    private let fullRate = UserDefaults.standard.bool(forKey: "solar.fullRate")
+    /// How fast the fastest thing in the photo showing moves, in screen pixels a second; nil over a live view.
+    var drift: Double? { current.flatMap { $0.scene == nil ? $0.travel / (stay($0) + Self.fade) : nil } }
+
+    /// The frames a second a photo needs for a drift of `speed` screen pixels a second to look as it does at the
+    /// display's own rate: half a pixel a frame at 30, and less at 20 (0.4) and 15 (0.27), since a step shows more the
+    /// longer it is held. Nil is the display's own rate, for a pan across a long photo.
+    nonisolated static func rate(speed: Double) -> Int? { speed <= 4 ? 15 : speed <= 8 ? 20 : speed <= 15 ? 30 : nil }
     /// The view the caption is for, its facts (kept so a change of layout doesn't move them on), and the Settings it was
     /// laid out with.
     private var captionView: View?
     private var shownFacts: [String] = []
     private var captionLayout: [Double] = []
+    private var captionSettings: [Double] {
+        [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin, Tour.order].map(\.value)
+    }
     private weak var host: SKView?
-    /// Screen pixels per point, for how sharp a photo can be shown. The render test and the desktop are both 2x.
-    private let pixelScale = Double(NSScreen.main?.backingScaleFactor ?? 2)
+    /// Screen pixels per point, for how sharp a photo can be shown: those of the display this scene fills (a second
+    /// display can differ from the main one), or for a copy that fills none (Settings', the render test's), the main
+    /// display's.
+    private lazy var pixelScale = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+    private var screen: Tour.Screen { Tour.Screen(size: SIMD2(Double(size.width), Double(size.height)), pixelScale: pixelScale) }
 
-    private var seconds: Double { max(Tour.seconds.value, Self.fade * 2) }
+    /// How long a view stays before the next dissolves in: Each view for, half that for a small one, and never less
+    /// than two dissolves.
+    nonisolated static func stay(_ seconds: Double, small: Bool) -> Double { max(seconds * (small ? 0.5 : 1), fade * 2) }
+    private func stay(_ shown: Shown) -> Double { Self.stay(Tour.seconds.value, small: shown.small) }
     /// Holds the motion at this point, 0 to 1, for snapshots of a photo's start or end (`solar.at`).
     private let still: Double?
 
@@ -255,19 +386,20 @@ final class PhotoTour: SKScene, BatteryPaced {
         caption.alpha = 0
         addChild(caption)
         shownHolds = holds
+        journeying = Tour.order.value > 0.5
         applyKnobs()
         NotificationCenter.default.addObserver(self, selector: #selector(applyKnobs), name: UserDefaults.didChangeNotification, object: nil)
 
         // The first view straight away, so the wallpaper never opens on black, then the next in the background.
-        guard let first = Tour.next(after: nil) else { return }
+        guard let first = pick(after: nil) else { return }
         var shown = Shown(view: first)
         let fills = Tour.framing.value < 0.5
-        if first.kind == .live { shown.scene = liveScene(first) } else if let cut = Self.cut(first, size: size, pixelScale: pixelScale, zoom: Tour.zoom.value, fill: fills) { shown = Shown(cut) }
+        if first.kind == .live { shown.scene = liveScene(first) } else if let cut = Self.cut(first, on: screen, zoom: Tour.zoom.value, fill: fills) { shown = Shown(cut) }
         shown.start = 0
         show(shown, in: 0)
         current = shown
         showCaption(first)
-        if let still { time = still * (seconds + Self.fade) }
+        if let still { time = still * (stay(shown) + Self.fade) }
     }
 
     override func didMove(to view: SKView) {
@@ -278,8 +410,19 @@ final class PhotoTour: SKScene, BatteryPaced {
     @objc private func applyKnobs() {
         brightnessUniform.floatValue = Float(Tour.brightness.value)
         gainUniform.vectorFloat2Value = [gain(current), gain(next)]
-        if holds != shownHolds { shownHolds = holds; moveOn() }
-        let layout = [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin].map(\.value)
+        if holds != shownHolds {
+            shownHolds = holds
+            // Switched on, the journey sets out from the Sun, or from the nearest thing Show keeps it to.
+            if (Tour.order.value > 0.5) != journeying {
+                journeying.toggle()
+                if journeying {
+                    if ownStop != nil { ownStop = "" }
+                    UserDefaults.standard.removeObject(forKey: Tour.journeyKey)
+                }
+            }
+            moveOn()
+        }
+        let layout = captionSettings
         guard layout != captionLayout, let view = captionView else { return } // any defaults change lands here; most aren't ours
         captionLayout = layout
         if Tour.captionLines.value > 2.5, shownFacts.count != Int(Tour.factCount.value) + 1 {
@@ -296,11 +439,12 @@ final class PhotoTour: SKScene, BatteryPaced {
         for live in [current?.scene, next?.scene].compactMap({ $0 }) { live.update(currentTime) }
         guard let current, let began = current.start else { return }
         place(current, in: 0)
-        if next == nil, !loading, rush || time - began > Self.fade { load() }
+        let due = rush.map { time >= $0 } // nil unless a change of settings is moving the tour on
+        if next == nil, !loading, due ?? (time - began > Self.fade) { load() }
         guard var next else { return }
         if next.start == nil {
-            guard rush || time - began >= seconds else { return }
-            rush = false
+            guard due ?? (time - began >= stay(current)) else { return }
+            rush = nil
             next.start = time
             next.scene?.isHidden = false
             self.next = next
@@ -320,29 +464,38 @@ final class PhotoTour: SKScene, BatteryPaced {
         NotificationCenter.default.post(name: .pictureChanged, object: self)
     }
 
-    /// Lets a live view alone on screen draw less: the photo layer, clear over it but for a dissolve, is hidden, and
-    /// the rate on battery comes down once the caption has faded in.
+    /// Draws no more than what's on screen can show. Over a live view alone the photo layer, clear over it but for a
+    /// dissolve, is hidden, and the rate on battery comes down once the caption has faded in. A photo alone, its
+    /// caption in, runs at the rate its own drift needs on any power; a dissolve or the caption's fade, a change all
+    /// over the screen, at 30 at the least on mains and 20 on battery.
     private func rest() {
-        let live = current?.view.kind == .live && next?.start == nil
+        let dissolving = next?.start != nil, settled = !dissolving && !caption.hasActions()
+        let live = current?.view.kind == .live && !dissolving
         photos.isHidden = live
-        let alone = live && !caption.hasActions() ? current?.scene : nil
-        batteryRate = alone is TheMoon ? 10 : alone is TheSun ? 15 : 20
+        let alone = live && settled ? current?.scene : nil
+        // What each view on screen needs: a live view, like a fast pan, the display's own rate (nil).
+        let needs = [current, dissolving ? next : nil].compactMap { $0 }.map { shown in
+            shown.scene == nil && !fullRate ? Self.rate(speed: shown.travel / (stay(shown) + Self.fade)) : nil
+        }
+        let photo = needs.contains(nil) ? nil : needs.compactMap { $0 }.max()
+        mainsRate = photo.map { settled ? $0 : max($0, 30) }
+        batteryRate = alone is TheMoon ? 10 : alone is TheSun ? 15 : settled ? min(photo ?? 20, 20) : 20
     }
 
-    /// Show changed: drops the view that was next and dissolves to one from the new pick as soon as it's ready, unless
-    /// a dissolve is already under way.
+    /// A setting that views are chosen or framed by changed: drops the view that was next and dissolves to one made
+    /// with the new settings as soon as it's ready, unless a dissolve is already under way.
     private func moveOn() {
         guard next?.start == nil else { return }
         if let scene = next?.scene, scene !== current?.scene { scene.removeFromParent() }
         next = nil
         cuts += 1
         loading = false
-        rush = true
+        rush = time + 0.5 // ponytail: the view dropped has had its turn; put it back if skipping one per change is ever noticed
     }
 
     /// Picks the next view and cuts its photo in the background, or builds its live scene, hidden until its turn.
     private func load() {
-        guard let view = Tour.next(after: current?.view) else { return }
+        guard let view = pick(after: current?.view) else { return }
         if view.kind == .live {
             var shown = Shown(view: view)
             shown.scene = current?.view.file == view.file ? current?.scene : liveScene(view)
@@ -353,9 +506,9 @@ final class PhotoTour: SKScene, BatteryPaced {
         }
         loading = true
         cuts += 1
-        let size = size, scale = pixelScale, zoom = Tour.zoom.value, fill = Tour.framing.value < 0.5, cutting = cuts
+        let screen = screen, zoom = Tour.zoom.value, fill = Tour.framing.value < 0.5, cutting = cuts
         Task { [weak self] in
-            let cut = await Task.detached { Self.cut(view, size: size, pixelScale: scale, zoom: zoom, fill: fill) }.value
+            let cut = await Task.detached { Self.cut(view, on: screen, zoom: zoom, fill: fill) }.value
             guard let self, cuts == cutting else { return }
             loading = false
             guard let cut else { return }
@@ -363,6 +516,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             show(shown, in: 1)
             next = shown
         }
+    }
+
+    /// The tour's next view for this copy, which on the journey keeps its own place if it fills no display.
+    private func pick(after last: View?) -> View? {
+        let view = Tour.next(after: last, on: screen, from: ownStop)
+        if ownStop != nil, journeying, let view { ownStop = view.body }
+        return view
     }
 
     /// A live view's scene, run inside this one: the host passes it each frame and the move to a view.
@@ -390,7 +550,7 @@ final class PhotoTour: SKScene, BatteryPaced {
     /// and its dissolve out.
     private func place(_ shown: Shown, in slot: Int) {
         guard let texture = shown.texture else { return }
-        let u = min(max((time - (shown.start ?? time)) / (seconds + Self.fade), 0), 1)
+        let u = min(max((time - (shown.start ?? time)) / (stay(shown) + Self.fade), 0), 1)
         let centre = shown.from.xy + (shown.to.xy - shown.from.xy) * u
         let k = shown.from.z * pow(shown.to.z / shown.from.z, u) // points per photo pixel
         let s = Double(texture.size().width) / shown.region.width // texels per photo pixel
@@ -403,7 +563,7 @@ final class PhotoTour: SKScene, BatteryPaced {
     private func showCaption(_ view: View) {
         captionView = view
         shownFacts = Tour.captionLines.value > 2.5 ? Tour.of(view).nextFacts(view.body, count: Int(Tour.factCount.value) + 1) : []
-        captionLayout = [Tour.captionLines, Tour.factCount, Tour.factLayout, Tour.captionPlace, Tour.captionSize, Tour.captionMargin].map(\.value)
+        captionLayout = captionSettings
         layoutCaption()
         fadeInCaption()
     }
@@ -415,14 +575,15 @@ final class PhotoTour: SKScene, BatteryPaced {
         }]))
     }
 
-    /// Lays out the caption as Settings ask: the name (26 pt), a line on the photo (13 pt) and facts (12 pt, on one line
-    /// or one per line), all scaled by Size, in a corner or the middle of the top or bottom edge, Margin from the edges.
+    /// Lays out the caption as Settings ask: the name (26 pt), on the journey how far away it is (13 pt), a line on the
+    /// photo (13 pt) and facts (12 pt, on one line or one per line), all scaled by Size, in a corner or the middle of the top or bottom edge, Margin from the edges.
     /// It's painted once a view, each line over a soft shadow of itself thickened, which keeps the dimmer lines readable
     /// on a sunlit photo (Apollo's ground, the Moon's pale sky) and darkens nothing much beyond the words.
     private func layoutCaption() {
         caption.removeAllChildren()
         guard let view = captionView, Tour.captionLines.value > 0.5 else { caption.removeAllActions(); setCaption(0); return }
         var rows: [(text: String, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat)] = [(view.body, 26, .semibold, 0.82)]
+        if Tour.order.value > 0.5, let far = Tour.far(view.body) { rows.append((far, 13, .medium, 0.72)) }
         if Tour.captionLines.value > 1.5 { rows.append((liveCaption(view) ?? view.caption, 13, .regular, 0.6)) }
         if Tour.captionLines.value > 2.5, !shownFacts.isEmpty {
             rows += (Tour.factLayout.value > 0.5 ? shownFacts : [shownFacts.joined(separator: "  ·  ")]).map { ($0, 12, .regular, 0.45) }
@@ -499,26 +660,22 @@ final class PhotoTour: SKScene, BatteryPaced {
 
     /// Plans a photo's motion for a screen of `size` points and cuts out what it shows, scaled so the widest moment is
     /// one texel to a screen pixel (or the photo's own pixels, if it has fewer): after that it only ever magnifies, so
-    /// fine detail like Saturn's ringlets never shimmers. With Framing on Fill (`fill`), every photo covers the screen
-    /// and pans toward its focus, unless covering would magnify it past the limit; then, as with Show the whole photo,
-    /// a whole world fits 86% of the height, a little smaller and sharper if the photo is small, and drifts halfway toward
-    /// its focus. Close-ups always cover when they can. Half zoom in, half out.
-    private nonisolated static func cut(_ view: View, size: CGSize, pixelScale: Double, zoom: Double, fill: Bool) -> Cut? {
+    /// fine detail like Saturn's ringlets never shimmers. A photo that covers the screen (`Tour.fit`) pans toward its
+    /// focus; one shown whole on black drifts halfway toward it. Half zoom in, half out.
+    private nonisolated static func cut(_ view: View, on screen: Tour.Screen, zoom: Double, fill: Bool) -> Cut? {
         guard let source = CGImageSourceCreateWithURL(resource(view.file) as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let (w, h) = (Double(image.width), Double(image.height))
-        let (sw, sh) = (Double(size.width), Double(size.height))
-        let z = view.zoom > 0 ? view.zoom : zoom
+        let (sw, sh) = (screen.size.x, screen.size.y), pixelScale = screen.pixelScale
         let focus = view.focus * SIMD2(w, h), middle = SIMD2(w, h) / 2
-        var wide: Double, tight: Double, fromCentre: SIMD2<Double>, toCentre: SIMD2<Double>, faded = false
+        let (covers, wide, tight) = Tour.fit(view, pixels: SIMD2(w, h), on: screen, zoom: zoom, fill: fill)
+        var fromCentre: SIMD2<Double>, toCentre: SIMD2<Double>
         func jitter(_ k: Double) -> SIMD2<Double> { SIMD2(.random(in: -1...1) * sw, .random(in: -1...1) * sh) * 0.04 / k }
-        // A close-up fills the screen, unless that would magnify it past the limit: a small photo from the ground (Huygens on
-        // Titan, Eros from 250 m) is shown whole instead, as a world on black would be.
-        // Filling, a whole world stays 5% in from its edges: its black margin, or the fade baked into a deep-sky photo.
-        let edge = view.kind == .disc ? 0.05 * min(w, h) : 0
-        if view.kind != .disc || fill, max(sw / (w - 2 * edge), sh / (h - 2 * edge)) * pixelScale <= maxMagnification * 1.05 {
-            wide = max(sw / (w - 2 * edge), sh / (h - 2 * edge))
-            tight = max(min(wide * z, maxMagnification / pixelScale), wide)
+        // A small photo from the ground (Huygens on Titan, Eros from 250 m) is shown whole, as a world on black would be,
+        // and being a photo to its edges, fades out there: a whole world sits in its own black margin already.
+        let faded = !covers && view.kind != .disc
+        if covers {
+            let edge = view.kind == .disc ? 0.05 * min(w, h) : 0
             // Inside the photo at scale k: the centre can't come nearer an edge than half the screen.
             func inside(_ c: SIMD2<Double>, _ k: Double) -> SIMD2<Double> {
                 simd_clamp(c, SIMD2(sw, sh) / (2 * k) + edge, SIMD2(w, h) - SIMD2(sw, sh) / (2 * k) - edge)
@@ -532,15 +689,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             let reach = 0.6 * sw / wide, d = fromCentre - toCentre
             if simd_length(d) > reach { fromCentre = inside(toCentre + d * (reach / simd_length(d)), wide) }
         } else {
-            wide = min(0.86 * sh / h, 0.94 * sw / w)
-            tight = min(wide * z, maxMagnification / pixelScale)
-            wide = tight / z
             toCentre = middle + (focus - middle) * 0.5 // only halfway, so the world stays whole and near the middle
             fromCentre = middle + jitter(wide)
-            faded = view.kind != .disc // a whole world sits in its own black margin already
         }
         var from: SIMD3<Double> = [fromCentre.x, fromCentre.y, wide], to: SIMD3<Double> = [toCentre.x, toCentre.y, tight]
         if Bool.random() { swap(&from, &to) }
+        // The fastest thing on screen: the centre's path at the tighter scale, and a corner's way out as the scale grows.
+        let travel = (simd_length(toCentre - fromCentre) * tight + log(tight / wide) * simd_length(SIMD2(sw, sh)) / 2) * pixelScale
 
         // Only the part of the photo the motion ever shows: the two ends' views cover everything between.
         func seen(_ f: SIMD3<Double>) -> CGRect {
@@ -559,7 +714,8 @@ final class PhotoTour: SKScene, BatteryPaced {
         context.draw(part, in: CGRect(x: 0, y: 0, width: tw, height: th))
         guard let cutImage = context.makeImage() else { return nil }
         return Cut(view: view, image: cutImage, region: CGRect(x: region.minX, y: region.minY, width: Double(tw) / s, height: Double(th) / s),
-                   from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage))
+                   from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage),
+                   small: !covers && w * h * tight * tight < sw * sh / 3, travel: travel)
     }
 
     /// What to dim a photo by so the brightest don't glare: 1 up to a mean level of 110 of 255 (as most are), then

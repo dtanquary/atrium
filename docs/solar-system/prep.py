@@ -192,6 +192,12 @@ FOCUS = {r[0]: tuple(float(v) for v in r[7].split(',')[:2]) for r in (l.rstrip('
          if len(r) > 7 and r[7]} if os.path.exists(TSV) else {}
 
 
+def pixels(name):
+    """A saved photo's width and height, for the table: the tour chooses by how much of a screen a photo can take."""
+    out = subprocess.check_output(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', os.path.join(RES, name)], text=True)
+    return 'x'.join(l.split()[-1] for l in out.splitlines()[1:3])
+
+
 def segments(p):
     """A long panorama as `split` overlapping pieces along its length, each a view of its own, so none is huge to decode
     and each visit pans a piece of it."""
@@ -222,8 +228,8 @@ def main(only):
             FOCUS[name] = focus
         thumbs.setdefault(slug, True)
         focus = tuple(FOCUS.get(name, (0.5, 0.5))) + ((p['zoom'],) if 'zoom' in p else ())
-        rows.append([name, body, p['credit'], p['licence'], p['source'], p['caption'], p['kind'], ','.join(f'{v:.3g}' for v in focus)]
-                    + ([group] if group != body else []))
+        rows.append([name, body, p['credit'], p['licence'], p['source'], p['caption'], p['kind'], ','.join(f'{v:.3g}' for v in focus),
+                     group if group != body else '', pixels(name)])
     with open(TSV, 'w') as f:
         f.write(HEADER)
         for r in rows:

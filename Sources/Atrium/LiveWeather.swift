@@ -55,7 +55,7 @@ import CoreLocation
                                           forKey: "weather.status")
                 return
             }
-            UserDefaults.standard.setIfChanged("Live: \(report.summary) · \(Self.place(spot)) · updated \(time)", forKey: "weather.status")
+            UserDefaults.standard.setIfChanged("Live: \(report.summary()) · \(Self.place(spot)) · updated \(time)", forKey: "weather.status")
             latest = report
             updated = Date()
             NotificationCenter.default.post(name: Self.changed, object: nil)

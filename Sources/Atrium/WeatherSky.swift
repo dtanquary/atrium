@@ -162,6 +162,11 @@ struct SkyLight: Sendable {
 
     static let width = 128, height = 96
 
+    /// The night sky's own light toward a direction `z` up (its sine): airglow and starlight, with no Moon and no
+    /// Sun all the light there is, brighter toward the horizon where the glowing layer is seen edge on. About a
+    /// thousandth of a full Moon's sky. Without it a clear night with no Moon was a black screen with stars on it.
+    static func airglow(_ z: Double) -> V3 { V3(0.72, 0.96, 1.35) * 3e-8 * (1 + 1.8 * pow(1 - min(max(z, 0), 1), 3)) }
+
     /// The sky over `camera` at `date` where you are. About 20 ms, so it's baked off the main thread each minute.
     static func bake(camera: SkyCamera, date: Date, latitude: Double, longitude: Double) -> SkyLight {
         let air = Atmosphere.shared, jd = Sky.julianDate(date)
@@ -173,11 +178,12 @@ struct SkyLight: Sendable {
         func luminance(_ v: V3) -> Double { dot(v, V3(0.2126, 0.7152, 0.0722)) }
 
         // Partial auto-exposure: the picture darkens as the light fades, but far less than the light does. The floor
-        // stands in for airglow and starlight on a moonless night.
+        // holds the darkest night (the sky's own light, `airglow`, and nothing else) to a sky that reads as night.
         var mean = 0.0
         for j in 0..<4 { for i in 0..<6 {
             let v = camera.horizon + (1 - camera.horizon) * (Double(j) + 0.5) / 4
-            mean += luminance(air.march(h0: camera.height, dir: camera.ray((Double(i) + 0.5) / 6, v), lights: lights, steps: 16).light)
+            let dir = camera.ray((Double(i) + 0.5) / 6, v)
+            mean += luminance(air.march(h0: camera.height, dir: dir, lights: lights, steps: 16).light + airglow(dir.z))
         } }
         mean = mean / 24 + 2e-7
         // and at night, a little further than that, so it looks like night rather than a long exposure
@@ -191,13 +197,14 @@ struct SkyLight: Sendable {
             DispatchQueue.concurrentPerform(iterations: h) { j in
                 for i in 0..<w {
                     let (u, v) = ((Double(i) + 0.5) / Double(w), bottom + (1 - bottom) * (Double(j) + 0.5) / Double(h))
-                    let light = air.march(h0: camera.height, dir: camera.ray(u, v), lights: lights).light * exposure
+                    let dir = camera.ray(u, v)
+                    let light = (air.march(h0: camera.height, dir: dir, lights: lights).light + airglow(dir.z)) * exposure
                     let k = (j * w + i) * 4
                     for c in 0..<3 { buffer[k + c] = UInt8(min(sqrt(max(light[c], 0) / 4), 1) * 255) }
                 }
             }
         }
-        let zenith = air.march(h0: camera.height, dir: normalize(V3(0, 0, 1) + camera.forward * 0.3), lights: lights, steps: 24).light
+        let zenith = air.march(h0: camera.height, dir: normalize(V3(0, 0, 1) + camera.forward * 0.3), lights: lights, steps: 24).light + airglow(1)
         let lightDir = sun.z > -0.14 ? sun : moon, power = sun.z > -0.14 ? 1 : moonPower
         return SkyLight(pixels: pixels, bottom: bottom, date: date, sun: sun, moon: moon,
                         sunColour: air.sunlight(camera.height, sun.z) * exposure,

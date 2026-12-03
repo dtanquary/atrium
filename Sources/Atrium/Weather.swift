@@ -20,12 +20,13 @@ import SpriteKit
 
 /// Rolling hills under whatever the weather is doing outside right now, from Open-Meteo every 15 minutes:
 /// sun or moon and stars, drifting clouds, drizzle, rain, snow, fog or a thunderstorm. Day or night follows the
-/// real Sun where you are, checked every minute, so it's right offline too. Another wallpaper can stand on its own
+/// real Sun where you are, checked every minute, so it's right offline too. The view faces today's sunset, and from
+/// first light until the Sun is 10° up its sunrise (`dawn`). Another wallpaper can stand on its own
 /// `WeatherGround` under the same sky, with its own settings keys, and add to it in `addForeground()`.
 class WeatherScene: SKScene, BatteryPaced {
     nonisolated static let knobs = settings("weather")
 
-    /// The weather lock, cloud speed, time preview and star trails, stored under `prefix`.
+    /// The weather lock, cloud speed, time preview, the grass's seasons and the sunrise view, stored under `prefix`.
     nonisolated static func settings(_ prefix: String) -> [Knob] {
         [
             Knob(key: "\(prefix).lock", label: "Weather", range: 0...8, standard: 0, section: "Weather",
@@ -36,7 +37,10 @@ class WeatherScene: SKScene, BatteryPaced {
                  format: .toggle),
             Knob(key: "\(prefix).previewHour", label: "Time", range: 0...24, standard: 13, section: "Preview", format: .clock,
                  shownWhen: "\(prefix).previewTime"),
-            Knob(key: "\(prefix).starTrails", label: "Star trails", range: 0...1, standard: 0, section: "Night", format: .toggle),
+            // Dave, 2026-12-02, as he chose for Canopy: green unless he asks for his own year (straw from mid-December
+            // to April at 42°N).
+            Knob(key: "\(prefix).seasons", label: "Follow my local seasons", range: 0...1, standard: 0, section: "Hills", format: .toggle),
+            Knob(key: "\(prefix).sunrise", label: "Face the sunrise at dawn", range: 0...1, standard: 1, section: "Hills", format: .toggle),
         ]
     }
 
@@ -49,11 +53,18 @@ class WeatherScene: SKScene, BatteryPaced {
     private var lastUpdate: TimeInterval?
     private(set) var viewpoint: SkyCamera
     private var sinceTrack = 0.0, baking = false, skyDate = Date.distantPast
+    /// The light the scene shows, kept to light it again when a report changes how much cloud there is.
+    private var lit: SkyLight?
+    /// Whether the view faces the sunrise just now (`dawn`), not the sunset.
+    private var east = false
     /// How much faster than the real wind the clouds drift: they'd look still at real speed. From Settings.
     private var cloudSpeed: Double
     /// `calmRate` under fair skies and fog, whose clouds drift under 1 px a frame at 15 fps (2 at Cloud speed 15×);
     /// none in drizzle, rain, snow and storms, whose streaks, flakes and flashes are fast. Set as each weather is built.
     private(set) var batteryRate: Int? { didSet { batteryRateChanged(from: oldValue) } }
+    /// 30 fps at most under the same calm skies on any power (Dave's call, 2026-12-02): at 60 the nearest clouds
+    /// moved a sixth of a device pixel a frame, and the stars' twinkle is slower than that.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
     /// The ceiling on battery in calm weather, for a wallpaper built on this one whose own motion is faster to take
     /// back (as A Tree for the Year did for its sway, until it was cut; nothing does now).
     class var calmRate: Int? { 15 }
@@ -68,7 +79,7 @@ class WeatherScene: SKScene, BatteryPaced {
                                   right: SKUniform(name: "u_right", vectorFloat3: .zero))
     private let sunDirection = SKUniform(name: "u_sun", vectorFloat3: [0, 0, 1]), sunDisc = SKUniform(name: "u_disc", vectorFloat3: .zero)
     private let moonPlace = SKUniform(name: "u_moon", vectorFloat4: [0, 0, 0, 0]), moonLight = SKUniform(name: "u_moonLight", vectorFloat3: [0, 0, 1])
-    private let moonColour = SKUniform(name: "u_moonCol", vectorFloat3: .zero), starsUniform = SKUniform(name: "u_stars", vectorFloat2: .zero) // how much they show, their trails' length
+    private let moonColour = SKUniform(name: "u_moonCol", vectorFloat3: .zero), starsUniform = SKUniform(name: "u_stars", float: 0) // how much they show
     private let starTurn = SKUniform(name: "u_turn", matrixFloat3x3: matrix_identity_float3x3)
     private let groundLight = SKUniform(name: "u_light", vectorFloat3: [1, 1, 1]), groundHaze = SKUniform(name: "u_haze", float: 0.05)
     let groundColour = SKUniform(name: "u_colour", float: 1), groundHazeLit = SKUniform(name: "u_hazeLit", float: 1)
@@ -110,6 +121,7 @@ class WeatherScene: SKScene, BatteryPaced {
         cloudSpeed = knobs[1].value
         viewpoint = SkyCamera(aspect: size.width / size.height, horizon: ground.horizon, facing: 1.5 * .pi)
         super.init(size: size)
+        east = dawn
         self.conditions = wanted
         build()
         if live {
@@ -134,32 +146,66 @@ class WeatherScene: SKScene, BatteryPaced {
         let kind = min(max(Int(knobs[0].value) - 1, 0), 7)
         // Across the view from left to right and a little away, so the clouds visibly travel; toward the viewer
         // they only grow, which barely reads as motion.
-        let facing = Self.sunsetAzimuth(now, latitude: Location.shared.coordinate.latitude) * 180 / .pi
+        let facing = self.facing * 180 / .pi
         return Conditions(code: [0, 2, 3, 45, 53, 63, 73, 95][kind], cloudCover: [5, 45, 100, 100, 100, 100, 100, 100][kind], wind: 15,
                           windFrom: (facing + 250).truncatingRemainder(dividingBy: 360),
                           highCloud: [30, 20, 0, 0, 0, 0, 0, 0][kind], snowDepth: kind == 6 ? 0.12 : 0, visibility: kind == 3 ? 400 : 30000)
     }
 
-    /// Rebuilds the scene if the weather it should show has changed, crossfading from how it looked. A preview's new
-    /// time of day is baked within the second by `update`.
+    /// Shows the weather it should: another kind of weather (or another strength of rain or snow) rebuilds the scene,
+    /// crossfading from how it looked; the same weather with other numbers settles in with nothing rebuilt, since a
+    /// live report nearly always differs a little from the last (a percent of cloud, a km/h of wind) and every
+    /// rebuild rolled a new set of clouds. A preview's new time of day is baked within the second by `update`.
     @objc private func redraw() {
         cloudSpeed = knobs[1].value
-        starsUniform.vectorFloat2Value.y = trails
-        if wanted != conditions {
-            let before = view?.texture(from: self)
-            conditions = wanted
-            build()
-            guard let before else { return }
-            let fade = SKSpriteNode(texture: before, size: size)
-            fade.anchorPoint = .zero
-            fade.zPosition = 100
-            addChild(fade)
-            fade.run(.sequence([.fadeOut(withDuration: 4), .removeFromParent()]))
-        }
+        if let lit { grassSeason.vectorFloat4Value = season(lit.date) }
+        take(wanted)
     }
 
-    /// How long a trail each star leaves, in radians of the sky's turn: half an hour's, with Star trails on.
-    private var trails: Float { live && knobs[4].value > 0.5 ? 0.1309 : 0 }
+    /// Takes `next` as the weather to show (the tests' way in, too).
+    func take(_ next: Conditions) {
+        guard next != conditions else { return }
+        let another = next.kind != conditions.kind || next.intensity != conditions.intensity || (next.code == 95) != (conditions.code == 95)
+        if another { return rebuild(next, fade: 4) }
+        conditions = next
+        settleClouds()
+        lean()
+        if let lit { light(by: lit) } // how even the light is goes by the cloud
+    }
+
+    /// Builds the scene again for `next`, crossfading from how it looked over `fade` seconds.
+    private func rebuild(_ next: Conditions, fade seconds: TimeInterval) {
+        let before = view?.texture(from: self)
+        conditions = next
+        build()
+        guard let before else { return }
+        let fade = SKSpriteNode(texture: before, size: size)
+        fade.anchorPoint = .zero
+        fade.zPosition = 100
+        addChild(fade)
+        fade.run(.sequence([.fadeOut(withDuration: seconds), .removeFromParent()]))
+    }
+
+    /// Whether the view should face the sunrise just now: with Face the sunrise at dawn on, from first light until
+    /// the Sun is 10° up. The rest of the day it faces the sunset, as it always did, with the morning's Sun behind
+    /// us on the hills: facing the Sun all morning too, the land was never front-lit.
+    private var dawn: Bool {
+        let here = Location.shared.coordinate
+        return live && knobs[5].value > 0.5 && Self.dawn(now, latitude: here.latitude, longitude: here.longitude)
+    }
+
+    /// Whether it's dawn at `date`: the Sun east of the meridian and between 12° under the horizon and 10° over it.
+    static func dawn(_ date: Date, latitude: Double, longitude: Double) -> Bool {
+        let jd = Sky.julianDate(date)
+        let sun = normalize(Sky.horizonMatrix(jd: jd, latitude: latitude, longitude: longitude) * Sky.sun(jd))
+        return sun.x > 0 && sun.z > -0.208 && sun.z < 0.174
+    }
+
+    /// The way the view looks, in radians clockwise from north: toward today's sunset, or at dawn its sunrise.
+    private var facing: Double {
+        let west = Self.sunsetAzimuth(now, latitude: Location.shared.coordinate.latitude)
+        return east ? 2 * .pi - west : west
+    }
 
     /// Now, or today at the preview hour while previewing.
     var now: Date {
@@ -167,8 +213,8 @@ class WeatherScene: SKScene, BatteryPaced {
         return Calendar.current.startOfDay(for: Date()).addingTimeInterval(knobs[3].value * 3600)
     }
 
-    /// Takes a new live report, keeping only what Weather draws: it rebuilds on any change, and the temperature
-    /// changes with every report.
+    /// Takes a new live report, keeping only what Weather draws, so one that differs only in the rest (the
+    /// temperature changes with every report) is no change at all.
     @objc private func weatherChanged() {
         guard let latest = LiveWeather.shared.latest else { return }
         report = Self.drawn(latest)
@@ -184,7 +230,8 @@ class WeatherScene: SKScene, BatteryPaced {
 
     /// Rebuilds everything for the current conditions.
     private func build() {
-        batteryRate = [.clear, .partlyCloudy, .overcast, .fog].contains(conditions.kind) ? Self.calmRate : nil
+        let calm = [.clear, .partlyCloudy, .overcast, .fog].contains(conditions.kind)
+        (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
         removeAllChildren()
         removeAction(forKey: "lightning")
         addSky()
@@ -205,14 +252,14 @@ class WeatherScene: SKScene, BatteryPaced {
 
     // MARK: - Sky
 
-    /// The physical sky (see WeatherSky.swift), facing today's sunset: stars, and the real Sun and Moon.
+    /// The physical sky (see WeatherSky.swift), facing today's sunset or at dawn its sunrise: stars, and the real Sun
+    /// and Moon.
     private func addSky() {
         let here = Location.shared.coordinate
-        viewpoint.facing = Self.sunsetAzimuth(now, latitude: here.latitude)
+        viewpoint.facing = facing
         cameraUniforms.lens.vectorFloat4Value = [Float(viewpoint.tanH), Float(viewpoint.tanV), Float(viewpoint.horizon), Float(viewpoint.horizon - 0.06)]
         cameraUniforms.forward.vectorFloat3Value = SIMD3<Float>(viewpoint.forward)
         cameraUniforms.right.vectorFloat3Value = SIMD3<Float>(viewpoint.right)
-        starsUniform.vectorFloat2Value.y = trails
         // Only the sky above the land is drawn: its opaque photo hid the rest, stars and all. The sprite starts where
         // the bake does, 0.06 under the horizon, or lower where a wide screen crops the photo's foot and so lowers its
         // skyline, and the shader is told where (a constant in its source; it has no uniform to spare).
@@ -258,10 +305,16 @@ class WeatherScene: SKScene, BatteryPaced {
         skyBefore.textureValue = fade ? skyAfter.textureValue : light.texture
         skyAfter.textureValue = light.texture
         skyBlend.floatValue = fade ? 0 : 1
+        lit = light
+        self.light(by: light)
+    }
+
+    /// Lights the scene by `light`: the clouds, the land, rain and snow, the haze and the stars, for the weather it shows.
+    private func light(by light: SkyLight) {
         let visible: Double = conditions.kind == .clear || conditions.kind == .partlyCloudy ? 1 : 0
         let moonUp: Double = light.moon.z > 0 ? min(light.moonPower / 2.5e-6, 1) : 0
         let dark = smoothstep(-0.07, -0.25, light.sun.z)
-        starsUniform.vectorFloat2Value.x = Float(dark * (1 - 0.6 * moonUp) * visible)
+        starsUniform.floatValue = Float(dark * (1 - 0.6 * moonUp) * visible)
         sunDisc.vectorFloat3Value = light.sun.z > -0.02 ? SIMD3<Float>(light.sunColour) : .zero
         // What comes through a deck is a low Sun's light mixed with the whole sky's and scattered many times, so most
         // of its colour has gone: left as it reaches the cloud, an overcast sunrise was rust-brown and a sunset maroon.
@@ -271,14 +324,20 @@ class WeatherScene: SKScene, BatteryPaced {
         cloudSun.vectorFloat3Value = SIMD3<Float>(throughDeck)
         photoCloudSun.vectorFloat3Value = SIMD3<Float>(light.sunAtCloud * 0.18)
         photoCloudShade.vectorFloat3Value = SIMD3<Float>(light.ambient * 0.5 + light.sunAtCloud * max(light.sun.z, 0) * 0.03)
-        // Rain shows the light around it; snow is white in whatever light there is. Tone-mapped like the shaders.
-        func display(_ v: Sky.Vector) -> SIMD3<Float> { SIMD3<Float>((Sky.Vector(1, 1, 1) - exp(-v)).squareRoot()) }
-        let around = light.ambient * 0.5 + light.sunColour * max(light.sun.z, 0) * 0.04
-        rainColour.vectorFloat3Value = display(around * 0.8)
-        snowColour.vectorFloat3Value = display(around * 1.6 + Sky.Vector(repeating: 0.002))
         // Low cloud at night glows faintly orange-grey with the lights of towns beneath it.
         let night = smoothstep(-0.02, -0.15, light.sun.z)
         let skyglow = Sky.Vector(0.4, 0.32, 0.24) * night * Double(clouds.deck) * Double(clouds.cover)
+        // Rain shows the light around it; snow is white in whatever light there is, the glow under a deck at night
+        // included: without it the flakes were darker than the cloud behind them, like soot. Tone-mapped like the
+        // shaders, with their shift toward blue by night.
+        let shift = smoothstep(-0.05, -0.2, light.sun.z) * 0.6
+        func display(_ v: Sky.Vector) -> SIMD3<Float> {
+            let seen = v * (1 - shift) + Sky.Vector(0.62, 0.85, 1.45) * (v * Sky.Vector(0.2126, 0.7152, 0.0722)).sum() * shift
+            return SIMD3<Float>((Sky.Vector(1, 1, 1) - exp(-seen)).squareRoot())
+        }
+        let around = (light.ambient + skyglow) * 0.5 + light.sunColour * max(light.sun.z, 0) * 0.04
+        rainColour.vectorFloat3Value = display(around * 0.8)
+        snowColour.vectorFloat3Value = display(around * 1.6 + Sky.Vector(repeating: 0.002))
         cloudAmbient.vectorFloat3Value = SIMD3<Float>(light.ambient + skyglow)
         let underside = (throughDeck * max(light.sun.z, 0) * 0.12 + (light.ambient + skyglow) * 0.22) * exp(-0.6 * (Double(clouds.thickness) - 1))
             * Sky.Vector(0.92, 0.97, 1.08) * 0.78 // as it looks near the horizon
@@ -297,7 +356,11 @@ class WeatherScene: SKScene, BatteryPaced {
             return facing * (0.4 + 0.6 * smoothstep(0, 0.15, d.z))
         }
         let moonDirect = Atmosphere.shared.sunlight(viewpoint.height, light.moon.z) * light.moonPower * light.exposure
-        var sunlit = light.ambient + light.sunColour * direct(light.sun) + moonDirect * direct(light.moon)
+        // The eye and a camera both take some of a low Sun's colour out: left whole, the first light on green hills
+        // was rust red, where sunrise on grass is gold.
+        let low = 0.45 * smoothstep(0.2, 0, light.sun.z)
+        let sunOnLand = light.sunColour * (1 - low) + Sky.Vector(1.08, 1, 0.86) * (light.sunColour * Sky.Vector(0.2126, 0.7152, 0.0722)).sum() * low
+        var sunlit = light.ambient + sunOnLand * direct(light.sun) + moonDirect * direct(light.moon)
         // Under a deck of cloud the light is grey, even, and about half the day's.
         let overcast = conditions.cloudiness, global: Sky.Vector = light.ambient + light.sunColour * max(light.sun.z, 0)
         let grey = Sky.Vector(repeating: global.sum() / 3 * 0.5 * exp(-0.4 * (Double(clouds.thickness) - 1))) + skyglow * 0.4
@@ -307,21 +370,19 @@ class WeatherScene: SKScene, BatteryPaced {
         let ratio = (light.ambient * (1 - overcast) + grey * overcast) / Sky.Vector.one.replacing(with: sunlit, where: sunlit .> 1e-6)
         shadowShade.vectorFloat3Value = SIMD3<Float>(Sky.Vector.one * 0.35 + ratio * 0.65)
         let lit = sunlit / 8, brightness = (lit * Sky.Vector(0.2126, 0.7152, 0.0722)).sum()
-        groundLight.vectorFloat3Value = SIMD3<Float>(lit * pow(max(brightness, 1e-5), -0.38) * (1 - 0.6 * smoothstep(-0.03, -0.2, light.sun.z)))
+        // The eye goes on adapting as the light goes: by starlight alone the land is dim, never black (it was 0 of
+        // 255 on a clear night with no Moon, under a sky of 2).
+        let seen = Self.adapted(brightness, sun: light.sun.z)
+        groundLight.vectorFloat3Value = SIMD3<Float>(lit * seen)
         // Whatever stands on the ground is lit the same way: the Sun (or the Moon) from its direction, less under cloud,
         // and the diffuse light of the whole open sky (π times a patch of it) or the deck.
-        let scale = pow(max(brightness, 1e-5), -0.38) * (1 - 0.6 * smoothstep(-0.03, -0.2, light.sun.z)) / 8
+        let scale = seen / 8
         let (key, from) = light.sun.z > -0.02 ? (light.sunColour, light.sun) : (moonDirect, light.moon)
         relight(direct: key * (1 - overcast) * scale, from: from, sky: (light.ambient * .pi * (1 - overcast) + grey * overcast) * scale)
         // At night the eye sees less colour (the Purkinje shift), and the haze isn't lit from low down any more,
         // since the air near the ground is in the Earth's shadow while the high sky still glows.
         groundColour.floatValue = Float(smoothstep(0.002, 0.03, brightness) * (1 - 0.7 * smoothstep(-0.03, -0.2, light.sun.z)))
-        // The grass's year where you are (Phenology.swift): dormant straw through the winter, green from three weeks
-        // before the oaks' buds break until the hard freezes, cured a little in late summer.
-        let latitude = Location.shared.coordinate.latitude, pinned = UserDefaults.standard.double(forKey: "weather.seasonDay")
-        let day = pinned > 0 ? pinned : Phenology.day(light.date, latitude: latitude) // the day is pinned only by tests
-        let greenness = Phenology.greenness(day: day, .whiteOak.moved(latitude: latitude, warmer: 0))
-        grassSeason.vectorFloat4Value = SIMD4<Float>(Self.grass(greenness: greenness), Float(1 - greenness))
+        grassSeason.vectorFloat4Value = season(light.date)
         groundHazeLit.floatValue = Float(0.25 + 0.75 * smoothstep(-0.03, 0.2, light.sun.z))
         // Valley mist forms on still, clear nights and lingers into the morning until the Sun burns it off; it's
         // there in fog, and a little after rain.
@@ -335,6 +396,24 @@ class WeatherScene: SKScene, BatteryPaced {
         let moonNight = smoothstep(0.05, -0.1, light.sun.z)
         nightUniform.floatValue = Float(smoothstep(-0.05, -0.2, light.sun.z) * 0.6)
         moonColour.vectorFloat3Value = SIMD3<Float>(Atmosphere.shared.sunlight(viewpoint.height, light.moon.z) * (0.5 + 1.5 * moonNight))
+    }
+
+    /// How much the land's light is multiplied by as the eye adapts to it: compressed by its brightness (`^−0.38`),
+    /// dimmed by night, and never so far that the land is darker than starlight shows it.
+    static func adapted(_ brightness: Double, sun: Double) -> Double {
+        max(pow(max(brightness, 1e-5), -0.38) * (1 - 0.6 * smoothstep(-0.03, -0.2, sun)), 0.028 / max(brightness, 1e-9))
+    }
+
+    /// The grass for `date` (`u_grass`): green as the photo has it, or with Follow my local seasons on, its year where
+    /// you are (Phenology.swift): dormant straw through the winter, green from three weeks before the oaks' buds
+    /// break until the hard freezes, cured a little in late summer. A day pinned for a picture (`weather.seasonDay`,
+    /// set only by tests and snapshots) wears its own grass either way.
+    func season(_ date: Date) -> SIMD4<Float> {
+        let latitude = Location.shared.coordinate.latitude, pinned = UserDefaults.standard.double(forKey: "weather.seasonDay")
+        guard pinned > 0 || knobs[4].value > 0.5 else { return SIMD4<Float>(1, 1, 1, 0) }
+        let day = pinned > 0 ? pinned : Phenology.day(date, latitude: latitude)
+        let greenness = Phenology.greenness(day: day, .whiteOak.moved(latitude: latitude, warmer: 0))
+        return SIMD4<Float>(Self.grass(greenness: greenness), Float(1 - greenness))
     }
 
     /// What to multiply the ground photo's grass by for `greenness`, 0 dormant straw to 1 at its peak. In linear light
@@ -429,37 +508,6 @@ class WeatherScene: SKScene, BatteryPaced {
         return starLight(length(throughLens(n + u * w.x + v * w.y, turn) - at.xz) * scale, min(edge.x, edge.y) * scale * 1.5708 / cells, r, t);
     }
 
-    // Star trails: the turning sky as a long exposure. Each star leads a streak `arc` radians of the sky's turn long,
-    // fading out at its tail. The grid here runs the way the sky turns: rows of declination about `cell` points high,
-    // cut into cells one streak long, so a pixel can only be on a streak from its own cell or the one before it.
-    // Cells narrow toward the poles, so fewer of those hold a star.
-    float starTrails(vec3 at, mat3 turn, float scale, float cell, float density, float arc, float t) {
-        vec3 e = normalize(turn * at);
-        float around = floor(6.2832 / arc);
-        float rows = floor(3.927 * scale / cell + 0.5); // half a turn, times 1.25 as in skyStars
-        float x = (atan(e.y, e.x) / 6.2832 + 0.5) * around;
-        float row = floor((asin(e.z) / 3.1416 + 0.5) * rows);
-        vec2 east = e.xy / max(length(e.xy), 0.0001);
-        float light = 0.0;
-        for (int k = 0; k < 2; k++) {
-            float column = mod(floor(x) - float(k), around);
-            vec4 r = hash42(vec2(column, row) + cell * 131.0);
-            float dec = ((row + 0.5 + (r.z - 0.5) * 0.7) / rows - 0.5) * 3.1416;
-            if (r.x < density * cos(dec)) {
-                float head = column + 0.08 + 0.9 * r.y; // clear of the cell's leading edge, for its glow
-                float ra = (head / around - 0.5) * 6.2832;
-                float room = (0.5 - abs(r.z - 0.5) * 0.7) * 3.1416 * scale / rows;
-                light += starLight(length(throughLens(vec3(cos(dec) * cos(ra), cos(dec) * sin(ra), sin(dec)), turn) - at.xz) * scale, room, r, t);
-                // The streak: how far back along it this pixel is, 0 at the star to 1 at its tail, and how far off
-                // it, measured on screen to the point of the star's path at this pixel's own right ascension.
-                float back = mod(x - head, around) * 6.2832 / around / arc;
-                float off = length(throughLens(vec3(cos(dec) * east, sin(dec)), turn) - at.xz) * scale;
-                light += back < 1.0 ? smoothstep(min(0.9, room), 0.0, off) * (1.0 - back) * (1.0 - back) * 0.3 * (0.25 + 0.95 * pow(r.w, 5.0)) : 0.0;
-            }
-        }
-        return light;
-    }
-
     // Henyey–Greenstein: how much light a cloud scatters forward, toward us when we face the Sun.
     float hg(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.0796; }
 
@@ -471,16 +519,11 @@ class WeatherScene: SKScene, BatteryPaced {
         vec3 col = mix(decode(texture2D(u_before, st).rgb), decode(texture2D(u_after, st).rgb), u_blend);
 
         // Stars where the sky is dark enough, thinning toward the brighter horizon.
-        if (u_stars.x > 0.0) {
+        if (u_stars > 0.0) {
             vec3 at = vec3((uv.x * 2.0 - 1.0) * u_cam.x, 1.0, (uv.y - u_cam.z) * 2.0 * u_cam.y);
             float scale = u_size.x * 0.5 / u_cam.x;
-            float s = 0.0;
-            if (u_stars.y > 0.0) {
-                s = starTrails(at, u_turn, scale, 9.0, 0.3, u_stars.y, u_now) + 0.6 * starTrails(at, u_turn, scale, 5.0, 0.16, u_stars.y, u_now);
-            } else {
-                s = skyStars(at, u_turn, scale, 9.0, 0.3, u_now) + 0.6 * skyStars(at, u_turn, scale, 5.0, 0.22, u_now);
-            }
-            col += vec3(0.9, 0.93, 1.0) * s * u_stars.x * 0.5 * clamp(1.0 - dot(col, vec3(0.3, 0.5, 0.2)) * 3.0, 0.0, 1.0);
+            float s = skyStars(at, u_turn, scale, 9.0, 0.3, u_now) + 0.6 * skyStars(at, u_turn, scale, 5.0, 0.22, u_now);
+            col += vec3(0.9, 0.93, 1.0) * s * u_stars * 0.5 * clamp(1.0 - dot(col, vec3(0.3, 0.5, 0.2)) * 3.0, 0.0, 1.0);
         }
         // The Sun: a limb-darkened disc and a soft photographic glow, hidden by cloud below.
         float c = dot(rd, u_sun);
@@ -704,28 +747,44 @@ class WeatherScene: SKScene, BatteryPaced {
     private func addPhotoClouds() {
         photoCloudsShown = []
         overhead = []
+        for _ in 0..<cloudsWanted { addCloud(formed: true) }
+        driftClouds(0)
+    }
+
+    /// How many cumulus the sky holds for the cloud there is: 6 to 20 when it's partly cloudy, 1 to 7 on a mainly
+    /// clear day with some.
+    private var cloudsWanted: Int {
         let cover = conditions.cloudCover / 100
-        let count = conditions.kind == .partlyCloudy ? 6 + Int(cover * 14) : conditions.kind == .clear && cover > 0.08 ? 1 + Int(cover * 6) : 0
-        var towers = 0
-        for _ in 0..<count {
-            let tower = towers == 0 && Double.random(in: 0...1, using: &rng) < 0.15
-            if tower { towers += 1 }
-            let pick = Self.photoClouds.filter { $0.tower == tower }.randomElement(using: &rng)!
-            let node = SKSpriteNode(texture: cloudTexture(pick.name))
-            node.anchorPoint = CGPoint(x: 0.5, y: 0.077) // the photo's base, in a node 4% bigger so puffs can swell
-            node.shader = photoCloudShader
-            node.userData = ["seed": SIMD2<Float>(Float.random(in: 0...1, using: &rng), Float.random(in: 0...1, using: &rng))]
-            node.setValue(SKAttributeValue(vectorFloat2: pick.lum), forAttribute: "a_lum")
-            node.xScale = Bool.random(using: &rng) ? 1 : -1
-            addChild(node)
-            // Towers stand far off, where the ridge hides the bottom of their photo.
-            let away = tower ? Double.random(in: 26...40, using: &rng) : cloudDistance()
-            let life = cloudLifetime(km: pick.km)
-            let across = Double.random(in: -1.15...1.15, using: &rng) * viewpoint.tanH * away
-            let base = tower ? 0.9 : 1.3 + .random(in: 0...0.3, using: &rng), km = pick.km * .random(in: 0.85...1.2, using: &rng)
-            photoCloudsShown.append(DriftingCloud(node: node, across: across, away: away, base: base, km: km,
-                                                  age: .random(in: 0.15...0.75, using: &rng) * life, life: life))
-        }
+        return conditions.kind == .partlyCloudy ? 6 + Int(cover * 14) : conditions.kind == .clear && cover > 0.08 ? 1 + Int(cover * 6) : 0
+    }
+
+    /// One more cumulus somewhere in view, part-way through its life (`formed`) or to form within a minute and a half.
+    private func addCloud(formed: Bool) {
+        let tower = !photoCloudsShown.contains { $0.base < 1 } && Double.random(in: 0...1, using: &rng) < 0.15
+        let pick = Self.photoClouds.filter { $0.tower == tower }.randomElement(using: &rng)!
+        let node = SKSpriteNode(texture: cloudTexture(pick.name))
+        node.anchorPoint = CGPoint(x: 0.5, y: 0.077) // the photo's base, in a node 4% bigger so puffs can swell
+        node.shader = photoCloudShader
+        node.userData = ["seed": SIMD2<Float>(Float.random(in: 0...1, using: &rng), Float.random(in: 0...1, using: &rng))]
+        node.setValue(SKAttributeValue(vectorFloat2: pick.lum), forAttribute: "a_lum")
+        node.xScale = Bool.random(using: &rng) ? 1 : -1
+        addChild(node)
+        // Towers stand far off, where the ridge hides the bottom of their photo.
+        let away = tower ? Double.random(in: 26...40, using: &rng) : cloudDistance()
+        let life = cloudLifetime(km: pick.km)
+        let across = Double.random(in: -1.15...1.15, using: &rng) * viewpoint.tanH * away
+        let base = tower ? 0.9 : 1.3 + .random(in: 0...0.3, using: &rng), km = pick.km * .random(in: 0.85...1.2, using: &rng)
+        let age = formed ? .random(in: 0.15...0.75, using: &rng) * life : -.random(in: 0...90, using: &rng)
+        photoCloudsShown.append(DriftingCloud(node: node, across: across, away: away, base: base, km: km, age: age, life: life))
+    }
+
+    /// After a report with more cloud or less: new cumulus form over the next minute or two, and the ones too many,
+    /// the oldest, start to dissolve and aren't replaced (`driftClouds`). The rest drift on as they were.
+    private func settleClouds() {
+        let spare = photoCloudsShown.count - cloudsWanted
+        for _ in 0..<max(-spare, 0) { addCloud(formed: false) }
+        let oldest = photoCloudsShown.indices.sorted { photoCloudsShown[$0].age / photoCloudsShown[$0].life > photoCloudsShown[$1].age / photoCloudsShown[$1].life }
+        for i in oldest.prefix(max(spare, 0)) { photoCloudsShown[i].age = max(photoCloudsShown[i].age, 0.8 * photoCloudsShown[i].life) }
         driftClouds(0)
     }
 
@@ -739,6 +798,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let across = simd_dot(toward, SIMD2(viewpoint.right.x, viewpoint.right.y)) * speed
         let away = simd_dot(toward, SIMD2(viewpoint.forward.x, viewpoint.forward.y)) * speed
         let (w, h) = (Double(size.width), Double(size.height))
+        var spare = photoCloudsShown.count - cloudsWanted, left: [Int] = []
         for i in photoCloudsShown.indices {
             var cloud = photoCloudsShown[i]
             cloud.across += across * dt
@@ -746,6 +806,12 @@ class WeatherScene: SKScene, BatteryPaced {
             cloud.age += dt
             let tower = cloud.base < 1
             let gone = abs(cloud.across / cloud.away) > viewpoint.tanH * 1.35 || cloud.away < 3 || cloud.away > 42
+            if (gone || cloud.age >= cloud.life) && spare > 0 { // one too many since the last report: it isn't replaced
+                spare -= 1
+                left.append(i)
+                cloud.node.removeFromParent()
+                continue
+            }
             if gone || cloud.age >= cloud.life {
                 cloud.away = tower ? Double.random(in: 26...40, using: &rng) : cloudDistance()
                 cloud.across = gone && abs(across) > abs(away) * 0.3
@@ -787,6 +853,7 @@ class WeatherScene: SKScene, BatteryPaced {
             attribute("a_cloud", of: cloud.node, to: [seed.x, seed.y, Float(aspect), Float(1.1 * (1 - living))])
             photoCloudsShown[i] = cloud
         }
+        for i in left.reversed() { photoCloudsShown.remove(at: i) }
         castShadows(dt, drift: SIMD2(across, away))
     }
 
@@ -897,13 +964,16 @@ class WeatherScene: SKScene, BatteryPaced {
         // (a_sun.w) doesn't, and they take the sky's colour; and it lights the side toward it, which at sunset is
         // the base as often as the top.
         float t = (mix(0.3, 0.08, a_sun.w) + mix(0.7, 0.92, a_sun.w) * tone) * mix(1.0 - 0.5 * v * v, 0.25 + 0.75 * side, a_sun.w);
-        t = mix(t, t * t * 0.9, a_back * 0.6);
+        // Toward the Sun (a_back) we see a cloud's shaded side: its thick core takes the sky's light, and the Sun's
+        // comes through where it is thin, a soft lining as wide as the cloud is thin there. It was a line along the
+        // alpha's edge, the same width all round and round every hole: a keyline, on a body gone beige.
+        float thin = 1.0 - smoothstep(0.2, 0.8, packed.g);
+        t = mix(t, t * (0.3 + 0.7 * thin), a_back * 0.8);
         // A low Sun beyond the cloud (a_sun.z) lights the side of it toward the Sun and shines through its thin edges,
         // all round when it's straight behind. The body we see is in shade.
-        float thin = 1.0 - smoothstep(0.2, 0.8, packed.g);
         float back = side * side * (0.12 + 0.88 * thin) * (0.55 + 0.45 * tone);
         vec3 col = mix(u_cloudAmb * (1.0 - 0.2 * a_back), u_cloudSun, t);
-        vec3 rim = u_cloudSun * a_back * 2.0 * smoothstep(0.15, 0.35, a) * (1.0 - a) * (1.0 - a_sun.z); // light through the thin edges
+        vec3 rim = u_cloudSun * a_back * 0.8 * thin * thin * smoothstep(0.03, 0.3, a) * (1.0 - a_sun.z); // light through the thin edges
         vec2 screen = a_screen.xy + v_tex_coord * a_screen.zw;
         vec2 st = vec2(screen.x, max(screen.y - u_cam.w, 0.0) / (1.0 - u_cam.w));
         vec3 sky = mix(decode(texture2D(u_before, st).rgb), decode(texture2D(u_after, st).rgb), u_blend);
@@ -940,7 +1010,7 @@ class WeatherScene: SKScene, BatteryPaced {
                                  Float(width / size.width), Float(height / size.height))
         land.shader = SKShader(source: Self.groundShader, uniforms: [
             SKUniform(name: "u_aux", texture: ground.aux), SKUniform(name: "u_frame", vectorFloat4: frame),
-            skyBefore, skyAfter, skyBlend, cameraUniforms.lens, groundLight, groundHaze, groundColour, groundHazeLit, fog, deck, flashAmount, snowCover, backlit, mist, clock, shadowLife, shadowShade, billow, grassSeason,
+            skyBefore, skyAfter, skyBlend, cameraUniforms.lens, groundLight, groundHaze, groundColour, groundHazeLit, fog, deck, flashAmount, snowCover, backlit, mist, clock, shadowLife, shadowShade, billow, grassSeason, nightUniform,
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
         ] + shadows)
         addChild(land)
@@ -1015,15 +1085,28 @@ class WeatherScene: SKScene, BatteryPaced {
         float lum = dot(land, vec3(0.2126, 0.7152, 0.0722));
         land = mix(vec3(lum) * vec3(0.62, 0.85, 1.45), land, u_colour); // the Purkinje shift: moonlit fields look blue-grey
         vec2 above = vec2(screen.x, (u_cam.z + 0.03 - u_cam.w) / (1.0 - u_cam.w));
-        vec3 haze = mix(decode(texture2D(u_before, above).rgb), decode(texture2D(u_after, above).rgb), u_blend) * u_hazeLit;
+        vec3 low = mix(decode(texture2D(u_before, above).rgb), decode(texture2D(u_after, above).rgb), u_blend);
+        vec3 haze = low * u_hazeLit;
         haze = mix(vec3(dot(haze, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.7, 0.85, 1.25), haze, u_hazeLit); // bluer as the glow leaves the low air
         float under = min(u_deck.a * 2.0, 0.95); // the low air under a storm is dark even where the far sky is clear
-        haze = mix(min(haze, vec3(mix(40.0, 1.5, under))), vec3(dot(min(haze, vec3(1.5)), vec3(0.3, 0.5, 0.2))) * 0.08 + u_deck.rgb * 0.9, under);
+        // The deck's grey shifts blue by night as the sky shader shifts it: left warm, the far ridges under a night's
+        // cloud were a brown band, lighter than the sky over them.
+        vec3 grey = vec3(dot(min(haze, vec3(1.5)), vec3(0.3, 0.5, 0.2))) * 0.08 + u_deck.rgb * 0.9;
+        grey = mix(grey, vec3(dot(grey, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.62, 0.85, 1.45), u_night);
+        haze = mix(min(haze, vec3(mix(40.0, 1.5, under))), grey, under);
         float far = (pow(32.0, aux.r) - 1.0) / 3.1; // 0 up close to 10 at the far mountains
         float through = exp(-u_haze * far);
         land = land * through + haze * (1.0 - through);
-        // Fog swallows the far hills first.
+        // Fog swallows the far hills first. Rain's and snow's veil is the dark low air under their cloud. Real fog
+        // (thicker than snow's 0.35) is the bank the sky shader draws, worked out as it does: from the low air's
+        // light dimmed for the haze, a ridge in fog stood dark against a bright bank at a low Sun, and at night
+        // it was lighter than the sky.
         vec3 fogCol = mix(haze, vec3(dot(haze, vec3(0.3, 0.5, 0.2))), 0.7) * 0.95;
+        vec3 bank = vec3(dot(min(low, vec3(1.5)), vec3(0.3, 0.5, 0.2))) * 0.08 + u_deck.rgb * 0.9;
+        bank = mix(min(low, vec3(mix(40.0, 1.5, u_deck.a))), bank, u_deck.a);
+        bank = mix(bank, vec3(dot(bank, vec3(0.3, 0.5, 0.2))), 0.7) * 0.95;
+        bank = mix(bank, vec3(dot(bank, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.62, 0.85, 1.45), u_night);
+        fogCol = mix(fogCol, bank, smoothstep(0.35, 0.5, u_fog));
         land = mix(land, fogCol, (1.0 - exp(-far * u_fog * 0.45)) * 0.97);
         // Mist lying in the valley floor, in drifting patches, stopping at the near slopes and below the ridges.
         if (u_mist > 0.0) {
@@ -1044,17 +1127,24 @@ class WeatherScene: SKScene, BatteryPaced {
     private func addPrecipitation() {
         let amount = conditions.precipitation
         guard amount.rain > 0 || amount.snow > 0 else { return }
-        let across = simd_dot(conditions.windToward, SIMD2(viewpoint.right.x, viewpoint.right.y)) // + blowing to the right
-        // Rain slants at atan(wind / fall speed), about 7 m/s for raindrops: 30° in a 15 km/h wind blowing across.
-        precipitation.vectorFloat4Value = [Float(amount.rain), Float(amount.snow), Float(across * min(conditions.wind / 3.6 / 7, 1)),
-                                           Float(across * conditions.wind / 10)]
+        precipitation.vectorFloat4Value = [Float(amount.rain), Float(amount.snow), 0, 0]
+        lean()
         let sheet = SKSpriteNode(color: .black, size: size)
         sheet.anchorPoint = .zero
         sheet.zPosition = 8
         sheet.shader = SKShader(source: shaderCommon + Self.precipitationShader, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]), clock, precipitation, rainColour, snowColour,
+            flashAmount,
         ])
         addChild(sheet)
+    }
+
+    /// How far rain and snow lean with the wind: rain slants at atan(wind / fall speed), about 7 m/s for raindrops,
+    /// 30° in a 15 km/h wind blowing across.
+    private func lean() {
+        let across = simd_dot(conditions.windToward, SIMD2(viewpoint.right.x, viewpoint.right.y)) // + blowing to the right
+        precipitation.vectorFloat4Value.z = Float(across * min(conditions.wind / 3.6 / 7, 1))
+        precipitation.vectorFloat4Value.w = Float(across * conditions.wind / 10)
     }
 
     private static let precipitationShader = """
@@ -1100,7 +1190,9 @@ class WeatherScene: SKScene, BatteryPaced {
         }
         float a = clamp(rain, 0.0, 1.0);
         float b = clamp(snow, 0.0, 1.0);
-        vec3 col = u_rainCol * a * (1.0 - b) + u_snowCol * b;
+        // A stroke of lightning lights the rain in the air as it lights the cloud.
+        a = clamp(a * (1.0 + 1.5 * u_flash), 0.0, 1.0);
+        vec3 col = (u_rainCol + vec3(0.85, 0.76, 0.86) * u_flash * 0.35) * a * (1.0 - b) + u_snowCol * b;
         gl_FragColor = vec4(col, a * (1.0 - b) + b);
     }
     """
@@ -1197,8 +1289,17 @@ class WeatherScene: SKScene, BatteryPaced {
             // sky came back from that hours stale, and night lasted a minute or two under the morning Sun. One that
             // far behind is shown straight; a minute's change crossfades.
             let behind = abs(now.timeIntervalSince(skyDate))
-            if behind >= 60 && !baking { bakeSky(fade: behind < 120) }
-        } else if starsUniform.vectorFloat2Value.x > 0 { turnStars() }
+            if dawn != east { // the view turns to the sunrise, or back to face the sunset
+                east = dawn
+                rebuild(wanted, fade: 8)
+            } else if behind >= 60 && !baking { bakeSky(fade: behind < 120) }
+        } else if starsUniform.floatValue > 0 { turnStars() }
+        // A report's numbers ease in over a minute or so: fog by the visibility, cirrus, the snow lying.
+        let ease = Float(1 - exp(-Double(dt) / 20))
+        for (uniform, target) in [(fog, conditions.fog), (cirrus, conditions.clouds.cirrus), (snowCover, Float(conditions.snowCover))]
+        where abs(target - uniform.floatValue) > 1e-4 {
+            uniform.floatValue += (target - uniform.floatValue) * ease
+        }
         clock.floatValue = (clock.floatValue + Float(dt)).truncatingRemainder(dividingBy: 3600)
         // The deck drifts with the wind; its noise repeats every 200 km. Cirrus, higher up, drifts twice as fast.
         let wind = conditions.windToward * (conditions.wind / 3600 * 0.6 * cloudSpeed * Double(dt))
@@ -1241,13 +1342,16 @@ private enum Kind {
 }
 
 extension WeatherScene.Conditions {
-    /// The report in a line, for Settings: "Partly cloudy (WMO 2) · 49% cloud · wind 12 km/h from ENE".
-    var summary: String {
+    /// The report in a line, for Settings: "Partly cloudy (WMO 2) · 18°C · 49% cloud · wind 12 km/h from ENE", in
+    /// miles where `locale` measures in them and Fahrenheit and inches where it does.
+    func summary(_ locale: Locale = .current) -> String {
+        let miles = locale.measurementSystem != .metric, us = locale.measurementSystem == .us
         let points = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
-        var parts = ["\(kind.name) (WMO \(code))", "\(Int(cloudCover.rounded()))% cloud",
-                     "wind \(Int(wind.rounded())) km/h from \(points[Int((windFrom / 22.5).rounded()) % 16])"]
-        if snowDepth > 0.005 { parts.append("\(Int((snowDepth * 100).rounded())) cm of snow") }
-        if visibility < 10000 { parts.append(String(format: "%.1f km visibility", visibility / 1000)) }
+        var parts = ["\(kind.name) (WMO \(code))", us ? "\(Int((temperature * 1.8 + 32).rounded()))°F" : "\(Int(temperature.rounded()))°C",
+                     "\(Int(cloudCover.rounded()))% cloud",
+                     "wind \(miles ? "\(Int((wind / 1.609).rounded())) mph" : "\(Int(wind.rounded())) km/h") from \(points[Int((windFrom / 22.5).rounded()) % 16])"]
+        if snowDepth > 0.005 { parts.append(us ? "\(Int((snowDepth / 0.0254).rounded())) in of snow" : "\(Int((snowDepth * 100).rounded())) cm of snow") }
+        if visibility < 10000 { parts.append(miles ? String(format: "%.1f mi visibility", visibility / 1609) : String(format: "%.1f km visibility", visibility / 1000)) }
         return parts.joined(separator: " · ")
     }
 }
