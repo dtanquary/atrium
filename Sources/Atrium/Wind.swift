@@ -53,6 +53,8 @@ final class WindScene: SKScene {
     private var clockTime: Double = 0, lastUpdate: TimeInterval?, sinceField: TimeInterval = 0
     private var zoomShown = -1, backgroundShown = -1, mapCentre = CLLocationCoordinate2D()
     private let dark = systemIsDark, base: SIMD3<Float>
+    /// The display's pixels to a point, which the map is drawn at.
+    private lazy var pixels = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
     private let map = SKSpriteNode()
     private lazy var mapShader = SKShader(source: Self.mapSource, uniforms: [
         SKUniform(name: "u_base", vectorFloat3: base), SKUniform(name: "u_dark", float: dark ? 1 : 0),
@@ -126,7 +128,7 @@ final class WindScene: SKScene {
         }
     }
 
-    private var place: WindMap { WindMap(centre: mapCentre, kmAcross: WindField.spans[zoomShown], size: size) }
+    private var place: WindMap { WindMap(centre: mapCentre, kmAcross: WindField.spans[zoomShown], size: size, pixels: pixels) }
 
     /// The relief or Earth image for the zoom and where you are, from what's on disk. A plain sprite of the
     /// background colour without one (SKRenderer, in the tests, ignores backgroundColor). Blue Marble's land, by day
@@ -308,7 +310,9 @@ final class WindScene: SKScene {
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
 
-    private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom).json") }
+    /// Where a zoom's last reply is kept. `-2` since 2026-12-03, when the grid's rows moved onto the map's Mercator:
+    /// the replies before, named without it, are for other points.
+    private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-2.json") }
 
     /// Fetches the forecast for a zoom once what we have is `every` old or for somewhere else, at most every 10 minutes
     /// however many displays ask; or now with `force` (Refresh Now), if the last try was over `cooldown` ago. Posts
@@ -337,6 +341,7 @@ final class WindScene: SKScene {
             else { return }
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file)
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent().appending(path: "wind-\(zoom).json")) // the reply before 2026-12-03
             forecasts[zoom] = forecast
             NotificationCenter.default.post(name: Self.changed, object: nil)
         }
@@ -350,13 +355,13 @@ final class WindScene: SKScene {
     /// When Refresh Now can next fetch a zoom.
     func available(zoom: Int) -> Date { (lastTry[zoom] ?? .distantPast) + Self.cooldown }
 
-    /// The grid's points around a place, in a local plate carrée: west to east, then south to north.
+    /// The grid's points around a place, even on the map (`WindMap`'s Mercator): west to east, then south to north.
     static func points(around here: CLLocationCoordinate2D, zoom: Int) -> [CLLocationCoordinate2D] {
-        let km = spans[zoom], perDegree = 111.32, stretch = cos(here.latitude * .pi / 180), (cols, rows) = grid(zoom)
+        let km = spans[zoom], radius = WindMap.radius(at: here.latitude), middle = WindMap.northing(here.latitude), (cols, rows) = grid(zoom)
         return (0..<rows).flatMap { j in (0..<cols).map { i in
             let x = (Double(i) / Double(cols - 1) - 0.5) * 1.2 * km, y = (Double(j) / Double(rows - 1) - 0.5) * 0.8 * km
-            return CLLocationCoordinate2D(latitude: min(max(here.latitude + y / perDegree, -89), 89),
-                                          longitude: remainder(here.longitude + x / (perDegree * stretch), 360))
+            return CLLocationCoordinate2D(latitude: WindMap.latitude(northing: middle + y / radius),
+                                          longitude: remainder(here.longitude + x / radius * 180 / .pi, 360))
         } }
     }
 
@@ -375,7 +380,7 @@ final class WindScene: SKScene {
         // the middle of the grid; the reply's points are the model's cells nearest the ones asked for
         let first = points[0].longitude
         var forecast = Forecast(centre: CLLocationCoordinate2D(
-            latitude: points.map(\.latitude).reduce(0, +) / Double(points.count),
+            latitude: WindMap.latitude(northing: points.map { WindMap.northing($0.latitude) }.reduce(0, +) / Double(points.count)), // the map's middle row
             longitude: first + points.map { remainder($0.longitude - first, 360) }.reduce(0, +) / Double(points.count)),
             cols: cols, rows: rows, times: times)
         for h in times.indices {
@@ -447,11 +452,15 @@ final class WindScene: SKScene {
     }
 }
 
-/// The map under the streaks, drawn once per zoom and place in the wind's local plate carrée: `kmAcross` fills the
-/// width, centred on `centre`. Natural Earth's shaded relief ships with the app; NASA's Earth imagery is downloaded
-/// as needed and kept on disk.
+/// The map under the streaks, drawn once per zoom and place in the wind's own projection: Mercator, at the centre's
+/// scale, so `kmAcross` fills the width there, north is up everywhere and shapes are true (a low is round wherever it
+/// sits; in a plate carrée one at the top of half a continent was drawn a fifth too wide, and the streaks, which run
+/// by the compass, crossed the coasts under them 5° off). Natural Earth's shaded relief ships with the app; NASA's
+/// Earth imagery is downloaded as needed and kept on disk.
 struct WindMap {
     let centre: CLLocationCoordinate2D, kmAcross: Double, size: CGSize
+    /// The texture's pixels to a point: the display's own, so the map is as sharp as the screen.
+    var pixels = 1.0
 
     /// Natural Earth's 1:10m shaded relief (SR_HR, 60 px a degree, public domain, naturalearthdata.com), 3×3 median
     /// filtered and cut into 15° greyscale HEIC tiles: four Int32 (15, 24 columns, 12 rows, pixels a degree), then an
@@ -460,27 +469,33 @@ struct WindMap {
     /// of faint boxes once magnified.
     private static let relief = try? Data(contentsOf: resource("wind-relief.bin"), options: .alwaysMapped)
 
-    /// Points per degree east and north.
-    private var scale: (x: Double, y: Double) {
-        let perDegree = 111.32 * Double(size.width) / kmAcross
-        return (perDegree * cos(centre.latitude * .pi / 180), perDegree)
-    }
+    /// Kilometres to a radian of longitude, and of Mercator's northing, at a latitude.
+    static func radius(at latitude: Double) -> Double { 6378.1 * max(cos(latitude * .pi / 180), 0.05) }
+    /// Mercator's northing for a latitude, in radians, and back. Past 88° it runs away to the pole, so it stops there.
+    static func northing(_ latitude: Double) -> Double { log(tan(.pi / 4 + min(max(latitude, -88), 88) * .pi / 360)) }
+    static func latitude(northing: Double) -> Double { (2 * atan(exp(northing)) - .pi / 2) * 180 / .pi }
+
+    /// Points to a radian of longitude or northing.
+    private var scale: Double { Double(size.width) / kmAcross * Self.radius(at: centre.latitude) }
 
     func point(_ lon: Double, _ lat: Double) -> CGPoint {
-        CGPoint(x: size.width / 2 + remainder(lon - centre.longitude, 360) * scale.x, y: size.height / 2 + (lat - centre.latitude) * scale.y)
+        CGPoint(x: size.width / 2 + remainder(lon - centre.longitude, 360) * .pi / 180 * scale,
+                y: size.height / 2 + (Self.northing(lat) - Self.northing(centre.latitude)) * scale)
     }
 
     /// The view's extent in tiles `degrees` across, numbered from 180° W and 90° N.
     private func tiles(_ degrees: Double) -> (columns: ClosedRange<Int>, rows: ClosedRange<Int>) {
-        let halfLon = Double(size.width) / 2 / scale.x, halfLat = Double(size.height) / 2 / scale.y
+        let halfLon = Double(size.width) / 2 / scale * 180 / .pi, up = Double(size.height) / 2 / scale, middle = Self.northing(centre.latitude)
         let west = Int(floor((centre.longitude - halfLon + 180) / degrees)), east = Int(floor((centre.longitude + halfLon + 180) / degrees))
-        let north = Int(floor((90 - centre.latitude - halfLat) / degrees)), south = Int(floor((90 - centre.latitude + halfLat) / degrees))
+        let north = Int(floor((90 - Self.latitude(northing: middle + up)) / degrees)), south = Int(floor((90 - Self.latitude(northing: middle - up)) / degrees))
         return (west...max(east, west), max(north, 0)...max(south, north, 0))
     }
 
-    /// A context at one pixel a point, with tiles drawn into it at their places.
-    private func draw(grey: Bool, fill: CGFloat, tiles: [(degrees: Double, column: Int, row: Int, image: CGImage)]) -> CGImage? {
-        let (w, h) = (Int(size.width), Int(size.height))
+    /// A context at `pixels` a point, with tiles drawn into it at their places. A tile is even in latitude and the
+    /// map isn't, so each is drawn as strips no more than 40 points tall, which keeps it within a tenth of a point of
+    /// true at any zoom.
+    func draw(grey: Bool, fill: CGFloat, tiles: [(degrees: Double, column: Int, row: Int, image: CGImage)]) -> CGImage? {
+        let (w, h) = (Int(Double(size.width) * pixels), Int(Double(size.height) * pixels))
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: grey ? CGColorSpaceCreateDeviceGray() : CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: grey ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -489,8 +504,17 @@ struct WindMap {
         context.interpolationQuality = .high
         context.setShouldAntialias(false) // tiles meet on whole pixels: anti-aliased edges left a faint dark seam, which sharpening drew out
         for tile in tiles {
-            let corner = point(Double(tile.column) * tile.degrees - 180, 90 - Double(tile.row + 1) * tile.degrees)
-            context.draw(tile.image, in: CGRect(x: corner.x, y: corner.y, width: tile.degrees * scale.x, height: tile.degrees * scale.y))
+            let west = Double(tile.column) * tile.degrees - 180, north = 90 - Double(tile.row) * tile.degrees
+            let x = point(west, 0).x * pixels, width = tile.degrees * .pi / 180 * scale * pixels
+            let strips = max(Int(ceil((point(west, north).y - point(west, north - tile.degrees).y) / 40)), 1)
+            // each strip's edges on whole pixels, the source's and the map's, so strips meet without a seam
+            let edges = (0...strips).map { k in
+                (source: tile.image.height * k / strips, y: (point(west, north - tile.degrees * Double(k) / Double(strips)).y * pixels).rounded())
+            }
+            for (top, bottom) in zip(edges, edges.dropFirst()) where top.y > bottom.y {
+                guard let strip = tile.image.cropping(to: CGRect(x: 0, y: top.source, width: tile.image.width, height: bottom.source - top.source)) else { continue }
+                context.draw(strip, in: CGRect(x: x, y: bottom.y, width: width, height: top.y - bottom.y))
+            }
         }
         return context.makeImage()
     }
@@ -513,13 +537,15 @@ struct WindMap {
         }
     }
 
-    /// The Earth tiles the view needs, coarsest layer first, each layer at the level that gives about a pixel a point,
-    /// or its finest; a finer layer only where the coarser one runs out of detail.
+    /// The Earth tiles the view needs, coarsest layer first, each layer at the level that gives about a pixel of the
+    /// texture to each of its own, or its finest; a finer layer only where the coarser one runs out of detail at a
+    /// pixel a point (Landsat in a town: over a region it would be a second, patchier Earth).
     func earthTiles(_ layers: [Imagery]) -> [(level: Int, column: Int, row: Int, base: Bool, remote: URL, file: URL)] {
-        let wanted = max(Int(ceil(log2(scale.y * 288 / 512))), 0)
+        let perDegree = scale / Self.radius(at: centre.latitude) * 111.32 // points a degree of latitude, at the centre
+        let wanted = max(Int(ceil(log2(perDegree * 288 / 512))), 0), sharp = max(Int(ceil(log2(perDegree * pixels * 288 / 512))), 0)
         var found: [(Int, Int, Int, Bool, URL, URL)] = []
         for (k, layer) in layers.enumerated() where k == 0 || layer.over || wanted > layers[k - 1].finest {
-            let level = min(wanted, layer.finest), degrees = 288 / pow(2, Double(level))
+            let level = min(layer.sharp ? sharp : wanted, layer.finest), degrees = 288 / pow(2, Double(level))
             let span = tiles(degrees), last = (columns: Int(ceil(360 / degrees)) - 1, rows: Int(ceil(180 / degrees)) - 1)
             for j in span.rows where j <= last.rows { for i in span.columns where i >= 0 && i <= last.columns {
                 let tile = layer.tile(level: level, row: j, column: i)
@@ -532,6 +558,8 @@ struct WindMap {
     /// NASA's Earth imagery from the tiles on disk; nil before any have downloaded. With `detail`, sharpened, which
     /// brings out rivers, towns, lake shores and ridges and leaves the mean brightness where it was, so the streaks
     /// still lead.
+    /// `ponytail:` drawn on the main thread, 170 ms for half a continent on a Retina display (50 tiles); off it if
+    /// switching to Wind is ever seen to hitch.
     func earth(_ layers: [Imagery], detail: Bool = false) -> SKTexture? {
         let images: [(Double, Int, Int, CGImage)] = earthTiles(layers).compactMap { tile in
             guard let source = CGImageSourceCreateWithURL(tile.file as CFURL, nil),
@@ -541,13 +569,13 @@ struct WindMap {
                     tile.base ? image : image.copy(maskingColorComponents: [0, 6, 0, 6, 0, 6]) ?? image)
         }
         guard !images.isEmpty, let image = draw(grey: false, fill: 0, tiles: images) else { return nil }
-        return SKTexture(cgImage: detail ? Self.sharpened(image) ?? image : image)
+        return SKTexture(cgImage: detail ? Self.sharpened(image, radius: 8 * pixels) ?? image : image) // 8 points wide
     }
 
-    /// An image sharpened by an unsharp mask 8 pixels wide: edges and small features stand out, and the brightness
-    /// of any area larger than that stays where it was.
-    static func sharpened(_ image: CGImage) -> CGImage? {
-        let sharp = CIImage(cgImage: image).applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: 8, kCIInputIntensityKey: 1.5])
+    /// An image sharpened by an unsharp mask `radius` pixels wide: edges and small features stand out, and the
+    /// brightness of any area larger than that stays where it was.
+    static func sharpened(_ image: CGImage, radius: Double = 8) -> CGImage? {
+        let sharp = CIImage(cgImage: image).applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: radius, kCIInputIntensityKey: 1.5])
         return imaging.createCGImage(sharp, from: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
 
@@ -561,6 +589,9 @@ struct Imagery {
     let name: String, path: String, format: String, finest: Int
     /// Drawn over the layer under it at every zoom, not only where that one runs out of detail.
     var over = false
+    /// Fetched a level finer on a Retina display, where it has one, for a pixel of its own to each of the screen's.
+    /// Not the night's lights, soft glows whose PNG tiles are 400 KB each, nor the satellite's clouds.
+    var sharp = true
 
     /// Blue Marble Next Generation: a cloud-free Earth, 500 m a pixel.
     static let blueMarble = Imagery(name: "day", path: "BlueMarble_NextGeneration/default/500m", format: "jpeg", finest: 7)
@@ -569,7 +600,7 @@ struct Imagery {
     static let landsat = Imagery(name: "landsat", path: "Landsat_WELD_CorrectedReflectance_TrueColor_Global_Annual/default/2000-12-01/31.25m",
                                  format: "jpeg", finest: 11)
     /// Black Marble: the city lights at night, from VIIRS in 2016, 500 m a pixel.
-    static let blackMarble = Imagery(name: "night", path: "VIIRS_Black_Marble/default/2016-01-01/500m", format: "png", finest: 7)
+    static let blackMarble = Imagery(name: "night", path: "VIIRS_Black_Marble/default/2016-01-01/500m", format: "png", finest: 7, sharp: false)
 
     /// Blue Marble's shaded relief with the sea floor: a physical map, 500 m a pixel.
     static let terrain = Imagery(name: "terrain", path: "BlueMarble_ShadedRelief_Bathymetry/default/500m", format: "jpeg", finest: 7)
@@ -577,7 +608,7 @@ struct Imagery {
     /// today's is still being filled in, pass by pass. Its black gaps between passes show Blue Marble under it.
     static var satellite: Imagery {
         Imagery(name: "satellite/\(yesterday)", path: "VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/\(yesterday)/250m",
-                format: "jpeg", finest: 8, over: true)
+                format: "jpeg", finest: 8, over: true, sharp: false)
     }
     private static var yesterday: String { Date(timeIntervalSinceNow: -86400).ISO8601Format(.iso8601.year().month().day()) }
 

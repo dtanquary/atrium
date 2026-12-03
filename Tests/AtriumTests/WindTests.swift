@@ -13,6 +13,13 @@ import Testing
     #expect(points.count == WindField.grid(1).cols * WindField.grid(1).rows)
     #expect(points[0].latitude < here.latitude && points[0].longitude < here.longitude) // south-west first
     #expect(points[WindField.grid(1).cols - 1].longitude > here.longitude) // then east along the row
+    // rows are even on the map, which is Mercator, so they close up in latitude toward the pole; and the grid is 1.2
+    // of the map's width across and 0.8 up, about its middle
+    let (cols, rows) = WindField.grid(1), lats = stride(from: 0, to: points.count, by: cols).map { points[$0].latitude }
+    #expect(lats[1] - lats[0] > lats[rows - 1] - lats[rows - 2])
+    let map = WindMap(centre: here, kmAcross: WindField.spans[1], size: CGSize(width: 1000, height: 600))
+    let (first, last) = (map.point(points[0].longitude, points[0].latitude), map.point(points[cols * rows - 1].longitude, points[cols * rows - 1].latitude))
+    #expect(abs(first.x + 100) < 0.01 && abs(first.y + 100) < 0.01 && abs(last.x - 1100) < 0.01 && abs(last.y - 700) < 0.01)
 
     // a west wind of 10 m/s this hour, and a south wind of 10 m/s the next
     let reply = "[" + points.map { point in
@@ -36,6 +43,14 @@ import Testing
     // yesterday's satellite goes over Blue Marble at every zoom, at its finest (8) in a town
     let satellite = { (km: Double) in Set(WindMap(centre: here, kmAcross: km, size: size).earthTiles(Imagery.layers(5)).map(\.level)) }
     #expect(satellite(3500) == [5] && satellite(100) == [7, 8])
+    // on a Retina display a layer comes a level finer where it has one, for a pixel of its own to each of the screen's:
+    // Blue Marble for half the continent, Landsat for a town; a region is already at Blue Marble's finest. Not the
+    // night's lights, whose tiles are 400 KB each
+    let sharp = { (km: Double, background: Int) in
+        Set(WindMap(centre: here, kmAcross: km, size: size, pixels: 2).earthTiles(Imagery.layers(background)).map(\.level))
+    }
+    #expect(sharp(3500, 2) == [6] && sharp(800, 2) == [7] && sharp(100, 2) == [7, 11])
+    #expect(sharp(3500, 3) == [5] && sharp(3500, 5) == [6, 5])
     let town = WindMap(centre: here, kmAcross: 100, size: size).earthTiles(Imagery.layers(2))
     #expect(town.filter(\.base).count == 2 && town.count == 20) // 42° N falls on a Blue Marble tile edge: 2 of them, 18 of Landsat's
     // the tile over the centre: 288/2^7 = 2.25° tiles from 180° W and 90° N
@@ -59,4 +74,38 @@ import Testing
     let row = Array(out[(h / 2) * w..<(h / 2 + 1) * w])
     #expect(row[w / 2 - 1] < 46 && row[w / 2] > 82) // darker and lighter either side of the edge
     #expect(abs(Int(row[1]) - 51) <= 2 && abs(Int(row[w - 2]) - 77) <= 2) // far from it, the levels are kept
+}
+
+/// The map is Mercator at its centre's scale: a degree east and a degree north are drawn in their true proportion at
+/// any latitude, so a low is round at the top of half a continent, where the plate carrée before drew it a fifth too
+/// wide; and the zoom's span fills the width at the centre.
+@Test func windMapKeepsShapes() {
+    let map = WindMap(centre: CLLocationCoordinate2D(latitude: 42, longitude: -88), kmAcross: 3500, size: CGSize(width: 1512, height: 982))
+    for lat in [32.0, 42, 52] {
+        let east = map.point(-87, lat).x - map.point(-88, lat).x, north = map.point(-88, lat + 0.5).y - map.point(-88, lat - 0.5).y
+        #expect(abs(east / north - cos(lat * .pi / 180)) < 0.002)
+    }
+    #expect(abs(map.point(-87, 42).x - map.point(-88, 42).x - 1512 / 3500 * 111.32 * cos(42 * .pi / 180)) < 0.05)
+    #expect(map.point(-88, 42) == CGPoint(x: 756, y: 491))
+    #expect(abs(WindMap.latitude(northing: WindMap.northing(61.5)) - 61.5) < 1e-9)
+}
+
+/// A tile is even in latitude and the map isn't, so tiles are drawn as strips: four plain grey tiles that meet at
+/// the map's middle come out as one plain grey, with no seam between strips or tiles, at one and two pixels a point.
+@Test func windMapHasNoSeams() throws {
+    var grey = [UInt8](repeating: 100, count: 64 * 64)
+    let context = try #require(CGContext(data: &grey, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64,
+                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let tile = try #require(context.makeImage())
+    for pixels in [1.0, 2] {
+        // 9° tiles (level 5): columns 9 and 10 meet at 90° W, rows 4 and 5 at 45° N
+        let map = WindMap(centre: CLLocationCoordinate2D(latitude: 45, longitude: -90), kmAcross: 1000, size: CGSize(width: 400, height: 300), pixels: pixels)
+        let image = try #require(map.draw(grey: true, fill: 0, tiles: [(9, 9, 4, tile), (9, 10, 4, tile), (9, 9, 5, tile), (9, 10, 5, tile)]))
+        #expect(image.width == Int(400 * pixels) && image.height == Int(300 * pixels))
+        var out = [UInt8](repeating: 0, count: image.width * image.height)
+        let reader = try #require(CGContext(data: &out, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+                                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        reader.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        #expect(out.min() == 100 && out.max() == 100, "pixels \(pixels): \(out.min() ?? 0) to \(out.max() ?? 0)")
+    }
 }
