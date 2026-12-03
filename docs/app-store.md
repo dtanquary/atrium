@@ -59,5 +59,5 @@ Test it from a copy outside `build/`, which other sessions rebuild under it.
 
 ## Dave's decisions still open
 - **Open-Meteo's terms:** its free API is for non-commercial use. A free app without ads should qualify; check with them if Atrium ever charges.
-- **Share-alike photos:** 20 photos are CC BY-SA (13 of them 3.0 IGO, 6 of them 4.0, 1 of them 2.0). Mac apps aren't copy-protected on the store, so this is low risk, but check, or swap them for CC BY or CC0.
+- **Share-alike photos:** 24 files are CC BY-SA, counted on 2026-12-03 (14 of them 3.0 IGO, 9 of them 4.0, 1 of them 2.0): 22 of Space Tour's photos (ESA's Solar Orbiter, Mars Express, Rosetta and Euclid, and four that volunteers processed), Etching's torpedo boat and the HYG stars under Black Hole. Credit alone doesn't meet share-alike: the adapted copy stays CC BY-SA (About says so) and may not be locked or put under further terms. Mac apps aren't copy-protected on the store, so this is low risk, but check, or swap them for CC BY or CC0. Swapping would end five of Space Tour's stops, which have no other photo: Comet 67P, Lutetia, the Perseus Cluster, NGC 6744 and Messier 78.
 - **The user's own wallpaper under the sandbox:** pick one of the options above.
