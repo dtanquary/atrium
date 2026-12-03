@@ -55,6 +55,28 @@ import Testing
     }
 }
 
+/// A photo alone on screen, its caption in, is drawn as often as its own drift needs and no oftener, on any power:
+/// half a screen pixel a frame at the most. Through the caption's fade (and a dissolve) it keeps 30 a second at the
+/// least, and over a live view the display's own rate.
+@MainActor @Test func spaceTourDrawsAPhotoAsOftenAsItMoves() throws {
+    #expect([3, 4, 6, 8, 12, 15, 16, 40].map { PhotoTour.rate(speed: $0) } == [15, 15, 20, 20, 30, 30, nil, nil])
+    let defaults = UserDefaults.standard
+    defer { ["solar.photo", "solar.factsSeen"].forEach(defaults.removeObject) }
+    let renderer = SKRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
+    for photo in ["solar-pluto-true.heic", "solar-mars-jezero.heic", "live-the-moon"] {
+        defaults.set(photo, forKey: "solar.photo")
+        let scene = try #require(spaceTour(size: CGSize(width: 1512, height: 982)) as? PhotoTour)
+        renderer.scene = scene
+        let clock = ProcessInfo.processInfo.systemUptime + 1 // after SKRenderer's own first update, as in the render test
+        renderer.update(atTime: clock)
+        #expect(scene.mainsRate.map { $0 >= 30 } ?? true, "\(photo)") // the caption is still to fade in
+        for frame in 1...180 { renderer.update(atTime: clock + Double(frame) / 30) }
+        #expect(scene.mainsRate == scene.drift.flatMap { PhotoTour.rate(speed: $0) }, "\(photo)")
+        #expect((scene.drift == nil) == (photo == "live-the-moon"))
+        if let drift = scene.drift { #expect(drift > 1 && drift < 80, "\(photo): \(drift) px a second") }
+    }
+}
+
 /// A photo that only just covers the screen is at the sharpness limit already, and zooms by 8% all the same rather
 /// than sit still for its minute (with Zoom at 1 nothing zooms); a bigger one zooms by the Zoom setting; and one too
 /// small to cover is shown whole on black, at the limit at its largest.

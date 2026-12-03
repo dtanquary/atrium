@@ -240,6 +240,8 @@ final class PhotoTour: SKScene, BatteryPaced {
         var gain = 1.0
         /// Whether it takes under a third of the screen (`Tour.small`), and so stays half as long.
         var small = false
+        /// How far the fastest thing in it moves from one end of its motion to the other, in screen pixels.
+        var travel = 0.0
         var scene: SKScene?
         /// When it began to show, in scene seconds; nil while it waits its turn.
         var start: Double?
@@ -249,13 +251,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             view = cut.view
             texture = SKTexture(cgImage: cut.image)
             region = cut.region
-            (from, to, feather, gain, small) = (cut.from, cut.to, cut.feather, cut.gain, cut.small)
+            (from, to, feather, gain, small, travel) = (cut.from, cut.to, cut.feather, cut.gain, cut.small, cut.travel)
         }
     }
 
     /// A photo planned and cut in the background, ready for `Shown`.
     private struct Cut: @unchecked Sendable { // ponytail: CGImage is immutable, so safe to hand across
-        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double, small: Bool
+        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double, small: Bool, travel: Double
     }
 
     // SpriteKit leaves a texture uniform undeclared while it's nil, so both start black.
@@ -289,10 +291,24 @@ final class PhotoTour: SKScene, BatteryPaced {
     private let caption = SKNode()
     /// The photos, in one full-screen shader over the live views.
     private let photos = SKSpriteNode(color: .black, size: .zero)
-    /// Its ceiling on battery: 20 fps for the photos' pans, the dissolves and the caption's fades; with a live view
-    /// alone on screen, 15 for the Sun (its plasma moves about 7 px a second, its eruptions up to 17) and 10 for the
-    /// Moon, lit again once a minute and turning with the sky by a few degrees an hour.
+    /// Its ceiling on battery: 20 fps for the photos' pans, the dissolves and the caption's fades, and less for a photo
+    /// that drifts slowly enough (`rate`); with a live view alone on screen, 15 for the Sun (its plasma moves about
+    /// 7 px a second, its eruptions up to 17) and 10 for the Moon, lit again once a minute and turning with the sky
+    /// by a few degrees an hour.
     var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
+    /// Its ceiling on any power: what the photo on screen needs by its own drift (`rate`), and 30 at the least through
+    /// a dissolve or the caption's fade. None over a live view, or for a photo that pans fast.
+    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
+    /// `defaults write com.dtanquary.atrium solar.fullRate -bool true` leaves every photo at the display's own rate,
+    /// to compare with; read as the scene is built.
+    private let fullRate = UserDefaults.standard.bool(forKey: "solar.fullRate")
+    /// How fast the fastest thing in the photo showing moves, in screen pixels a second; nil over a live view.
+    var drift: Double? { current.flatMap { $0.scene == nil ? $0.travel / (stay($0) + Self.fade) : nil } }
+
+    /// The frames a second a photo needs for a drift of `speed` screen pixels a second to look as it does at the
+    /// display's own rate: half a pixel a frame at 30, and less at 20 (0.4) and 15 (0.27), since a step shows more the
+    /// longer it is held. Nil is the display's own rate, for a pan across a long photo.
+    nonisolated static func rate(speed: Double) -> Int? { speed <= 4 ? 15 : speed <= 8 ? 20 : speed <= 15 ? 30 : nil }
     /// The view the caption is for, its facts (kept so a change of layout doesn't move them on), and the Settings it was
     /// laid out with.
     private var captionView: View?
@@ -397,13 +413,22 @@ final class PhotoTour: SKScene, BatteryPaced {
         NotificationCenter.default.post(name: .pictureChanged, object: self)
     }
 
-    /// Lets a live view alone on screen draw less: the photo layer, clear over it but for a dissolve, is hidden, and
-    /// the rate on battery comes down once the caption has faded in.
+    /// Draws no more than what's on screen can show. Over a live view alone the photo layer, clear over it but for a
+    /// dissolve, is hidden, and the rate on battery comes down once the caption has faded in. A photo alone, its
+    /// caption in, runs at the rate its own drift needs on any power; a dissolve or the caption's fade, a change all
+    /// over the screen, at 30 at the least on mains and 20 on battery.
     private func rest() {
-        let live = current?.view.kind == .live && next?.start == nil
+        let dissolving = next?.start != nil, settled = !dissolving && !caption.hasActions()
+        let live = current?.view.kind == .live && !dissolving
         photos.isHidden = live
-        let alone = live && !caption.hasActions() ? current?.scene : nil
-        batteryRate = alone is TheMoon ? 10 : alone is TheSun ? 15 : 20
+        let alone = live && settled ? current?.scene : nil
+        // What each view on screen needs: a live view, like a fast pan, the display's own rate (nil).
+        let needs = [current, dissolving ? next : nil].compactMap { $0 }.map { shown in
+            shown.scene == nil && !fullRate ? Self.rate(speed: shown.travel / (stay(shown) + Self.fade)) : nil
+        }
+        let photo = needs.contains(nil) ? nil : needs.compactMap { $0 }.max()
+        mainsRate = photo.map { settled ? $0 : max($0, 30) }
+        batteryRate = alone is TheMoon ? 10 : alone is TheSun ? 15 : settled ? min(photo ?? 20, 20) : 20
     }
 
     /// A setting that views are chosen or framed by changed: drops the view that was next and dissolves to one made
@@ -610,6 +635,8 @@ final class PhotoTour: SKScene, BatteryPaced {
         }
         var from: SIMD3<Double> = [fromCentre.x, fromCentre.y, wide], to: SIMD3<Double> = [toCentre.x, toCentre.y, tight]
         if Bool.random() { swap(&from, &to) }
+        // The fastest thing on screen: the centre's path at the tighter scale, and a corner's way out as the scale grows.
+        let travel = (simd_length(toCentre - fromCentre) * tight + log(tight / wide) * simd_length(SIMD2(sw, sh)) / 2) * pixelScale
 
         // Only the part of the photo the motion ever shows: the two ends' views cover everything between.
         func seen(_ f: SIMD3<Double>) -> CGRect {
@@ -629,7 +656,7 @@ final class PhotoTour: SKScene, BatteryPaced {
         guard let cutImage = context.makeImage() else { return nil }
         return Cut(view: view, image: cutImage, region: CGRect(x: region.minX, y: region.minY, width: Double(tw) / s, height: Double(th) / s),
                    from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage),
-                   small: !covers && w * h * tight * tight < sw * sh / 3)
+                   small: !covers && w * h * tight * tight < sw * sh / 3, travel: travel)
     }
 
     /// What to dim a photo by so the brightest don't glare: 1 up to a mean level of 110 of 255 (as most are), then
