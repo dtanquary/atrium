@@ -176,6 +176,11 @@ def cut(p):
     boxed = p['kind'] == 'disc' and p.get('box') != (0, 0, 1, 1)
     a, (W0, H0), cropped = load(path, p.get('crop'), lambda w, h: scale(p, w, h) * (8 if boxed else 2))
     ox, oy = 0.0, 0.0  # where the cut photo's corner sits in the original, in original pixels
+    if 'mend' in p:  # a gap in the data inside the picture (x0, y0, x1, y1 in the loaded pixels), filled from either side:
+        x0, y0, x1, y1 = p['mend']  # the strips beside it, mirrored into it and cross-faded, so the patch keeps the ground's grain
+        w, t = x1 - x0, np.linspace(0, 1, x1 - x0)[:, None]
+        a = np.array(a)
+        a[y0:y1, x0:x1] = a[y0:y1, x0 - w:x0][:, ::-1] * (1 - t) + a[y0:y1, x1:x1 + w][:, ::-1] * t
     if 'crop' in p:  # x0, y0, x1, y1 as fractions: labels, borders, neighbours
         x0, y0, x1, y1 = p['crop']
         ox, oy = int(x0 * W0), int(y0 * H0)
@@ -225,7 +230,9 @@ FOCUS = {r[0]: tuple(float(v) for v in r[7].split(',')[:2]) for r in (l.rstrip('
 def pixels(name):
     """A saved photo's width and height, for the table: the tour chooses by how much of a screen a photo can take."""
     out = subprocess.check_output(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', os.path.join(RES, name)], text=True)
-    return 'x'.join(l.split()[-1] for l in out.splitlines()[1:3])
+    size = 'x'.join(l.split()[-1] for l in out.splitlines()[1:3])
+    assert 'x' in size, f'{name} is not in {RES}: cut it first (sips only warns, and the table would get a row with no size)'
+    return size
 
 
 def segments(p):
