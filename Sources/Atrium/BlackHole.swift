@@ -146,16 +146,34 @@ enum BlackBody {
 
 /// A black hole with a thin disc of glowing gas turning round it, all of it bent by the hole's gravity: the far side
 /// of the disc lifts into a hump over the shadow, its underside shows as a ring below, and the side turning toward
-/// us is the brighter. Seen nearly edge on, the one view. The gas is hottest a little out from the disc's inner
+/// us is the brighter. Seen nearly edge on, from afar or from low over the disc (`View`). The gas is hottest a little out from the disc's inner
 /// edge and cools outward, and its colour is that of a glowing body at each temperature; the three disc colours
 /// are three temperatures. Streaks in it are knots of gas drawn out by the disc's own shear: the inside laps the
 /// outside, so each knot winds into an arc, and new ones are born as the old thin away.
 final class BlackHole: SKScene, BatteryPaced {
     /// The view: how far out the camera is, how far it's tilted from the disc's axis (90° is edge on), where the
-    /// disc ends, and the field of view across the screen. Dave picked the one view; the size slider is the field.
-    struct View {
+    /// disc ends, and the field of view across the screen. The size slider is the field.
+    struct View: Equatable {
         var distance = 40.0, tilt = 84.0, outer = 11.0, field = 56.0
+        /// Where the hole sits on the screen, from the left and from the bottom: the middle, from afar.
+        var centre = SIMD2(0.5, 0.5)
+        /// Whether the disc is a deck of cloud that runs out past the camera (see `over`), and how fast its clock
+        /// runs for a given Speed.
+        var deck = false, pace = 1.0
+
+        /// From low over the disc, after Ryan Smith's animation of a black hole seen from just above its disc
+        /// (docs/black-hole.md, Over the disc). The camera is as far out as from afar but 2.5° above the disc's
+        /// plane, not 6, and the disc runs out to 200 radii, five times as far as the camera: so it passes under
+        /// the camera and fills the lower half of the picture as a floor of cloud, with the hole up and to the
+        /// left. The picture's middle is moved there; the camera isn't turned, so the hole is still dead ahead
+        /// of it and every ray is worked out as from afar. The disc's clock runs at 0.6: at the same Speed the
+        /// cloud under the camera crosses the bottom of a 3,024 px screen at 56 px a second, 16 near the horizon,
+        /// a drift and not the reference's rush (which is 25 times that).
+        static let over = View(distance: 40, tilt: 87.5, outer: 200, field: 40, centre: [0.3, 0.64], deck: true, pace: 0.6)
     }
+
+    /// Which view: Dave's own from afar, or `View.over`.
+    nonisolated static let view = Knob(key: "blackhole.view", label: "View", range: 0...1, standard: 0, section: "Look", format: .choice(["From afar", "Over the disc"]))
 
     nonisolated static let size = Knob(key: "blackhole.size", label: "Size", range: 0.65...3, standard: 1, section: "Look", format: .times)
     nonisolated static let speed = Knob(key: "blackhole.speed", label: "Speed", range: 0...4, standard: 1, section: "Motion", format: .times)
@@ -174,6 +192,7 @@ final class BlackHole: SKScene, BatteryPaced {
     /// Brightness is the exposure before the stretch, as Galaxy's is. Beaming is how much of the Doppler shift
     /// shows: at 1 the side coming toward us is as much hotter and brighter as relativity makes it.
     nonisolated static let knobs = [
+        view,
         size,
         Knob(key: "blackhole.brightness", label: "Brightness", range: 0.4...1.8, standard: 1, section: "Look"),
         glow,
@@ -186,9 +205,11 @@ final class BlackHole: SKScene, BatteryPaced {
         drift,
     ]
 
-    /// The disc's colours, each the temperature of its hottest ring in kelvin, and the exposure that suits it.
-    nonisolated static let heats: [(name: String, kelvin: Double, exposure: Double)] = [
-        ("Orange", 3300, 1), ("White-gold", 6200, 2), ("Blue-white", 15000, 1.6),
+    /// The disc's colours, each the temperature of its hottest ring in kelvin, and the exposure that suits it, from
+    /// afar and over the disc. There the orange takes more, so that the rings round the hole burn white over a deck
+    /// left deep red, and the two hotter ones less than from afar, or their deck is a floor of white.
+    nonisolated static let heats: [(name: String, kelvin: Double, exposure: Double, over: Double)] = [
+        ("Orange", 3300, 1, 1.6), ("White-gold", 6200, 2, 1.6), ("Blue-white", 15000, 1.6, 1.1),
     ]
     /// Their swatches: the gas's colour out in the disc, at its hottest ring, and on the side coming toward us.
     static let palette = PaletteChoice(key: "blackhole.heat", options: heats.map { heat in
@@ -259,7 +280,11 @@ final class BlackHole: SKScene, BatteryPaced {
 
         // red, green and blue planes of light, top row first
         var light = [Float](repeating: 0, count: 3 * w * h), pixels = [UInt8](repeating: 0, count: pw * ph * 4)
-        let toLight = (0..<256).map { Float(pow(Double($0) / 255, 2.2)) / Float(4 * moments) }
+        // Over the disc only the brightest light is spread, what the picture shows above 0.7 of full (the rings round
+        // the hole): spread from all of it, the deck glowed over the whole of itself, a brown wash that filled its
+        // shadows. From afar the knee is 0 and the sums are what they were.
+        let knee = whole.seen.deck ? 0.7 : 0
+        let toLight = (0..<256).map { Float(pow(max(Double($0) / 255 - knee, 0) / (1 - knee), 2.2)) / Float(4 * moments) }
         for moment in 0..<moments {
             disc.hold(moment)
             disc.children.first?.position = CGPoint(x: Double(moment % 2) / 2 - 0.25, y: Double(moment / 2) / 2 - 0.25)
@@ -374,6 +399,11 @@ final class BlackHole: SKScene, BatteryPaced {
     private let knobUniforms: [String: SKUniform]
     /// The picture's size, the view and the disc's colour, as the shader takes them ("u_size", "u_view", "u_peak").
     private let extent: SKUniform, aim: SKUniform, peak: SKUniform
+    /// The disc's colour, from `heats`.
+    private let heat: (name: String, kelvin: Double, exposure: Double, over: Double)
+    /// The view given to hold to, if one was, and the view as it stands (Settings' own otherwise).
+    private let held: View?
+    private var seen: View
     private let lens = SKUniform(name: "u_lens", float: 0.5)
     /// Where the stars' rhythms stand: 0 to 1 over two minutes of the app's clock, round and round. Every star's
     /// rhythms are whole numbers of beats to that, so the number the shader sees stays small and nothing jumps
@@ -385,7 +415,7 @@ final class BlackHole: SKScene, BatteryPaced {
     /// so one that crosses several pixels a frame slides and doesn't hop, whatever the frame rate.
     private var turned: Double
     private let skyTurn = SKUniform(name: "u_sky", matrixFloat3x3: matrix_identity_float3x3), shutter = SKUniform(name: "u_shutter", float: 0)
-    private let axis: SIMD3<Float>
+    private var axis: SIMD3<Float>
     /// Whether the shader is the one that can turn the sky (see `source`). It isn't until the sky first has to turn,
     /// so a sky that never does is drawn by the shader it always was.
     private var drifts = false
@@ -398,7 +428,6 @@ final class BlackHole: SKScene, BatteryPaced {
     /// when any scene last made one, so that two of them (the desktop's and the one behind Settings) take turns.
     private var haloFor: [Float] = [], haloMade: TimeInterval = 0
     private static var glowMade: TimeInterval = 0
-    private let field: Double?
     /// Whether this is the picture of a disc alone, drawn offscreen for a scene's glow (`disc`), or the test pattern.
     private let alone: Bool, checks: Bool
     /// Where the disc's clock stands, and where in the endless run of streak generations this scene began.
@@ -408,7 +437,9 @@ final class BlackHole: SKScene, BatteryPaced {
     /// The ceiling on battery. The fastest thing on screen is the disc's inner edge, seen edge on in front: about 30
     /// device pixels a second at the standard Size and Speed, and Size times Speed that. So 15 fps while that is 2 px
     /// a frame or less at 15 (Size times Speed at most 1) with the sky still, and 20 past it or once Drift is on: at
-    /// Drift 4× and 15 the stars are 2.4 px dashes and the Milky Way's glow steps as far each frame.
+    /// Drift 4× and 15 the stars are 2.4 px dashes and the Milky Way's glow steps as far each frame. Over the disc
+    /// there is no ceiling under battery's own 30: the cloud under the camera crosses 56 px a second at the standard
+    /// Size and Speed (`View.over`), 1.9 a frame at 30 and 2.8 at 20.
     private(set) var batteryRate: Int? = 20 { didSet { batteryRateChanged(from: oldValue) } }
 
     /// `checks` draws the prototype's test pattern in place of the picture, for the test that compares the two:
@@ -421,17 +452,18 @@ final class BlackHole: SKScene, BatteryPaced {
     /// has already gone, in turns: the sky is turned that far to begin with.
     init(size: CGSize, view: View? = nil, checks: Bool = false, start: (time: Double, generation: Int)? = nil, turned: Double = 0, alone: Bool = false) {
         // Size, Speed and Drift are worked out here, not in the shader (and "u_size" is the scene's own).
-        knobUniforms = Dictionary(uniqueKeysWithValues: Self.knobs.filter { ![Self.size.key, Self.speed.key, Self.drift.key].contains($0.key) }.map {
+        knobUniforms = Dictionary(uniqueKeysWithValues: Self.knobs.filter { ![Self.view.key, Self.size.key, Self.speed.key, Self.drift.key].contains($0.key) }.map {
             ($0.key, SKUniform(name: "u_" + $0.key.split(separator: ".").last!, float: Float($0.standard)))
         })
-        field = view?.field
+        held = view
         (self.alone, self.checks) = (alone, checks)
         let picked = UserDefaults.standard.string(forKey: Self.palette.key) ?? Self.palette.standard
-        let heat = Self.heats.first { $0.name == picked } ?? Self.heats.randomElement()!
-        let view = view ?? View(), tilt = Float(view.tilt * .pi / 180)
+        heat = Self.heats.first { $0.name == picked } ?? Self.heats.randomElement()!
+        let view = view ?? (Self.view.value > 0.5 ? View.over : View()), tilt = Float(view.tilt * .pi / 180)
+        seen = view
         extent = SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)])
         aim = SKUniform(name: "u_view", vectorFloat4: [Float(1 / view.distance), sin(tilt), cos(tilt), Float(1 / view.outer)])
-        peak = SKUniform(name: "u_peak", vectorFloat2: [Float(heat.kelvin), Float(heat.exposure)])
+        peak = SKUniform(name: "u_peak", vectorFloat2: [Float(heat.kelvin), Float(view.deck ? heat.over : heat.exposure)])
         discTime = start?.time ?? .random(in: 0..<Self.life)
         firstGeneration = start?.generation ?? .random(in: 0..<10000)
         (self.turned, axis) = (turned, [0, sin(tilt), -cos(tilt)])
@@ -456,7 +488,7 @@ final class BlackHole: SKScene, BatteryPaced {
     /// The scene's shader as things stand: the one that can turn the sky once `drifts` is set, and until then the
     /// one that can't, with no word of it.
     private func shader() -> SKShader {
-        SKShader(source: shaderCommon + Self.source(alone: alone, drifts: drifts), uniforms: [
+        SKShader(source: shaderCommon + Self.source(alone: alone, drifts: drifts, view: seen), uniforms: [
             SKUniform(name: "u_rays", texture: Self.rays), SKUniform(name: "u_turns", texture: Self.turns),
             SKUniform(name: "u_heat", texture: Self.heat), SKUniform(name: "u_gas", texture: Self.gas),
             SKUniform(name: "u_catalogue", texture: Self.catalogue), SKUniform(name: "u_galaxy", texture: Self.galaxy), halo,
@@ -468,7 +500,7 @@ final class BlackHole: SKScene, BatteryPaced {
     override func update(_ currentTime: TimeInterval) {
         guard !alone else { return }
         let seconds = frameTime(currentTime, &lastUpdate)
-        turnDisc(by: seconds * Self.speed.value)
+        turnDisc(by: seconds * Self.speed.value * seen.pace)
         if drifts || Self.drift.value > 0 { turnSky(by: seconds * Self.drift.value) }
         beat.floatValue = Float((WallpaperTime.elapsed / 120).truncatingRemainder(dividingBy: 1))
         // The glow is made again when a slider that changes the disc has moved, but no more than seven times a
@@ -510,8 +542,18 @@ final class BlackHole: SKScene, BatteryPaced {
     /// Pushes the Settings sliders into the shader. Size is the field of view: the hole is `size` times as wide.
     @objc private func applySettings() {
         for knob in Self.knobs { knobUniforms[knob.key]?.floatValue = Float(knob.value) }
-        batteryRate = Self.size.value * Self.speed.value <= 1 && Self.drift.value == 0 ? 15 : 20
-        lens.floatValue = Float(tan((field ?? View().field) * .pi / 360) / (field == nil ? Self.size.value : 1))
+        let view = held ?? (Self.view.value > 0.5 ? View.over : View())
+        if view != seen {
+            let tilt = Float(view.tilt * .pi / 180)
+            (seen, axis, haloFor) = (view, [0, sin(tilt), -cos(tilt)], [])
+            aim.vectorFloat4Value = [Float(1 / view.distance), sin(tilt), cos(tilt), Float(1 / view.outer)]
+            peak.vectorFloat2Value = [Float(heat.kelvin), Float(view.deck ? heat.over : heat.exposure)]
+            (children.first as? SKSpriteNode)?.shader = shader()
+            turnSky(by: 0)
+        }
+        batteryRate = seen.deck ? 30 : Self.size.value * Self.speed.value <= 1 && Self.drift.value == 0 ? 15 : 20
+        lens.floatValue = Float(tan(seen.field * .pi / 360) / (held == nil ? Self.size.value : 1))
+        if haloFor.isEmpty, !alone, lastUpdate != nil { makeGlow() }
         // Until the glow is made again for a new Size, the one there is stretched to fit: it follows the disc at once.
         if let made = haloFor.first { haloFit.floatValue = lens.floatValue / made }
     }
@@ -533,6 +575,10 @@ final class BlackHole: SKScene, BatteryPaced {
     private func show(_ whole: BlackHole, across: Int, up: Int) {
         size = CGSize(width: across, height: up)
         (children.first as? SKSpriteNode)?.size = size
+        if seen != whole.seen {
+            seen = whole.seen
+            (children.first as? SKSpriteNode)?.shader = shader()
+        }
         // the whole picture's own shape, which this one's may miss by a pixel
         (extent.vectorFloat2Value, aim.vectorFloat4Value, peak.vectorFloat2Value) = (whole.extent.vectorFloat2Value, whole.aim.vectorFloat4Value, whole.peak.vectorFloat2Value)
         lens.floatValue = whole.lens.floatValue
@@ -551,8 +597,85 @@ final class BlackHole: SKScene, BatteryPaced {
     /// would be without them. (A line that never runs still changed how the rest was compiled, and with it the
     /// last bit of a few pixels.) `drifts` gives the one that can turn the sky, written in the same way and for the
     /// same reason: given the turn as a uniform that was no turn at all, one pixel in six million came out a step off.
-    private static func source(alone: Bool, drifts: Bool) -> String {
+    private static func source(alone: Bool, drifts: Bool, view: View) -> String {
         let (sky, back) = drifts ? ("home", " * u_sky") : ("sky", "")
+        let deck = view.deck, centre = deck ? "vec2(\(view.centre.x), \(view.centre.y))" : "0.5"
+        // What follows is written in over the disc (`View.over`) and is nothing from afar, where the source is to
+        // the letter what it was before there was a second view.
+        //
+        // Far from the hole a ray is hardly bent and its distance has a closed form, to the second order in the
+        // hole's size: within 0.02% of the ray's own for one that passes 3.5 radii out or more and has turned less
+        // than 0.8. The deck takes it there in place of table A's: the table is coarse for rays that pass far out,
+        // and the deck under the camera is seen so close that its steps showed. `near` is how much of it to take.
+        func weak(_ n: String, _ near: String) -> String { deck ? """
+            float weak\(n) = e * sin(turn\(n)) + 0.5 * e2 * (1.0 - cos(turn\(n))) * (1.0 - cos(turn\(n)));
+            u\(n) = mix(u\(n), weak\(n), \(near));
+            """ : "" }
+        // How much of the deck one pixel takes in, for its clouds: `calm` in the log of the distance and `span` in
+        // turns, as `grain` and `wide` are for the streaks, but from the closed form everywhere. Table A's bytes
+        // step, and a slope taken across them is ragged from one 2 × 2 block of pixels to the next: the clouds'
+        // fine detail came and went with it, in dots.
+        // ponytail: near the hole the closed form is tens of percent out, so there the clouds' detail fades a
+        // little early or late. They are at half strength there; take the slopes from the table's own four
+        // entries if it ever shows.
+        let slopes = deck ? """
+            float calm0 = fwidth(log(max(weak0, 1e-4)));
+            float calm1 = fwidth(log(max(weak1, 1e-4)));
+            float span0 = (length(fwidth(on0 * max(u0, 1e-4))) + calm0) / 6.2831853;
+            float span1 = (length(fwidth(on1 * max(u1, 1e-4))) + calm1) / 6.2831853;
+            """ : ""
+        // The deck's clouds where a ray meets it (`n`: before its nearest point, which is the deck out in front of
+        // the camera, or after, the far side): `relief`, what they add to the gas, and `bands`, how much of the
+        // streaks is left under them.
+        //
+        // They are the gas's own noise read finer (some 270 of its cells round the disc where the streaks have
+        // 10) and with a generation's gas carried round as the streaks are. Across, a cloud is a set share of a
+        // turn. Along, it is read by `along`, which out in front stretches a cloud by its distance from the point
+        // under the camera (`foot` from the hole): seen as flat as the deck is, that leaves it as tall on screen
+        // however far off it is, 2.5 times as wide as tall under the camera. Painted flat at one size they were
+        // slivers by mid distance, and it is clouds standing up that make the reference's deck. (`lead` is how
+        // fast `along` runs against the log of the distance. The 4: nothing nearer than 4.9 radii is in view at the
+        // standard size, and without it clouds as far from the hole as the camera is, off to the sides, were
+        // squeezed to nothing.) On the far side they are left as they lie.
+        // ponytail: the stretch is by the distance along a line through the hole, which is the line of sight only
+        // straight ahead: off to the sides clouds are stretched up to a third less than would stand them up.
+        // Read them by the bearing from the camera's foot if the sides ever look flat.
+        //
+        // A cloud is lit from the hole: its relief is the slope of its top toward the hole, with a little of its
+        // height, so the side facing the hole is bright and hot and the far side dark and red. The slope is
+        // taken to a point 0.0013 further out in `along`, or 1.5 pixels where that is more, and counted as if it
+        // had been the first: over the longer step it is gentler, so toward the horizon clouds flatten into
+        // haze and don't glitter. (The gas a step further out has run less far round, by Kepler.)
+        // ponytail: shading, not shadow or parallax: no cloud hides another or shades it. That is what the
+        // reference's volume has over this; it would take a march through the noise, several reads a step.
+        //
+        // The clouds are at half strength at the hole, where they ripple the streaks, and full from 6 radii out
+        // to 22, as the streaks fall to 0.4 of theirs: left whole, the streaks ruled the deck in long stripes.
+        func clouds(_ n: String) -> String { deck ? """
+            float foot = u_view.y / u_view.x;
+            float pitch = 2.5 * u_view.z / (6.2831853 * u_view.y);
+            \(n == "0" ? """
+            float past = (1.0 / u0 - foot) / 4.0;
+            float lead = pitch * (1.0 + 0.25 / (u0 * sqrt(past * past + 1.0)));
+            float along = pitch * (sign(past) * log(abs(past) + sqrt(past * past + 1.0)) - log(u0));
+            """ : """
+            float lead = pitch;
+            float along = -pitch * log(u1);
+            """)
+            float reach = max(0.0013, 1.5 * calm\(n) * lead * fine);
+            vec3 runOn = run * exp(-1.5 * reach / lead);
+            vec3 cellsAcross = 275.0 * (span\(n) + 1.5 * run * calm\(n)) * fine;
+            float cellsAlong = 275.0 * calm\(n) * lead * fine;
+            vec3 here = vec3(billows(texture2D(u_gas, cloudAt(round + run.x + u_seedRound.x, along + u_seedDeep.x, vec2(25.0, 11.0))), max(cellsAcross.x, cellsAlong)),
+                      billows(texture2D(u_gas, cloudAt(round + run.y + u_seedRound.y, along + u_seedDeep.y, vec2(21.0, -17.0))), max(cellsAcross.y, cellsAlong)),
+                      billows(texture2D(u_gas, cloudAt(round + run.z + u_seedRound.z, along + u_seedDeep.z, vec2(27.0, 2.0))), max(cellsAcross.z, cellsAlong)));
+            vec3 beyond = vec3(billows(texture2D(u_gas, cloudAt(round + runOn.x + u_seedRound.x, along + reach + u_seedDeep.x, vec2(25.0, 11.0))), max(cellsAcross.x, cellsAlong)),
+                        billows(texture2D(u_gas, cloudAt(round + runOn.y + u_seedRound.y, along + reach + u_seedDeep.y, vec2(21.0, -17.0))), max(cellsAcross.y, cellsAlong)),
+                        billows(texture2D(u_gas, cloudAt(round + runOn.z + u_seedRound.z, along + reach + u_seedDeep.z, vec2(27.0, 2.0))), max(cellsAcross.z, cellsAlong)));
+            float out = smoothstep(0.7, 2.0, deep);
+            float relief = (1.2 * dot(weight, beyond - here) * 0.0013 / reach + 0.3 * dot(weight, here)) * mix(0.5, 1.0, out);
+            float bands = mix(1.0, 0.4, out);
+            """ : "" }
         // In a sky that drifts, the Milky Way's picture is mended where its two ends meet. They are the same line on
         // the sky and don't quite match (a step of 4 of 255, grey against mauve), which never showed while that
         // line stayed behind the camera; a drifting sky brings it across the screen. So half the difference between
@@ -579,7 +702,53 @@ final class BlackHole: SKScene, BatteryPaced {
             from -= smear * clamp(dot(from, smear) / max(dot(smear, smear), 1e-12), -0.5, 0.5);
             """ : ""
         let (reach, thinned) = drifts ? ("length(from)", " * thin") : ("length(step.x * eastPx + step.y * northPx)", "")
-        return """
+        let deckSource = deck ? """
+    // Where the deck's clouds are read in the gas's noise. `lattice` is two whole numbers that turn and scale the
+    // disc's (round, along) onto the noise: whole, so its repeats still meet round the disc, and another pair for each
+    // generation of clouds, so the noise's square grid lies at another angle in each. (All three read square on,
+    // their grids lay over one another and showed as a tiled floor.)
+    vec2 cloudAt(float round, float along, vec2 lattice) {
+        return (fract(vec2(lattice.x * round + lattice.y * along, lattice.x * along - lattice.y * round)) * vec2(512.0, 512.0) + 0.5) / vec2(513.0, 513.0);
+    }
+
+    // One generation's clouds from the noise's four octaves, as `streaks` is of the streaks: but the fine octaves
+    // count for more, a cloud being lumpy where a streak is smooth, and four parts in ten of each octave is its fold
+    // about its middle, which draws a crease along the valleys between billows.
+    float billows(vec4 n, float cells) {
+        vec4 keep = 1.0 - smoothstep(vec4(0.2), vec4(0.55), cells * vec4(1.0, 2.0, 4.0, 8.0));
+        return dot(mix(n - 0.5, abs(2.0 * n - 1.0) - 0.33, 0.4) * keep, vec4(1.0, 0.85, 0.7, 0.55));
+    }
+
+    // How hot the deck is at a distance: `discHeat`, with two changes to the light before its fourth root is taken.
+    // A tail is added (nothing at the inner edge, 4 parts in 10 of the light at 12 radii and half at 35): a thin
+    // disc's own light is all but gone by 20 radii, and the deck has to be seen at 40. And past 12 radii the whole
+    // falls off by the distance to the 1.5 more, so the deck cools from orange where the streaks end to deep red
+    // under the camera, as the reference's does: at 35 radii it is 0.28 as hot as the hottest ring, 900 K to the
+    // orange's 3,300, which is redder than a screen can show.
+    float deckHeat(float u) {
+        float x = sqrt(2.0 / u);
+        float flux = x - 2.4494897 + 0.8660254 * log((x + 1.7320508) * 0.7174389 / ((x - 1.7320508) * 4.1815405));
+        float own = max(flux, 0.0) * 8726.7 / (x * x * x * x * x * (x * x - 3.0));
+        float tail = 8.0 * pow(3.0 * u, 2.5) * (1.0 - 3.0 * u) * (1.0 - 3.0 * u);
+        return sqrt(sqrt((own + tail) * pow(min(12.0 * u, 1.0), 1.5)));
+    }
+
+    // The deck's light where a ray meets it, as `discLight` is the disc's. The deck is whole, its dark lanes too,
+    // so no sky shows through a valley between clouds; it thins out over the last fifth of its radius, which is
+    // far off in the horizon's haze.
+    vec4 deckLight(vec3 hue, float seen, float gas, float u, float outer) {
+        float there = clamp((1.0 / u - 3.0) / 0.12, 0.0, 1.0) * clamp((1.0 - outer / u) / 0.2, 0.0, 1.0);
+        float glow = seen * seen;
+        return vec4(hue * (glow * glow * there), there);
+    }
+
+    """ : ""
+        // Over the disc the clouds join the streaks in the gas (the Streaks slider is both), and a fifth of the
+        // Doppler shift shows at Beaming 1: at all of it the deck burns out to the left of the hole and is lost to
+        // the right, and the reference's ring is as bright all the way round.
+        let (heatOf, lightOf) = deck ? ("deckHeat", "deckLight") : ("discHeat", "discLight")
+        let (banded, beamed) = deck ? (" * bands + relief * u_streaks", " * 0.2") : ("", "")
+        return deckSource + """
     // Where table A keeps a ray's distance: its e across, how far it has turned up (see Bending in BlackHole.swift).
     vec2 raysAt(float e2, float turn) {
         float furthest = (1.0 + e2) / (1.0 / 3.0 + 2.0 * e2 * sqrt(e2));
@@ -650,7 +819,7 @@ final class BlackHole: SKScene, BatteryPaced {
         // The pixel's ray in the camera's frame (right, up, toward the hole), as a direction y round the hole on
         // screen and the sine of its angle off the hole. u_view: one over the camera's distance, the sine and
         // cosine of the tilt, one over the disc's outer edge.
-        vec2 q = (v_tex_coord - 0.5) * vec2(2.0, 2.0 * u_size.y / u_size.x) * u_lens;
+        vec2 q = (v_tex_coord - \(centre)) * vec2(2.0, 2.0 * u_size.y / u_size.x) * u_lens;
         float off2 = dot(q, q);
         vec2 y = q / max(sqrt(off2), 1e-6);
         float uc = u_view.x;
@@ -696,11 +865,13 @@ final class BlackHole: SKScene, BatteryPaced {
         // ponytail: the light is taken to cross the disc in no time; the delay would only warp the streaks a little.
         float turn0 = toCamera + cut;
         float u0 = inverseRadius(texture2D(u_rays, raysAt(e2, turn0)));
+        \(weak("0", "max(1.0 - smoothstep(0.55, 0.85, turn0), 1.0 - smoothstep(0.0025, 0.0051, e2))"))
         bool hit0 = turn0 < furthest && (!escapes || turn0 < toNearest) && u0 <= 1.0 / 3.0 && u0 >= u_view.w;
         float left = 2.0 * toNearest - toCamera - cut;
         float turn1 = mod(left, 3.1415927);
         float halfTurns = floor(left / 3.1415927);
         float u1 = inverseRadius(texture2D(u_rays, raysAt(e2, turn1)));
+        \(weak("1", "1.0 - smoothstep(0.0025, 0.0051, e2)"))
         bool hit1 = escapes && left > 0.0 && turn1 < toNearest && turn1 < furthest && u1 <= 1.0 / 3.0 && u1 >= u_view.w;
 
         // Where it leaves for the sky, if it escapes.
@@ -721,6 +892,7 @@ final class BlackHole: SKScene, BatteryPaced {
         float grain1 = fwidth(deep1);
         float wide0 = length(fwidth(on0)) * u0 / 6.2831853;
         float wide1 = length(fwidth(on1)) * u1 / 6.2831853;
+        \(slopes)
         // The sky where the ray leaves for, as longitude and latitude in the scene's frame, and the Milky Way there.
         // (Read for every pixel: a texture with smaller copies of itself can't be read inside a branch either.)
         // (When the sky drifts, `home` is that direction in the frame the sky is kept in: the camera's, turned
@@ -765,21 +937,23 @@ final class BlackHole: SKScene, BatteryPaced {
                 float pattern = dot(weight, vec3(streaks(texture2D(u_gas, gasAt(round + run.x + u_seedRound.x, deep + u_seedDeep.x)), max(cells.x, grain1 * 9.6 * fine)),
                                                  streaks(texture2D(u_gas, gasAt(round + run.y + u_seedRound.y, deep + u_seedDeep.y)), max(cells.y, grain1 * 9.6 * fine)),
                                                  streaks(texture2D(u_gas, gasAt(round + run.z + u_seedRound.z, deep + u_seedDeep.z)), max(cells.z, grain1 * 9.6 * fine))));
-                float gas = smoothstep(0.0, 1.0, 0.5 + pattern * 2.1 * u_streaks);
-                float seen = pow(sqrt(1.0 - 1.5 * u1) / (1.0 - sqrt(0.5 * u1 * u1 * u1) * lean / e), u_beaming) * discHeat(u1) * streakHeat(gas);
-                light = discLight(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, gas, u1, u_view.w);
+                \(clouds("1"))
+                float gas = smoothstep(0.0, 1.0, 0.5 + pattern * 2.1 * u_streaks\(banded));
+                float seen = pow(sqrt(1.0 - 1.5 * u1) / (1.0 - sqrt(0.5 * u1 * u1 * u1) * lean / e), u_beaming\(beamed)) * \(heatOf)(u1) * streakHeat(gas);
+                light = \(lightOf)(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, gas, u1, u_view.w);
             }
             // At the shadow's edge the images of the disc pile up thinner than pixels. Drawn one by one they come out
             // as stray dots, so there they give way to what they average to: a quarter of every half-turn is lit,
             // and it comes to 0.14 of the disc's light at 5 radii. That is the hairline round the shadow.
-            // ponytail: 0.14 was worked out for a disc from 3 to 11 radii; a view with another outer edge needs its own.
+            // ponytail: 0.14 was worked out for the disc from afar, 3 to 11 radii. Over the disc it is taken as it
+            // is, of a deck with more light further out; work it out for 200 radii if the hairline looks faint there.
             // `piled` is how much of the pixel lies where they do, its outer edge drawn as smooth as the shadow's:
             // `crowding` falls as one over the distance from the edge, so it passes 1 at `edge` times `crowding`
             // pixels out (about one, at every size). Inside the shadow's edge it is all hairline, by `outside`.
             float piled = escapes ? clamp(0.5 + edge * (crowding - 1.0), 0.0, 1.0) : 1.0;
             if (outside > 0.0 && piled > 0.0) {
-                float seen = pow(0.83666 / (1.0 - 0.063246 * lean / e), u_beaming) * 0.998 * streakHeat(0.5);
-                light = mix(light, vec4(0.14 * discLight(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, 0.5, 0.2, u_view.w).rgb, 0.2), piled);
+                float seen = pow(0.83666 / (1.0 - 0.063246 * lean / e), u_beaming\(beamed)) * 0.998 * streakHeat(0.5);
+                light = mix(light, vec4(0.14 * \(lightOf)(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, 0.5, 0.2, u_view.w).rgb, 0.2), piled);
             }
             light.rgb *= outside;
             if (hit0) {
@@ -792,9 +966,10 @@ final class BlackHole: SKScene, BatteryPaced {
                 float pattern = dot(weight, vec3(streaks(texture2D(u_gas, gasAt(round + run.x + u_seedRound.x, deep + u_seedDeep.x)), max(cells.x, grain0 * 9.6 * fine)),
                                                  streaks(texture2D(u_gas, gasAt(round + run.y + u_seedRound.y, deep + u_seedDeep.y)), max(cells.y, grain0 * 9.6 * fine)),
                                                  streaks(texture2D(u_gas, gasAt(round + run.z + u_seedRound.z, deep + u_seedDeep.z)), max(cells.z, grain0 * 9.6 * fine))));
-                float gas = smoothstep(0.0, 1.0, 0.5 + pattern * 2.1 * u_streaks);
-                float seen = pow(sqrt(1.0 - 1.5 * u0) / (1.0 - sqrt(0.5 * u0 * u0 * u0) * lean / e), u_beaming) * discHeat(u0) * streakHeat(gas);
-                vec4 front = discLight(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, gas, u0, u_view.w);
+                \(clouds("0"))
+                float gas = smoothstep(0.0, 1.0, 0.5 + pattern * 2.1 * u_streaks\(banded));
+                float seen = pow(sqrt(1.0 - 1.5 * u0) / (1.0 - sqrt(0.5 * u0 * u0 * u0) * lean / e), u_beaming\(beamed)) * \(heatOf)(u0) * streakHeat(gas);
+                vec4 front = \(lightOf)(texture2D(u_heat, heatAt(seen * u_peak.x)).rgb, seen, gas, u0, u_view.w);
                 light = vec4(front.rgb + (1.0 - front.a) * light.rgb, 1.0 - (1.0 - front.a) * (1.0 - light.a));
             }
 
@@ -862,7 +1037,7 @@ final class BlackHole: SKScene, BatteryPaced {
             // and keeps it as cube roots). It is light, so it is added as light: the picture's values to the 2.2.
             float shines = step(0.0005, most);
             if (u_glow > 0.0) {
-                vec3 halo = texture2D(u_halo, (v_tex_coord - 0.5) * u_haloFit + 0.5).rgb;
+                vec3 halo = texture2D(u_halo, (v_tex_coord - \(centre)) * u_haloFit + \(centre)).rgb;
                 vec3 spread = 0.45 * u_glow * halo * halo * halo;
                 col = pow(pow(col, vec3(2.2)) + spread, vec3(1.0 / 2.2));
                 shines = max(shines, step(5e-6, max(spread.r, max(spread.g, spread.b))));

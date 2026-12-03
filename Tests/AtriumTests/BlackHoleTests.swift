@@ -299,6 +299,38 @@ func blackBodyKeepsToTheLocus(kelvin: Double, x: Double, y: Double) {
     #expect(rate(size: 1, speed: 1, drift: 4) == 20)
 }
 
+/// Over the disc (`BlackHole.View.over`), with the sky off. Picked in Settings, it changes a scene that is already up
+/// to the picture one built with it shows. The hole is where the view puts it, up and to the left: its shadow is
+/// dark just above there (the deck's horizon runs through the hole itself), and the shadow from afar, just above the
+/// picture's middle and dark but for its glow, is lit. The deck fills the picture's foot: lit in every
+/// pixel of the bottom row, and darker and redder there, under the camera, than just below the hole. And on battery
+/// it runs at 30.
+@MainActor @Test func blackHoleOverTheDisc() throws {
+    let defaults = UserDefaults.standard, held = ["blackhole.stars", "blackhole.milkyway", BlackHole.speed.key]
+    for key in held { defaults.set(0, forKey: key) }
+    defer { for key in held + [BlackHole.view.key] { defaults.removeObject(forKey: key) } }
+    let (w, h) = (756, 492), over = BlackHole.View.over
+    func scene() -> BlackHole { BlackHole(size: CGSize(width: w / 2, height: h / 2), start: (time: 20, generation: 7)) }
+    let first = scene(), afar = try drawn(first, w, h)
+    #expect(first.batteryRate == 15)
+    defaults.set(1, forKey: BlackHole.view.key)
+    let picked = try drawn(first, w, h), built = try drawn(scene(), w, h)
+    #expect(first.batteryRate == 30)
+    let apart = zip(picked, built).map { abs(Int($0.x) - Int($1.x)) }.max() ?? 0
+    #expect(apart <= 1, "picked in Settings, a pixel is \(apart) of 255 from the view as built")
+
+    let (across, down) = (Int(over.centre.x * Double(w)), Int((1 - over.centre.y) * Double(h)))
+    let middle = (h / 2 - 24) * w + w / 2, shadow = (down - 30) * w + across
+    #expect(afar[middle].x < 30 && built[middle].x > 60, "the middle: \(afar[middle]) from afar, \(built[middle]) over the disc")
+    #expect(built[shadow].x < 16, "the shadow isn't over the view's centre: \(built[shadow])")
+    #expect((0..<w).allSatisfy { built[(h - 1) * w + $0].x > 12 }, "the deck doesn't fill the bottom row")
+    func average(rows: Range<Int>) -> SIMD3<Double> {
+        rows.reduce(SIMD3<Double>.zero) { sum, row in (0..<w).reduce(sum) { $0 + SIMD3<Double>(built[row * w + $1]) } } / Double(rows.count * w)
+    }
+    let foot = average(rows: h - 20..<h), ahead = average(rows: down + 30..<down + 40)
+    #expect(foot.x < 0.8 * ahead.x && foot.y / foot.x < 0.75 * ahead.y / ahead.x, "under the camera \(foot), below the hole \(ahead)")
+}
+
 /// For looking at the Black Hole moving: `BLACKHOLE_STRIPS=<dir> swift test --filter blackHoleMoves` (with
 /// `BLACKHOLE_DEFAULTS="blackhole.size=3,…"` for Settings values, as the still below takes them) steps one scene
 /// frame by frame (not in real time) and saves, for 15 and 30 frames a second, eight frames in a row of three places
