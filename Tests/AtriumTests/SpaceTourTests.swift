@@ -1,6 +1,5 @@
 import Metal
 import SpriteKit
-import Synchronization
 import Testing
 @testable import Atrium
 
@@ -71,27 +70,79 @@ import Testing
     #expect(!small.covers && small.tight == 0.75 && abs(small.tight / small.wide - 1.25) < 1e-9)
 }
 
-/// A change of Framing (as of Zoom, Views from the surface or Show) moves the tour on within seconds to a view made
-/// with it, not at the end of the minute.
-@MainActor @Test func spaceTourTakesASettingAtOnce() async throws {
+/// A change of Framing (as of Zoom, Views from the surface or Show) has the tour choose a view made with it half a
+/// second later, to dissolve to as soon as it is cut, where it would have waited for the view after next. (No waiting
+/// for the cut here: a test that waits lets its settings into whichever test runs meanwhile.)
+@MainActor @Test func spaceTourTakesASettingAtOnce() throws {
     let defaults = UserDefaults.standard
-    defer { ["solar.photo", "solar.framing", "solar.factsSeen"].forEach(defaults.removeObject) }
-    defaults.set("solar-pluto-true.heic", forKey: "solar.photo")
+    defer { ["solar.framing", "solar.seen", "solar.recent", "deep.seen", "deep.recent", "solar.factsSeen", "deep.factsSeen"].forEach(defaults.removeObject) }
     let scene = try #require(spaceTour(size: CGSize(width: 1512, height: 982)) as? PhotoTour)
     let renderer = SKRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
     renderer.scene = scene
-    let moved = Mutex(false)
-    let token = NotificationCenter.default.addObserver(forName: .pictureChanged, object: scene, queue: nil) { _ in moved.withLock { $0 = true } }
-    defer { NotificationCenter.default.removeObserver(token) }
     let clock = ProcessInfo.processInfo.systemUptime + 1 // after SKRenderer's own first update, as in the render test
     var frame = 0
     func run(_ seconds: Double) {
         for _ in 0..<Int(seconds * 30) { frame += 1; renderer.update(atTime: clock + Double(frame) / 30) }
     }
+    func chosen() -> [String] { ["solar.recent", "deep.recent"].flatMap { defaults.stringArray(forKey: $0) ?? [] } }
     run(2)
+    let before = chosen() // the first view only: the next isn't chosen until six seconds in
     defaults.set(1.0, forKey: "solar.framing")
-    run(1) // half a second after the change the next view is asked for,
-    try await Task.sleep(for: .seconds(2)) // cut in the background,
-    run(8) // and dissolved to, which takes six seconds
-    #expect(moved.withLock { $0 })
+    run(0.3)
+    #expect(chosen() == before) // not yet: a slider is still being dragged
+    run(0.7)
+    #expect(chosen() != before)
+}
+
+/// The photo tables say how big each photo is, which the tour chooses by before a photo is opened: each matches its
+/// file (prep.py writes them; a photo swapped by hand would leave one stale).
+@Test func spaceTourTablesHaveEachPhotosSize() throws {
+    for view in Tour.solarSystem.views + Tour.deepSpace.views where view.kind != .live {
+        let source = try #require(CGImageSourceCreateWithURL(resource(view.file) as CFURL, nil), "\(view.file)")
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(view.pixels == [properties[kCGImagePropertyPixelWidth] as? Double ?? 0, properties[kCGImagePropertyPixelHeight] as? Double ?? 0], "\(view.file)")
+    }
+}
+
+/// On a tour of many worlds the Sun and the Moon are live at every other visit, with their photos in turn between;
+/// held on one of them, its live view takes one turn among its photos.
+@MainActor @Test func spaceTourShowsTheLiveSunEveryOtherVisit() {
+    let tour = Tour.solarSystem
+    for body in ["The Sun", "The Moon"] {
+        let own = tour.views.filter { $0.body == body }, photos = own.filter { $0.kind != .live }
+        let touring = tour.playlist(own, touring: true, on: Tour.Screen())
+        #expect(touring.count == 2 * photos.count && touring.indices.allSatisfy { (touring[$0].kind == .live) == ($0 % 2 == 0) }, "\(body)")
+        #expect(Set(touring.map(\.file)) == Set(own.map(\.file)))
+        #expect(tour.playlist(own, touring: false, on: Tour.Screen()).map(\.file) == own.map(\.file))
+    }
+}
+
+/// A view that can't take a third of the screen comes up a third as often: among its world's other views it has one
+/// turn to their three, and a world with nothing else (Umbriel) is a third as likely to be next as one with a single
+/// big view. The live Sun and Moon come up several times as often as their one turn in 7 and in 25 gave them.
+@MainActor @Test func spaceTourShowsSmallViewsLess() throws {
+    let defaults = UserDefaults.standard, tour = Tour.solarSystem, screen = Tour.Screen() // a 14-inch MacBook Pro
+    defer { ["solar.tour", "solar.seen", "solar.recent"].forEach(defaults.removeObject) }
+    func views(_ body: String) -> [Tour.View] { tour.views.filter { $0.body == body } }
+    let titan = views("Titan"), turns = tour.playlist(titan, touring: true, on: screen)
+    #expect(titan.contains { Tour.small($0, on: screen) } && titan.contains { !Tour.small($0, on: screen) })
+    for view in titan { #expect(turns.filter { $0.file == view.file }.count == (Tour.small(view, on: screen) ? 1 : 3), "\(view.file)") }
+    let umbriel = views("Umbriel")
+    #expect(umbriel.count == 1 && Tour.small(umbriel[0], on: screen) && tour.playlist(umbriel, touring: true, on: screen).map(\.file) == umbriel.map(\.file))
+    #expect(!Tour.small(umbriel[0], on: Tour.Screen(size: [400, 260], pixelScale: 1))) // it is small only on a screen it can't fill a third of
+    #expect([views("Umbriel"), views("Phobos"), views("Saturn")].map { Tour.weight($0, on: screen) } == [1, 6, 9])
+
+    defaults.set(1.0, forKey: "solar.tour")
+    var last: Tour.View?, live = 0
+    for _ in 0..<3000 {
+        last = Tour.next(after: last, on: screen)
+        if last?.kind == .live { live += 1 }
+    }
+    #expect(live > 45, "\(live) live views in 3000") // about 87, where it was about 15
+}
+
+/// A small view stays half as long, and never less than two dissolves.
+@Test func spaceTourKeepsASmallViewHalfAsLong() {
+    #expect(PhotoTour.stay(60, small: false) == 60 && PhotoTour.stay(60, small: true) == 30)
+    #expect(PhotoTour.stay(20, small: true) == 12)
 }

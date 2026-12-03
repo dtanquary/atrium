@@ -4,7 +4,7 @@ object the tour moves between; `group` is what Settings → Show holds it on. Ea
 shows them, best first. Real photos only: no artist's impressions, simulations or catalogue maps."""
 
 HEADER = """# Space Tour's deep-space views, cut by docs/solar-system/prep.py (TOUR=deep) from these originals. Public domain, CC BY or
-# CC BY-SA; CC BY and CC BY-SA require this attribution. file\tbody\tcredit\tlicence\tsource\tcaption\tkind\tfocus x,y[,zoom]\tgroup
+# CC BY-SA; CC BY and CC BY-SA require this attribution. file\tbody\tcredit\tlicence\tsource\tcaption\tkind\tfocus x,y[,zoom]\tgroup, if not the body\twidth x height in pixels
 """
 
 HUBBLE = 'CC BY 4.0'
@@ -264,7 +264,7 @@ PHOTOS += [
           'https://perimeterinstitute.ca/news/m87-one-year-later-proof-persistent-black-hole-shadow',
           'A year later, from 2018 data · Event Horizon Telescope, 2024 · radio', keepblack=None, box=None, margin=0.5, feather=0.08),
     whole('m87-polarised-2017', R + 'm87-eht-polarised-2017.png', 'M87*', 'Black holes', 'EHT Collaboration', HUBBLE,
-          'https://www.cfa.harvard.edu/news/new-eht-images-reveal-unexpected-polarization-flips-m87',
+          'https://www.eso.org/public/images/eso2105a/',  # the 2017 picture's own release, which states its licence (the file is the CfA page's)
           'In polarized light, 2017 · Event Horizon Telescope · radio', keepblack=None, box=None, margin=0.5),
     whole('m87-polarised-2018', R + 'm87-eht-polarised-2018.png', 'M87*', 'Black holes', 'EHT Collaboration', HUBBLE,
           'https://www.cfa.harvard.edu/news/new-eht-images-reveal-unexpected-polarization-flips-m87',

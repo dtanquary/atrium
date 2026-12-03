@@ -10,11 +10,13 @@ struct Tour: Sendable {
     /// Show holds it on (the same world; a kind of object). A `disc` is a whole world on black, shown whole and never
     /// larger than its pixels allow; a `closeup` always fills the screen; a `surface` view is a close-up from the ground,
     /// which a switch can leave out; `live` is `TheSun` or `TheMoon`. `focus` is where the zoom heads, as fractions of
-    /// the photo's width and height from its top left; `zoom` is how far, or 0 for the Zoom setting.
+    /// the photo's width and height from its top left; `zoom` is how far, or 0 for the Zoom setting. `pixels` is the
+    /// photo's width and height as the table has them, to choose by before it is opened (zero for a live view).
     struct View: Sendable {
         enum Kind: String, Sendable { case disc, closeup, surface, live }
         let file: String, body: String, group: String, caption: String, kind: Kind
         let focus: SIMD2<Double>, zoom: Double
+        var pixels = SIMD2<Double>()
     }
 
     static let solarSystem = Tour(prefix: "solar", show: "solar.body")
@@ -79,8 +81,10 @@ struct Tour: Sendable {
         views = rows("\(prefix)-photos.tsv").compactMap { f in
             guard f.count >= 8, let kind = View.Kind(rawValue: f[6]) else { return nil }
             let n = f[7].split(separator: ",").compactMap { Double($0) }
+            let across = f.count > 9 ? f[9].split(separator: "x").compactMap { Double($0) } : []
             return View(file: f[0], body: f[1], group: f.count > 8 && !f[8].isEmpty ? f[8] : f[1], caption: f[5], kind: kind,
-                        focus: n.count >= 2 ? [n[0], n[1]] : [0.5, 0.5], zoom: n.count >= 3 ? n[2] : 0)
+                        focus: n.count >= 2 ? [n[0], n[1]] : [0.5, 0.5], zoom: n.count >= 3 ? n[2] : 0,
+                        pixels: across.count == 2 ? [across[0], across[1]] : .zero)
         }
         bodies = unique(views.map(\.body))
         groups = unique(views.map(\.group))
@@ -112,37 +116,75 @@ struct Tour: Sendable {
         return (false, tight / z, tight)
     }
 
-    /// The tour's next view: from the set Show is at, or with Everything, the Solar System's or deep space's at even
-    /// odds, so neither drowns out the other. `<prefix>.photo` pins one photo by file name, for trying one out.
-    static func next(after last: View?) -> View? {
+    /// Whether a view is small on `screen`: a photo that can't cover it and, shown whole at its largest, takes under a
+    /// third of it (Voyager's Umbriel, Huygens on Titan: sixteen views on a 14-inch MacBook Pro, more on a bigger
+    /// display). Small views come up a third as often and stay half as long.
+    static func small(_ view: View, on screen: Screen) -> Bool {
+        guard view.kind != .live, view.pixels.x > 0 else { return false }
+        let fit = fit(view, pixels: view.pixels, on: screen, zoom: zoom.value, fill: framing.value < 0.5)
+        return !fit.covers && view.pixels.x * view.pixels.y * fit.tight * fit.tight < screen.size.x * screen.size.y / 3
+    }
+
+    /// The tour's next view for a scene on `screen`: from the set Show is at, or with Everything, the Solar System's
+    /// or deep space's at even odds, so neither drowns out the other. `<prefix>.photo` pins one photo by file name,
+    /// for trying one out.
+    static func next(after last: View?, on screen: Screen = Screen()) -> View? {
         let both = [solarSystem, deepSpace]
         if let pinned = both.lazy.compactMap({ tour in UserDefaults.standard.string(forKey: tour.prefix + ".photo").flatMap { file in
             tour.views.first { $0.file == file } } }).first { return pinned }
-        return [both, [solarSystem], [deepSpace]][Int(which.value)].randomElement()?.pickNext(after: last)
+        return [both, [solarSystem], [deepSpace]][Int(which.value)].randomElement()?.pickNext(after: last, on: screen)
     }
 
-    /// The next body and which of its views: one in the group held in Settings, or else one not seen lately, likelier
-    /// the more views it has (up to three times); then that body's next view, in the order of the table, remembered
-    /// across launches.
-    func pickNext(after last: View?) -> View? {
-        let defaults = UserDefaults.standard
+    /// The views Settings allow now, and the bodies the tour moves between: those of the group it is held on, or all.
+    private func allowed() -> (views: [View], bodies: [String]) {
         var usable = Tour.surface.value > 0.5 ? views : views.filter { $0.kind != .surface }
         let held = held
         // Held on a world seen only from the ground (Eros, Dimorphos), the switch gives way rather than show nothing.
         if groups.contains(held), !usable.contains(where: { $0.group == held }) { usable = views }
-        let candidates = groups.contains(held) ? unique(usable.filter { $0.group == held }.map(\.body)) : unique(usable.map(\.body))
-        let recent = defaults.stringArray(forKey: prefix + ".recent") ?? []
+        return (usable, unique((groups.contains(held) ? usable.filter { $0.group == held } : usable).map(\.body)))
+    }
+
+    /// A body's views in the order its visits show them: its photos in the table's order, three times round, with
+    /// each small one (`small`) in only one of the three, unless all of them are small. On a tour of several bodies
+    /// (`touring`), one with a live view shows it every other visit: at one visit in seven the live Sun came up once
+    /// in 260 views of the Solar System, and the live Moon once in 900. Held on one body, the live view takes one turn.
+    func playlist(_ own: [View], touring: Bool, on screen: Screen) -> [View] {
+        let photos = own.filter { $0.kind != .live }, small = photos.filter { Tour.small($0, on: screen) }.map(\.file)
+        let turns = small.isEmpty || small.count == photos.count ? photos
+            : (0..<3).flatMap { round in photos.filter { small.firstIndex(of: $0.file).map { $0 % 3 == round } ?? true } }
+        guard let live = own.first(where: { $0.kind == .live }) else { return turns }
+        return touring && !turns.isEmpty ? turns.flatMap { [live, $0] } : [live] + turns
+    }
+
+    /// The next body and which of its views: one in the group held in Settings, or else one not seen lately, likelier
+    /// the more views it has (up to three times, a small view counting for a third of one); then that body's next
+    /// view (`visit`).
+    func pickNext(after last: View?, on screen: Screen = Screen()) -> View? {
+        let (usable, candidates) = allowed()
+        let recent = UserDefaults.standard.stringArray(forKey: prefix + ".recent") ?? []
         // Two live views never meet: both show through, so their dissolve would be a double exposure.
         let live = Set(views.filter { $0.kind == .live }.map(\.body))
         let fresh = candidates.filter { !recent.suffix(candidates.count / 2).contains($0) && $0 != last?.body && !(last?.kind == .live && live.contains($0)) }
-        let weighted = (fresh.isEmpty ? candidates : fresh).flatMap { b in Array(repeating: b, count: min(usable.filter { $0.body == b }.count, 3)) }
-        guard let body = weighted.randomElement() else { return nil }
-        let own = usable.filter { $0.body == body }
+        let weighted = (fresh.isEmpty ? candidates : fresh).flatMap { body in
+            Array(repeating: body, count: Tour.weight(usable.filter { $0.body == body }, on: screen))
+        }
+        return weighted.randomElement().flatMap { visit($0, of: usable, touring: candidates.count > 1, after: last, on: screen) }
+    }
+
+    /// How likely a body with these views is to be next, in thirds of a view: three for each, one for a small one, and
+    /// nine at the most.
+    static func weight(_ own: [View], on screen: Screen) -> Int { min(own.reduce(0) { $0 + (small($1, on: screen) ? 1 : 3) }, 9) }
+
+    /// A body's next view, in the order of its `playlist`, remembered across launches.
+    private func visit(_ body: String, of usable: [View], touring: Bool, after last: View?, on screen: Screen) -> View? {
+        let defaults = UserDefaults.standard, own = playlist(usable.filter { $0.body == body }, touring: touring, on: screen)
+        guard !own.isEmpty else { return nil }
         var seen = defaults.dictionary(forKey: prefix + ".seen") as? [String: Int] ?? [:]
         var index = seen[body, default: 0] % own.count
         if own.count > 1, own[index].file == last?.file { index = (index + 1) % own.count }
         seen[body] = index + 1
         defaults.setIfChanged(seen, forKey: prefix + ".seen")
+        let recent = defaults.stringArray(forKey: prefix + ".recent") ?? []
         defaults.setIfChanged(Array((recent.filter { $0 != body } + [body]).suffix(bodies.count / 2)), forKey: prefix + ".recent")
         return own[index]
     }
@@ -196,6 +238,8 @@ final class PhotoTour: SKScene, BatteryPaced {
         var feather = 0.0
         /// What Soften bright photos dims it by (`glare`).
         var gain = 1.0
+        /// Whether it takes under a third of the screen (`Tour.small`), and so stays half as long.
+        var small = false
         var scene: SKScene?
         /// When it began to show, in scene seconds; nil while it waits its turn.
         var start: Double?
@@ -205,13 +249,13 @@ final class PhotoTour: SKScene, BatteryPaced {
             view = cut.view
             texture = SKTexture(cgImage: cut.image)
             region = cut.region
-            (from, to, feather, gain) = (cut.from, cut.to, cut.feather, cut.gain)
+            (from, to, feather, gain, small) = (cut.from, cut.to, cut.feather, cut.gain, cut.small)
         }
     }
 
     /// A photo planned and cut in the background, ready for `Shown`.
     private struct Cut: @unchecked Sendable { // ponytail: CGImage is immutable, so safe to hand across
-        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double
+        let view: View, image: CGImage, region: CGRect, from: SIMD3<Double>, to: SIMD3<Double>, feather: Double, gain: Double, small: Bool
     }
 
     // SpriteKit leaves a texture uniform undeclared while it's nil, so both start black.
@@ -261,7 +305,10 @@ final class PhotoTour: SKScene, BatteryPaced {
     private lazy var pixelScale = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
     private var screen: Tour.Screen { Tour.Screen(size: SIMD2(Double(size.width), Double(size.height)), pixelScale: pixelScale) }
 
-    private var seconds: Double { max(Tour.seconds.value, Self.fade * 2) }
+    /// How long a view stays before the next dissolves in: Each view for, half that for a small one, and never less
+    /// than two dissolves.
+    nonisolated static func stay(_ seconds: Double, small: Bool) -> Double { max(seconds * (small ? 0.5 : 1), fade * 2) }
+    private func stay(_ shown: Shown) -> Double { Self.stay(Tour.seconds.value, small: shown.small) }
     /// Holds the motion at this point, 0 to 1, for snapshots of a photo's start or end (`solar.at`).
     private let still: Double?
 
@@ -288,7 +335,7 @@ final class PhotoTour: SKScene, BatteryPaced {
         NotificationCenter.default.addObserver(self, selector: #selector(applyKnobs), name: UserDefaults.didChangeNotification, object: nil)
 
         // The first view straight away, so the wallpaper never opens on black, then the next in the background.
-        guard let first = Tour.next(after: nil) else { return }
+        guard let first = Tour.next(after: nil, on: screen) else { return }
         var shown = Shown(view: first)
         let fills = Tour.framing.value < 0.5
         if first.kind == .live { shown.scene = liveScene(first) } else if let cut = Self.cut(first, on: screen, zoom: Tour.zoom.value, fill: fills) { shown = Shown(cut) }
@@ -296,7 +343,7 @@ final class PhotoTour: SKScene, BatteryPaced {
         show(shown, in: 0)
         current = shown
         showCaption(first)
-        if let still { time = still * (seconds + Self.fade) }
+        if let still { time = still * (stay(shown) + Self.fade) }
     }
 
     override func didMove(to view: SKView) {
@@ -329,7 +376,7 @@ final class PhotoTour: SKScene, BatteryPaced {
         if next == nil, !loading, due ?? (time - began > Self.fade) { load() }
         guard var next else { return }
         if next.start == nil {
-            guard due ?? (time - began >= seconds) else { return }
+            guard due ?? (time - began >= stay(current)) else { return }
             rush = nil
             next.start = time
             next.scene?.isHidden = false
@@ -372,7 +419,7 @@ final class PhotoTour: SKScene, BatteryPaced {
 
     /// Picks the next view and cuts its photo in the background, or builds its live scene, hidden until its turn.
     private func load() {
-        guard let view = Tour.next(after: current?.view) else { return }
+        guard let view = Tour.next(after: current?.view, on: screen) else { return }
         if view.kind == .live {
             var shown = Shown(view: view)
             shown.scene = current?.view.file == view.file ? current?.scene : liveScene(view)
@@ -420,7 +467,7 @@ final class PhotoTour: SKScene, BatteryPaced {
     /// and its dissolve out.
     private func place(_ shown: Shown, in slot: Int) {
         guard let texture = shown.texture else { return }
-        let u = min(max((time - (shown.start ?? time)) / (seconds + Self.fade), 0), 1)
+        let u = min(max((time - (shown.start ?? time)) / (stay(shown) + Self.fade), 0), 1)
         let centre = shown.from.xy + (shown.to.xy - shown.from.xy) * u
         let k = shown.from.z * pow(shown.to.z / shown.from.z, u) // points per photo pixel
         let s = Double(texture.size().width) / shown.region.width // texels per photo pixel
@@ -581,7 +628,8 @@ final class PhotoTour: SKScene, BatteryPaced {
         context.draw(part, in: CGRect(x: 0, y: 0, width: tw, height: th))
         guard let cutImage = context.makeImage() else { return nil }
         return Cut(view: view, image: cutImage, region: CGRect(x: region.minX, y: region.minY, width: Double(tw) / s, height: Double(th) / s),
-                   from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage))
+                   from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage),
+                   small: !covers && w * h * tight * tight < sw * sh / 3)
     }
 
     /// What to dim a photo by so the brightest don't glare: 1 up to a mean level of 110 of 255 (as most are), then

@@ -3,7 +3,7 @@ kind: disc (a whole world on black), closeup (fills the screen), live (TheSun or
 focus: where the zoom heads, as fractions of the cut photo from its top left; zoom overrides the Zoom setting."""
 
 HEADER = """# Solar System's views, cut by prep.py from these originals. Public domain, CC BY or CC BY-SA; CC BY and CC BY-SA
-# require this attribution. file\tbody\tcredit\tlicence\tsource\tcaption\tkind\tfocus x,y[,zoom]
+# require this attribution. file\tbody\tcredit\tlicence\tsource\tcaption\tkind\tfocus x,y[,zoom]\tgroup, if not the body\twidth x height in pixels
 """
 
 PHOTOS = [
