@@ -19,32 +19,24 @@ import CanopyBake
     #expect(january.out == 0)
 }
 
-/// Settings' moment, on a November evening at 42°N: the real one unset; a time held, on the clock of a day of the
-/// season held (July for summer, January south of the equator, with the trees as that season has them); and by Light
+/// Settings' moment, on a November evening at 42°N: the real one unset; a time held, on today's clock; and by Light
 /// and Dark Mode the Sun's own hours: well up for the day, about 6° down for the dusk, 18° or more for the night.
 @Test func canopySettingsPickTheMoment() {
     let calendar = Calendar.current, now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 19, minute: 30))!
     let (latitude, longitude) = (42.0, Double(TimeZone.current.secondsFromGMT(for: now)) / 240) // where the clock is the Sun's
-    func moment(_ time: Int, season: Int = 0, dark: Bool = false, latitude: Double = latitude) -> Date {
-        Canopy.moment(time: time, holdHour: 15, season: season, dark: dark, latitude: latitude, longitude: longitude, now: now)
+    func moment(_ time: Int, dark: Bool = false) -> Date {
+        Canopy.moment(time: time, holdHour: 15, dark: dark, latitude: latitude, longitude: longitude, now: now)
     }
     func sun(_ date: Date) -> Double {
         let jd = Sky.julianDate(date)
         return normalize(Sky.horizonMatrix(jd: jd, latitude: latitude, longitude: longitude) * Sky.sun(jd)).z
     }
     #expect(abs(moment(0).timeIntervalSince(now)) < 1)
-    let held = calendar.dateComponents([.month, .day, .hour], from: moment(3, season: 2))
-    #expect(held.month == 7 && held.day == 15 && held.hour == 15)
-    #expect(calendar.component(.month, from: moment(3, season: 2, latitude: -35)) == 1)
-    let seasons = (1...4).map { CanopySeason(date: moment(3, season: $0), latitude: latitude) }
-    #expect(seasons[0].out > 0.7 && seasons[0].pale > 0.5)
-    #expect(seasons[1].out == 1 && seasons[1].turned == 0)
-    #expect(seasons[2].turned > 0.95 && seasons[2].fallen < 0.3)
-    #expect(seasons[3].out == 0)
+    let held = calendar.dateComponents([.month, .day, .hour], from: moment(3))
+    #expect(held.month == 11 && held.day == 21 && held.hour == 15)
     #expect(sun(moment(1)) > 0.3 && sun(moment(2)) > 0.3)
     #expect(abs(sun(moment(1, dark: true)) + 0.105) < 0.02)
     #expect(sun(moment(2, dark: true)) < -0.31)
-    #expect(sun(moment(1, season: 2)) > 0.8) // a summer's day under a summer Sun
 }
 
 /// The shader works out how many cells each row of the stars' grid holds in single precision: it must agree with
@@ -180,18 +172,29 @@ import CanopyBake
     #expect(swing > 4, "the branches stood still")
 }
 
-/// Summer leaves while the trees are bare, if asked for with the real season followed: midsummer's leaves in December
-/// and February at 42°N, the day's own while the trees are in leaf, and never with it off or a season held.
-@Test func canopyWearsSummerLeavesWhileBare() {
+/// The leaves the trees wear: summer's the year round unless told to follow the local seasons (Dave, 2026-12-02),
+/// and then the day's own; or another season's held, each as that season has the trees (July for summer, January
+/// south of the equator).
+@Test func canopyWearsSummerLeavesUnlessItFollowsTheSeasons() {
     let calendar = Calendar.current
     func on(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 14))! }
-    func month(_ date: Date, season: Int = 0, inLeaf: Bool = true) -> Int? {
-        Canopy.worn(at: date, season: season, inLeaf: inLeaf, latitude: 42).map { calendar.component(.month, from: $0) }
+    func worn(_ date: Date, local: Bool = false, season: Int = 2, latitude: Double = 42) -> Date? {
+        Canopy.worn(at: date, local: local, season: season, latitude: latitude)
     }
-    #expect(month(on(12, 2)) == 7 && month(on(2, 10)) == 7 && month(on(4, 30)) == 7)
-    #expect(month(on(5, 20)) == nil && month(on(7, 15)) == nil && month(on(10, 25)) == nil)
-    #expect(month(on(12, 2), inLeaf: false) == nil && month(on(12, 2), season: 4) == nil)
-    #expect(Canopy.inLeaf.standard == 0, "the real winter is the standard (Dave, 2026-11-16)")
+    #expect(Canopy.local.standard == 0 && Canopy.season.standard == 1, "summer's leaves unless chosen (Dave, 2026-12-02)")
+    for date in [on(12, 2), on(2, 10), on(7, 15), on(10, 25)] {
+        let held = worn(date).map { calendar.dateComponents([.month, .day], from: $0) }
+        #expect(held?.month == 7 && held?.day == 15)
+        #expect(worn(date, local: true) == nil)
+    }
+    #expect(worn(on(12, 2), latitude: -35).map { calendar.component(.month, from: $0) } == 1)
+    let seasons = (1...4).compactMap { worn(on(12, 2), season: $0) }.map { CanopySeason(date: $0, latitude: 42) }
+    #expect(seasons.count == 4)
+    guard seasons.count == 4 else { return }
+    #expect(seasons[0].out > 0.7 && seasons[0].pale > 0.5)
+    #expect(seasons[1].out == 1 && seasons[1].turned == 0)
+    #expect(seasons[2].turned > 0.95 && seasons[2].fallen < 0.3)
+    #expect(seasons[3].out == 0)
 }
 
 /// Leaves fall only in the weeks they really fall, and only by day: none in July, some on a November afternoon at

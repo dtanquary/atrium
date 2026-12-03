@@ -161,7 +161,7 @@ struct Refresh {
               palettes: PaletteChoice(key: "wind.palette", options: WindScene.paletteOptions, standard: "Midnight"), refresh: .wind,
               batteryRate: 20),
     Wallpaper(name: "Canopy", icon: "tree.fill", tint: .green,
-              blurb: "Lying on the forest floor, looking up through the leaves at the real sky, in the real season.",
+              blurb: "Lying on the forest floor, looking up through summer leaves at the real sky.",
               make: canopy, knobs: Canopy.knobs, status: (key: "canopy.status", below: "canopy.breeze"), refresh: .weather,
               followsAppearance: true),
     Wallpaper(name: "Saturn's Rings", icon: "circle.and.line.horizontal", tint: .brown,

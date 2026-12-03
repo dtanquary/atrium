@@ -21,7 +21,8 @@ import simd
 final class Canopy: SKScene, BatteryPaced {
     /// For pictures: a seed for the stand's mirroring and its leaves (unset or 0 for a new one each load), a day
     /// (`yyyy-MM-dd`) and an hour of the local clock (13.5 for half past one), each unset for now; and for films, the
-    /// mean wind in m/s (`Breeze.mean`), which comes before Settings' and the real one.
+    /// mean wind in m/s (`Breeze.mean`), which comes before Settings' and the real one. A day pinned wears its own
+    /// leaves, whatever Settings hold, unless `canopy.local` is written out as 0 with it (`worn`).
     static let pins = (seed: "canopy.seed", date: "canopy.date", hour: "canopy.hour", wind: "canopy.wind")
     /// When it is in the picture (Dave, 2026-11-21: "settings that allow me to lock to system theme, day night, or
     /// lock to a time or season"): the real day and night where you are; by Light and Dark Mode, the day and the dusk
@@ -32,10 +33,17 @@ final class Canopy: SKScene, BatteryPaced {
                                                         "Day in Light Mode, night in Dark Mode", "Hold a time"]))
     nonisolated static let holdHour = Knob(key: "canopy.holdHour", label: "Time", range: 0...24, standard: 15, section: "Sky",
                                            format: .clock, shownWhen: "canopy.time", shownAt: 3)
-    /// The season the trees are in: the real one where you are, or one held, a day of it this year, so its Sun too
-    /// (`moment`).
-    nonisolated static let season = Knob(key: "canopy.season", label: "Season", range: 0...4, standard: 0, section: "Trees",
-                                         format: .choice(["Follow the real season", "Spring", "Summer", "Autumn", "Winter"]))
+    /// Whether the trees go through the year where you are, leaf-out to bare. Off unless chosen, and then they wear
+    /// one season's leaves the year round, summer's unless another is picked (`season`, `worn`): Dave, 2026-12-02,
+    /// of the bare months, "have the switch be 'follow my local seasons' and if false we just lock to 'summer
+    /// leaves'", "and we default to off".
+    nonisolated static let local = Knob(key: "canopy.local", label: "Follow my local seasons", range: 0...1, standard: 0,
+                                        section: "Trees", format: .toggle)
+    /// The season whose leaves the trees wear while they don't follow yours (his "lock to a time or season" of
+    /// 2026-11-21). Only the leaves are that season's: the Sun, the sky and the length of the day stay the real
+    /// day's (`worn`).
+    nonisolated static let season = Knob(key: "canopy.leaves", label: "Season", range: 0...3, standard: 1, section: "Trees",
+                                         format: .choice(["Spring", "Summer", "Autumn", "Winter"]), hiddenWhen: "canopy.local")
     /// How hard it blows (Dave, 2026-11-22: "go ahead and add the live wind icing"): the real wind where you are, its
     /// mean, its gusts and the way it blows (Open-Meteo's, `LiveWeather`), or one held (`held`). Whatever the real
     /// one, never less than Light (`blowing`).
@@ -45,12 +53,7 @@ final class Canopy: SKScene, BatteryPaced {
     /// "leaves and small twigs in constant motion"), 5 ("small trees in leaf begin to sway") and 6 ("large branches
     /// in motion"), each gusting to 1.6 times it.
     nonisolated static let held = [2, 4.3, 8, 12]
-    /// With the real season followed, the trees keep midsummer's leaves while the real ones are bare (`worn`), under
-    /// the real day's Sun and sky (Dave, 2026-12-02: "adjust the settings to always show something cool and not lock
-    /// to season if that creates a bad experience"). Off unless chosen: the real winter was his decision of 2026-11-16.
-    nonisolated static let inLeaf = Knob(key: "canopy.inLeaf", label: "Summer leaves while the trees are bare", range: 0...1, standard: 0,
-                                         section: "Trees", format: .toggle, shownWhen: "canopy.season", shownAt: 0)
-    nonisolated static let knobs = [time, holdHour, wind, season, inLeaf]
+    nonisolated static let knobs = [time, holdHour, wind, local, season]
     /// The stand: Poly Haven's Schachen Forest straight up, its sky keyed out by docs/canopy/stand.swift, 1512 px to a
     /// unit of tan, spanning ±1.1 across and ±0.75 up.
     nonisolated static let stand = (name: "canopy-schachen.heic", perTan: 1512.0, extent: SIMD2<Double>(1.1, 0.75))
@@ -224,22 +227,25 @@ final class Canopy: SKScene, BatteryPaced {
         let (day, hour) = (defaults.string(forKey: pins.date), defaults.object(forKey: pins.hour) as? Double)
         if day != nil || hour != nil { return moment(day: day, hour: hour) }
         let pick = Int(time.value)
-        return moment(time: pick, holdHour: holdHour.value, season: Int(season.value), dark: (pick == 1 || pick == 2) && systemIsDark,
+        return moment(time: pick, holdHour: holdHour.value, dark: (pick == 1 || pick == 2) && systemIsDark,
                       latitude: here.latitude, longitude: here.longitude)
     }
 
-    /// The day whose leaves the trees wear at `moment`, now, where it isn't the moment's own.
+    /// The day whose leaves the trees wear at `moment`, now, where it isn't the moment's own. A day pinned for a
+    /// picture wears its own, so every recipe that pins one shows that day's trees, unless the switch is written out
+    /// with it (`canopy.local=0`, for a picture of the leaves held under that day's sky).
     static func worn(_ moment: Date, at here: CLLocationCoordinate2D) -> Date? {
-        worn(at: moment, season: Int(season.value), inLeaf: inLeaf.value > 0.5, latitude: here.latitude)
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: pins.date) != nil, defaults.object(forKey: local.key) == nil { return nil }
+        return worn(at: moment, local: local.value > 0.5, season: Int(season.value) + 1, latitude: here.latitude)
     }
 
-    /// The day whose leaves the trees wear at `moment`, where it isn't the moment's own: midsummer's, while the real
-    /// season is followed with `inLeaf` on and under half the leaves are out, or left (`CanopySeason`): at 42°N from
-    /// 9 November to 9 May. The Sun and the sky stay the moment's own, so the real day and night are kept.
-    nonisolated static func worn(at moment: Date, season: Int, inLeaf: Bool, latitude: Double) -> Date? {
-        guard season == 0, inLeaf else { return nil }
-        let real = CanopySeason(date: moment, latitude: latitude)
-        return real.out * (1 - real.fallen) < 0.5 ? day(of: 2, in: moment, latitude: latitude) : nil
+    /// The day whose leaves the trees wear at `moment`, where it isn't the moment's own: with the local seasons not
+    /// followed, a day of the season held (1 spring to 4 winter, `day(of:in:latitude:)`), midsummer's unless chosen.
+    /// The Sun and the sky stay the moment's own, so the real day and night are kept: in December summer's leaves
+    /// are lit from low down, and it is dark by five.
+    nonisolated static func worn(at moment: Date, local: Bool, season: Int, latitude: Double) -> Date? {
+        local || !(1...4).contains(season) ? nil : day(of: season, in: moment, latitude: latitude)
     }
 
     /// A day of a season (1 spring to 4 winter) in `now`'s year, by the trees' own calendar where you are
@@ -298,18 +304,15 @@ final class Canopy: SKScene, BatteryPaced {
             + (report.wind / 3.6 < Breeze.calm ? " (shown as Light)" : "") + " · updated \(time.formatted(date: .omitted, time: .shortened))"
     }
 
-    /// The moment Settings ask for at `now`. The day: today, or with a season held (1 spring to 4 winter) a day of it
-    /// this year (`day(of:in:latitude:)`). The hour on
-    /// that day's clock: now's (`time` 0), the one held (3), or by Light and Dark Mode the Sun's own that day
-    /// (`sunHour`): the day, and in Dark Mode the dusk (1) or the night (2).
-    nonisolated static func moment(time: Int, holdHour: Double, season: Int, dark: Bool, latitude: Double, longitude: Double, now: Date = Date()) -> Date {
-        let calendar = Calendar.current
-        var start = calendar.startOfDay(for: now)
-        if (1...4).contains(season), let held = day(of: season, in: now, latitude: latitude) { start = held }
+    /// The moment Settings ask for at `now`: today (a season held changes the leaves alone, `worn`), at an hour on
+    /// its clock: now's (`time` 0), the one held (3), or by Light and Dark Mode the Sun's own that day (`sunHour`):
+    /// the day, and in Dark Mode the dusk (1) or the night (2).
+    nonisolated static func moment(time: Int, holdHour: Double, dark: Bool, latitude: Double, longitude: Double, now: Date = Date()) -> Date {
+        let calendar = Calendar.current, start = calendar.startOfDay(for: now)
         let hour: Double = switch time {
         case 1, 2: sunHour(dark ? (time == 1 ? .dusk : .night) : .day, from: start, latitude: latitude, longitude: longitude)
         case 3: holdHour
-        default: now.timeIntervalSince(calendar.startOfDay(for: now)) / 3600
+        default: now.timeIntervalSince(start) / 3600
         }
         return calendar.date(byAdding: .second, value: Int(hour * 3600), to: start) ?? start
     }
