@@ -1,6 +1,8 @@
 # The originals Space Tour's photos are cut from (photos.py here and in ../deep-space; prep.py cuts them): where each was
 # fetched from on 2026-12-02, its size in pixels and bytes, and its SHA-256. The files themselves are kept outside the repo,
 # in ~/Development/atrium-space-tour-sources; a row's file is its path there, and photos.py's `src` is that path from solar/.
+# The 44 added on 2026-12-03 had their addresses checked that day: each still serves a file of the size listed, but for the
+# Inouye chromosphere, whose address is a zip with the TIFF inside it.
 # file	address	width	height	bytes	sha256
 deep/galaxies/abell370-hubble-buffalo-2018.jpg	https://cdn.esahubble.org/archives/images/large/heic1816a.jpg	7819	8897	19966570	4b586253c453d15062eb827d0d88a9e7084d4e92c943885b71b28fcdcac8ee85
 deep/galaxies/antennae-decam-2026.jpg	https://storage.noirlab.edu/media/archives/images/large/iotw2648a.jpg	8012	5008	16478550	ae24568d4576088532a6a715efad3ccf0f4b9be8d7e783215a36d122e954b1b5
