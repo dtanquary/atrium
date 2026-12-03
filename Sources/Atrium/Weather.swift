@@ -1307,11 +1307,13 @@ class WeatherScene: SKScene, BatteryPaced {
         }
         clock.floatValue = (clock.floatValue + Float(dt)).truncatingRemainder(dividingBy: 3600)
         // The deck drifts with the wind; its noise repeats every 200 km. Cirrus, higher up, drifts twice as fast.
+        // Each drift is added to the point the shader samples, so it runs against the wind for the cloud to travel
+        // with it: added along the wind, a grey sky crossed the screen against its own rain and the cumulus.
         let wind = conditions.windToward * (conditions.wind / 3600 * 0.6 * cloudSpeed * Double(dt))
-        deckDrift += wind
+        deckDrift -= wind
         deckDrift -= 200 * (deckDrift / 200).rounded(.down)
         let high = SIMD2(wind.x * 0.8 + wind.y * 0.6, wind.y * 0.8 - wind.x * 0.6) * SIMD2(0.012, 0.09) * 2
-        cirrusDrift += high
+        cirrusDrift -= high
         cirrusDrift -= cirrusDrift.rounded(.down)
         cloudDrift.vectorFloat2Value = SIMD2<Float>(deckDrift)
         cirrusShift.vectorFloat2Value = SIMD2<Float>(cirrusDrift)

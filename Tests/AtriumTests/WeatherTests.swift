@@ -1,4 +1,5 @@
 import Foundation
+import SpriteKit
 import Testing
 import simd
 @testable import Atrium
@@ -126,4 +127,25 @@ import simd
     defer { UserDefaults.standard.removeObject(forKey: "weather.seasons") }
     UserDefaults.standard.set(1.0, forKey: "weather.seasons")
     #expect(scene.season(january).w > 0.5)
+}
+
+/// The grey deck and the cirrus are noise the sky's shader samples at a point plus a drift (`u_drift`,
+/// `u_cirrusDrift`), so the cloud sits at the sampled point less the drift, and the drift has to run against the
+/// wind for the cloud to travel with it. Added along the wind, as it was until 2026-12-03, an overcast sky crossed
+/// the screen right to left while its rain and the cumulus went left to right.
+@MainActor @Test func weatherCloudLayersDriftWithTheWind() throws {
+    let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: 3, cloudCover: 100, wind: 15, windFrom: 250))
+    for name in ["u_drift", "u_cirrusDrift"] {
+        let found = scene.children.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed(name) }.first
+        let drift = try #require(found)
+        scene.update(10); scene.update(10.05) // the first frame only starts the clock
+        let before = drift.vectorFloat2Value
+        scene.update(10.1)
+        let moved = SIMD2<Double>(drift.vectorFloat2Value - before)
+        // Cirrus is sampled along its streaks: turned 37° and stretched, which keeps the wind's side of it.
+        let wind = SIMD2<Double>(sin(70 * .pi / 180), cos(70 * .pi / 180)) // from 250°, so toward 70°: (east, north)
+        let streaks = SIMD2<Double>((wind.x * 0.8 + wind.y * 0.6) * 0.012, (wind.y * 0.8 - wind.x * 0.6) * 0.09)
+        let along: SIMD2<Double> = name == "u_drift" ? wind : streaks
+        #expect(simd_dot(moved, along) < 0, "\(name) moved \(moved)")
+    }
 }
