@@ -611,6 +611,11 @@ class WeatherScene: SKScene, BatteryPaced {
             T *= 1.0 - ci;
         }
         col = col * T + cl + sunLight * T;
+        // The cloud layer ends just over the horizon, and under a deck the clear sky's bright foot showed below it
+        // wherever the land dips that low: a cyan-white sliver in the skyline's lowest notch on a rainy noon. By day
+        // the lowest two degrees take the deck's own grey, by how much of a deck there is. Not with the Sun low,
+        // when that strip is the sunset showing under the deck (above).
+        col = mix(col, under, min(u_deck.a * 1.3, 1.0) * smoothstep(0.035, 0.005, rd.z) * smoothstep(0.2, 0.35, u_sun.z));
 
         // Lightning inside the cloud: brightest in medium-thick cloud around the strike, a faint lift everywhere.
         if (u_flash > 0.0) {
