@@ -262,7 +262,7 @@ A pixel-art launch site that never stops, drawn like [Pixel City](#pixel-city) a
 ### Color, light and pattern
 
 #### Flowing Gradient
-Soft pools of color in six palettes, each launch opening on its own arrangement along its own paths, drifting from one palette to the next every few minutes on Random and warming and cooling with the Sun, with silk ribbons if you turn them on.
+Soft pools of color in eleven palettes, five of them dark with a single glow, each launch opening on its own arrangement along its own paths, drifting from one palette to the next every few minutes on Random and warming and cooling with the Sun, with silk ribbons if you turn them on.
 
 | <img src="docs/images/flowing-gradient.webp" alt="Flowing Gradient in Dark Mode, moving" width="1600"> | ![Flowing Gradient in Light Mode](docs/images/flowing-gradient-light.jpg) |
 |---|---|

@@ -33,7 +33,8 @@ final class FlowingGradient: SKScene, BatteryPaced {
     ]
 
     /// Seven pool colours (for Dark Mode, as light) over a background. Slots 4 and 6 are the warm ones that swell
-    /// at golden hour. Light Mode derives its washes from the same hues with `pastel`.
+    /// at golden hour. Light Mode derives its washes from the same hues with `pastel`, so there the dark ones are
+    /// washes like the rest.
     nonisolated static let palettes: [(name: String, base: SIMD3<Float>, pools: [SIMD3<Float>])] = [
         ("Midnight", [0.02, 0.025, 0.09], [[0.07, 0.12, 0.42], [0.24, 0.12, 0.60], [0.02, 0.48, 0.55], [0.40, 0.70, 1.20],
                                           [0.62, 0.12, 0.55], [0.36, 0.18, 0.78], [0.70, 0.30, 0.30]]),
@@ -47,6 +48,17 @@ final class FlowingGradient: SKScene, BatteryPaced {
                                       [0.85, 0.30, 0.45], [0.40, 0.20, 0.45], [1.00, 0.44, 0.35]]),
         ("Graphite", [0.02, 0.02, 0.025], [[0.12, 0.13, 0.16], [0.22, 0.23, 0.28], [0.18, 0.22, 0.26], [0.55, 0.60, 0.70],
                                           [0.30, 0.28, 0.30], [0.20, 0.20, 0.30], [0.40, 0.36, 0.34]]),
+        // The dark ones: big pools a little over black in one family of hues, and one bright pool (slot 3) for the glow.
+        ("Moonlight", [0.006, 0.010, 0.030], [[0.015, 0.035, 0.13], [0.04, 0.06, 0.22], [0.02, 0.10, 0.22], [1.05, 1.22, 1.50],
+                                              [0.10, 0.14, 0.40], [0.03, 0.07, 0.26], [0.20, 0.30, 0.62]]),
+        ("Abyss", [0.000, 0.010, 0.018], [[0.00, 0.04, 0.08], [0.01, 0.06, 0.16], [0.00, 0.14, 0.16], [0.08, 1.15, 0.98],
+                                          [0.06, 0.10, 0.36], [0.00, 0.10, 0.13], [0.04, 0.50, 0.62]]),
+        ("Garnet", [0.022, 0.005, 0.010], [[0.10, 0.010, 0.03], [0.20, 0.02, 0.06], [0.15, 0.015, 0.09], [1.30, 0.20, 0.34],
+                                           [0.50, 0.04, 0.16], [0.13, 0.015, 0.05], [1.00, 0.18, 0.26]]),
+        ("Velvet", [0.016, 0.005, 0.028], [[0.06, 0.018, 0.11], [0.12, 0.03, 0.20], [0.16, 0.025, 0.15], [0.95, 0.50, 1.20],
+                                           [0.42, 0.07, 0.34], [0.06, 0.03, 0.22], [0.75, 0.22, 0.62]]),
+        ("Forest", [0.004, 0.016, 0.010], [[0.010, 0.06, 0.035], [0.015, 0.11, 0.06], [0.010, 0.13, 0.10], [0.36, 1.00, 0.40],
+                                           [0.06, 0.30, 0.14], [0.010, 0.09, 0.08], [0.20, 0.60, 0.26]]),
     ]
 
     /// A Light Mode wash of a colour: its hue at full strength, mixed a little over halfway to white.

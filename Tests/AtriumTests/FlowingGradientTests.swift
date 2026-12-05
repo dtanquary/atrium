@@ -14,3 +14,9 @@ import Testing
     let size = CGSize(width: 300, height: 200)
     #expect(try centres(FlowingGradient(size: size)) != centres(FlowingGradient(size: size)))
 }
+
+/// Every palette has the seven pools the shader and the Settings swatches take by index, under a name of its own.
+@Test func flowingGradientPalettesAreWhole() {
+    #expect(FlowingGradient.palettes.allSatisfy { $0.pools.count == 7 })
+    #expect(Set(FlowingGradient.palettes.map(\.name)).count == FlowingGradient.palettes.count)
+}
