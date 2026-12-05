@@ -60,7 +60,7 @@ In the shader (`FlowingGradient.source`):
 
 Sections: Colors (swatches plus the cycle interval), Look, Silk Ribbons, Film Grain, Time of Day.
 
-**Palettes** (`FlowingGradient.palettes`: a base plus seven pools; slots 4 and 6 are warm). The default is Random, which drifts through all eleven; any one can be pinned.
+**Palettes** (`FlowingGradient.palettes`: a base plus seven pools; slots 4 and 6 are warm). The default is Random, which drifts through all twelve; any one can be pinned.
 
 | Palette | Colours |
 |---|---|
@@ -70,25 +70,35 @@ Sections: Colors (swatches plus the cycle interval), Look, Silk Ribbons, Film Gr
 | Ocean | navy, blue, teal, aqua, cornflower, seafoam, periwinkle |
 | Blush | wine, mauve, rose, pale rose, pink, plum, salmon (champagne and peach until 2026-11-16) |
 | Graphite | blue-greys with a warm grey |
-| Moonlight | dark: blue-black, navy and steel blue, one silver-blue glow, a moonlit blue in slot 6 |
+| Moonlight | dark: blue-black, navy and steel blue, one cool grey glow, a moonlit blue in slot 6 |
+| Nocturne | dark, the midnight one: blue-black, midnight blue and deep indigo, one ultramarine glow, violet in slots 4 and 6 |
 | Abyss | dark: black, ink blue and deep teal, one aqua glow, cyan in slot 6 |
-| Garnet | dark: oxblood, wine and crimson, one ruby glow, rose-red in slot 6 |
-| Velvet | dark: aubergine, plum and indigo, one orchid glow, rose-orchid in slot 6 |
-| Forest | dark: pine black and viridian, one jade glow, leaf green in slot 6 |
+| Garnet | dark: oxblood, wine and crimson, one ruby glow, red in slot 6 |
+| Velvet | dark: aubergine, plum and indigo, one purple glow, magenta in slot 6 |
+| Forest | dark: pine black and viridian, one green glow, leaf green in slot 6 |
 
 The swatches in Settings (`paletteOptions`) use pools 1, 3, 4 and 6, and their pastels.
 
 **Sunset and Blush pulled toward rose (2026-11-16).** Their slot 3 and slot 6, gold and orange in Sunset, champagne and peach in Blush, turned tan and terracotta where they faded over the dark or crossed the purples (dim orange reads as brown): the review measured the left third of a Sunset render at hue 13° and saturation 0.41, against 0.6 to 0.7 elsewhere. Each was turned about 10 to 15° toward red at the same strength and saturation: Sunset's slot 3 (1.10, 0.70, 0.35) → (1.10, 0.48, 0.30) and slot 6 (1.00, 0.40, 0.20) → (1.00, 0.30, 0.24), as the review's mock-up had them; Blush's slot 3 (1.10, 0.80, 0.65) → (1.10, 0.69, 0.65) and slot 6 (1.00, 0.55, 0.35) → (1.00, 0.44, 0.35) by the same move. Over six seeds each in Dark Mode, the share of lit pixels that are tan (hue 10 to 50°, saturation under 0.5) went from up to 5.6% (Sunset) and 6.2% (Blush) to 0, and the median saturation rose by 0.02 to 0.07; the same frames now stay in rose, coral and plum. At golden hour, when slot 6 swells, Sunset's glow is rose-red rather than orange. Light Mode's washes, derived from these, barely change (a little pinker where the old gold lay).
 
-**The five dark palettes (2026-12-04, 0.148.0).** Dave asked for "some more color profiles", "maybe some darker focused ones, think moonlight or dark gradients". The first six keep every pool lit, so a frame's mean luma is 0.18 to 0.30 by day and its 5th percentile 0.09 to 0.17 (three or four seeds each); a dark one is built the other way: the four big pools (slots 0, 1, 2 and 5) sit a little over black in one family of hues (0.06 to 0.26 in their strongest channel, where Midnight's run 0.42 to 0.78), slot 3 alone is bright (1 to 1.5 in its strongest channel, so the exposure curve pales its middle) and slots 4 and 6 are mid accents of the same family. That leaves near black between the pools (5th percentile of luma 0.03 to 0.10 by day) and one glow to carry the picture: mean luma 0.08 to 0.22 by day, 0.06 to 0.17 at night and 0.09 to 0.27 at golden hour's peak, over six seeds each at the standard Brightness and Pool size. Garnet is the darkest (0.08 to 0.13 by day), Moonlight and Forest the lightest. What the rounds of renders settled:
+**The dark palettes (2026-12-04, five in 0.148.0, six and a step darker in 0.148.1).** Dave asked for "some more color profiles", "maybe some darker focused ones, think moonlight or dark gradients". The first six keep every pool lit, so a frame's mean luma is 0.18 to 0.30 by day and its 5th percentile 0.09 to 0.17 (three or four seeds each); a dark one is built the other way: the four big pools (slots 0, 1, 2 and 5) sit a little over black in one family of hues (0.06 to 0.26 in their strongest channel, where Midnight's run 0.42 to 0.78), slot 3 alone is bright and slots 4 and 6 are mid accents of the same family. That leaves near black between the pools and one glow to carry the picture. The figures in this paragraph and the list under it are 0.148.0's, which had the glow at 1 to 1.5 in its strongest channel and came out at mean luma 0.08 to 0.22 by day; "A step darker", below, has the values that stand. What the rounds of renders settled:
 - **A dark palette in one hue needs contrast in brightness.** The first round only dimmed every pool (big pools up to 0.38, glows about 0.8 to 1.05) and came out as flat navy or grey fog, a dimmer Midnight with none of its range of hue. Roughly halving the big pools and raising the glow is what made them read as a glow in the dark.
 - **Moonlight keeps its silver to slot 3.** With pearl and periwinkle in slots 4 and 6 as well, the frame was grey haze; with those two a clear blue, it is one silver glow over navy. The silver leans blue (1.05, 1.22, 1.50) so it stays cool under golden hour's warm tint.
 - **Garnet was Ember, and its glow orange** (1.05, 0.34, 0.16): faded over black it was rust and brick, the same dim orange that turned Sunset tan. Its glow and accents now keep blue at or above green (1.30, 0.20, 0.34), which fades to wine instead, and the name follows the colour.
 - **Onyx, a neutral dark, was dropped:** it was Graphite with Brightness turned down, and at golden hour it went taupe.
 - **Forest's greens are cool** (glow at hue 124°): a yellower moss (hue 110°, and an olive slot 4) went khaki where it faded and at golden hour.
 - **Light Mode** takes only a palette's hues (`pastel` normalises each colour), so the dark ones are washes there like any other: Moonlight periwinkle, Abyss sky blue (the closest to an existing one, Ocean), Garnet strawberry, Velvet lilac, Forest mint. Nothing is dark in Light Mode, as Midnight never was.
-- **On Random** they take their turn with the rest, so five turns in eleven are dark.
+- **On Random** they take their turn with the rest.
 - The ribbons need nothing: they are tinted by the light beneath them, so they come out navy, teal, ruby, orchid and green.
+
+**A step darker, and Nocturne (2026-12-04, 0.148.1).** Dave, with Moonlight on his desktop: "when I said dark I meant dont use any light colors, I see almost white in the moonlight one", "use greys not whites, and darker ones", "add a midnight one that is different than moonlight"; and then, before the change was made, "dont pull it too far back tho from what you have, its really good, just dial it darker a bit". So a step, not a rework (the first plan, glows halved to about 0.5, was dropped on that second message):
+- **Moonlight's glow is a grey, not a silver:** slot 3 (1.05, 1.22, 1.50) → (0.62, 0.68, 0.80). The brightest near-grey pixel (saturation under 0.35) by day went from 0.58 of full brightness to 0.43, a slate grey over navy. Its blues came down about a tenth with the rest.
+- **The other glows came down about a quarter** in their strongest channel and kept or gained saturation, so none pales toward a pastel at its middle: Abyss (0.08, 1.15, 0.98) → (0.05, 0.85, 0.72), Garnet (1.30, 0.20, 0.34) → (1.05, 0.15, 0.27), Velvet (0.95, 0.50, 1.20) → (0.72, 0.30, 0.95), a purple where it was lilac, and Forest (0.36, 1.00, 0.40) → (0.22, 0.78, 0.28). The big pools came down about a tenth and slot 4 a sixth.
+- **Slot 6 is held down for golden hour,** when it swells 2.4 times at the standard Follow the day: Garnet's (1.00, 0.18, 0.26) → (0.45, 0.075, 0.115) and Velvet's (0.75, 0.22, 0.62) → (0.44, 0.11, 0.38), which took the brightest channel at golden hour's peak from 0.78 and 0.68 to 0.55 and 0.51. Without that the sunset glow was the one light colour left.
+- **Nocturne is the midnight one,** named so because Midnight is the first palette's name and saved picks go by name. Where Moonlight is navy under a grey glow, Nocturne has no grey at all: midnight blue and deep indigo with an ultramarine glow (0.16, 0.26, 1.00) and violet accents, so golden hour turns it purple. It is the darkest by luma (0.06 to 0.09 by day), blue weighing little there, though its glow is as strong as the others'.
+- **Where they stand** (six seeds each, the standard Brightness and Pool size): mean luma 0.06 to 0.18 by day, 0.04 to 0.13 at night and 0.07 to 0.22 at golden hour's peak, with a 5th percentile of 0.02 to 0.08 by day; the 99th percentile of the brightest channel is 0.38 to 0.49 by day and 0.55 at most at golden hour. The big pools are 0.05 to 0.23 in their strongest channel and the glows 0.78 to 1.05.
+- In Light Mode Nocturne is a violet-leaning periwinkle beside Moonlight's bluer one: close, as Abyss is to Ocean.
+- **On Random** six turns in twelve are dark now.
 
 ## Tuning constants
 - Drift speeds are each pool's `(a, b)` in `paths`; their phases are rolled at each load into `turns`. The flow rate is `0.04` in `update`.
@@ -127,7 +137,8 @@ CPU 0.47 ms and GPU 0.55 ms per frame (release, 2x), one of the cheapest scenes.
 - 2026-09-26 he made his own settings the defaults: Random, colours change every 5 minutes, flow speed 2, ribbons off, film grain 0 (the grain setting stays).
 - 2026-11-16 he asked for the review of 2026-11-14's suggestions to be done for this one too, though it had marked it keep-as-is (the lineup judge's pick to live with all day), keeping it calm: nothing busier, brighter or faster than before. So: a new start and new paths on every load (his direction is "a new look on each load"), the ribbons skipped while they're off and the pools laid out in Swift, and Sunset's and Blush's gold and champagne pulled toward rose (his "colours in one family").
 - 2026-11-16, after trying it: Sunset and Blush pulled toward rose, "new sunset color is good, keep it".
-- 2026-12-04 he asked for "some more color profiles", "maybe some darker focused ones, think moonlight or dark gradients": Moonlight, Abyss, Garnet, Velvet and Forest (Palettes, above). He runs it pinned to Ocean at the standard Brightness and Pool size, which is where they were judged. Not yet seen by him; that they join Random is my choice, his to undo.
+- 2026-12-04 he asked for "some more color profiles", "maybe some darker focused ones, think moonlight or dark gradients": Moonlight, Abyss, Garnet, Velvet and Forest (Palettes, above). He runs it pinned to Ocean at the standard Brightness and Pool size, which is where they were judged. That they join Random is my choice, his to undo.
+- 2026-12-04, after trying them: "I like the new palettes overall but when I said dark I meant dont use any light colors, I see almost white in the moonlight one, lets tweak these and focus on darker palletes, use greys not whites, and darker ones. also add a midnight one that is different than moonlight"; then "dont pull it too far back tho from what you have, its really good, just dial it darker a bit". Done as 0.148.1 (A step darker, above): Moonlight's glow a grey, every glow down about a quarter, Nocturne added.
 
 ## Ideas / next steps
 - Breathing: a slow brightness swell over about 60 s.
