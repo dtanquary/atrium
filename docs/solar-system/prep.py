@@ -172,8 +172,9 @@ def thumb(a, disc, out):
 def cut(p):
     """Returns the saved name, the pixels, and the focus in the cut photo (given as fractions of the original)."""
     path = os.path.join(ORIGINALS, p['src'])
-    # Twice what it will be cut to is plenty to cut it from (eight times for a whole world, which is boxed first).
-    boxed = p['kind'] == 'disc' and p.get('box') != (0, 0, 1, 1)
+    # Twice what it will be cut to is plenty to cut it from (eight times for a whole world, which is boxed first; not where
+    # the box is the crop itself, a mosaic's clean rectangle: eight times Roman's Milky Way ran a 36 GB Mac out of memory).
+    boxed = p['kind'] == 'disc' and p.get('box') not in ((0, 0, 1, 1), p.get('crop'))
     a, (W0, H0), cropped = load(path, p.get('crop'), lambda w, h: scale(p, w, h) * (8 if boxed else 2))
     ox, oy = 0.0, 0.0  # where the cut photo's corner sits in the original, in original pixels
     if 'mend' in p:  # a gap in the data inside the picture (x0, y0, x1, y1 in the loaded pixels), filled from either side:

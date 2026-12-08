@@ -2,8 +2,12 @@
 # fetched from on 2026-12-02, its size in pixels and bytes, and its SHA-256. The files themselves are kept outside the repo,
 # in ~/Development/atrium-space-tour-sources; a row's file is its path there, and photos.py's `src` is that path from solar/.
 # The 44 added on 2026-12-03 had their addresses checked that day: each still serves a file of the size listed, but for the
-# Inouye chromosphere, whose address is a zip with the TIFF inside it.
+# Inouye chromosphere, whose address is a zip with the TIFF inside it. Roman's six were fetched on 2026-12-08, the day after
+# their release, when NASA's pages listed more versions than its server had (the cropped TIFFs and some cropped JPEGs
+# answered 404): the largest cropped JPEG that came, or the whole frame where none did (Fornax A, Abell 3128, and the
+# Milky Way's center at half size). Orion's is its half-size copy: see ../deep-space.md, Roman's first pictures.
 # file	address	width	height	bytes	sha256
+deep/galaxies/abell-3128-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M8YEM6DKGDVYNZAXYC0F3DBX.jpg/jcr:content/renditions/100.jpg	31000	21000	645330402	8421cb559f60c7d34c75d0738d9c071416c1be184a39b6872adca4aced7468ff
 deep/galaxies/abell370-hubble-buffalo-2018.jpg	https://cdn.esahubble.org/archives/images/large/heic1816a.jpg	7819	8897	19966570	4b586253c453d15062eb827d0d88a9e7084d4e92c943885b71b28fcdcac8ee85
 deep/galaxies/antennae-decam-2026.jpg	https://storage.noirlab.edu/media/archives/images/large/iotw2648a.jpg	8012	5008	16478550	ae24568d4576088532a6a715efad3ccf0f4b9be8d7e783215a36d122e954b1b5
 deep/galaxies/antennae-hubble-2013.jpg	https://cdn.esahubble.org/archives/images/large/potw1345a.jpg	4240	4211	11850240	a4f59bccc5a1ab297200f6116e608a122e412a148aec71161ce65d0ea0744d80
@@ -14,9 +18,11 @@ deep/galaxies/cartwheel-webb-2022.jpg	https://cdn.esawebb.org/archives/images/la
 deep/galaxies/centaurus-a-eso-wfi-2012.jpg	https://cdn.eso.org/images/large/eso1221a.jpg	8547	8358	21800712	287f65437fe933edde7d532eb5d22680ac95c780b34e96f47e9e0037358acfef
 deep/galaxies/centaurus-a-hubble-2011.jpg	https://cdn.esahubble.org/archives/images/large/heic1110a.jpg	4027	4174	11247416	9d1391587afa25a8de9922d7b74444984c92085de4d0f2417bf5422ab81895dc
 deep/galaxies/centaurus-a-webb-2026.jpg	https://cdn.esawebb.org/archives/images/large/weic2615b.jpg	11017	11017	68365831	403764ab4b38aa53ee5b9c16834595d5244d523ba16d792ff26f4b650843eaa3
+deep/galaxies/fornax-a-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M90ZZTSTZEH4SZN6SVCJZVN4.jpg/jcr:content/renditions/100.jpg	30237	19976	603151557	75a14bf2da595a1001328206e2d7c5b87e5154dbcc1c1dcbc5d5534f43825c24
 deep/galaxies/hercules-a-hubble-vla-2012.tif	https://esahubble.org/media/archives/images/original/opo1247a.tif	5000	3552	42943926	323ff8227a4eb45e91c1aa014c449367b4cbca1e7cc75d0084244dfe511a1979
 deep/galaxies/hubble-ultra-deep-field-2004.jpg	https://cdn.esahubble.org/archives/images/large/heic0406a.jpg	6200	6200	28296761	79cfba67f7338d21501a96c6e06fa351030d48eb296ada532a3c432acea55677
 deep/galaxies/jades-goods-south-webb-2023.jpg	https://cdn.esawebb.org/archives/images/large/JADES2.jpg	12097	8482	19512323	370b7e524b1b44335ef491db7c3b31fa80cabfb18bffce8887ef7d8aff0c2fcc
+deep/galaxies/lmc-bar-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M912A0QA0JKBN3A99GAVHWZQ.jpg/jcr:content/renditions/100-Cropped.jpeg	45405	22597	283430670	5fefbb59aa1d9c48f5dd076a16081174dee950d387cad2bd6acf899f3fd85261
 deep/galaxies/lmc-vista-2019.tif	https://cdn.eso.org/images/publicationtiff10k/eso1914a.tif	8954	10000	230317392	a2bc24fb17bc92f87482504789ef82a13fb1a5ef78aab622f3c24d83cf14fc0a
 deep/galaxies/m101-pinwheel-hubble-2006.jpg	https://cdn.esahubble.org/archives/images/large/heic0602a.jpg	15852	12392	92550524	2c0a4fc320dd9f0986db74530260b850e0228b4b259bef8c3f77d7ecf73a86b5
 deep/galaxies/m106-hubble-2013.jpg	https://cdn.esahubble.org/archives/images/large/heic1302a.jpg	7910	6178	16276361	8ea613b757052106af3370f917199c131021effc36e8bfcaf016ec0e1f63e474
@@ -31,6 +37,7 @@ deep/galaxies/m82-cigar-webb-2026.jpg	https://cdn.esawebb.org/archives/images/la
 deep/galaxies/m83-southern-pinwheel-hubble-2014.jpg	https://cdn.esahubble.org/archives/images/large/heic1403a.jpg	11405	7419	130039994	1050223966e9343ce9dd6872ca874dbdadf93e20befbfeed2d3bb7f40cc0507c
 deep/galaxies/m88-hubble-2026.jpg	https://cdn.esahubble.org/archives/images/large/potm2605a.jpg	7958	3807	14929560	a5e5226c938a45983ec58f8c41dbde692ddf4369fbafffaec700bf1de2209f7c
 deep/galaxies/macs0416-webb-hubble-2023.tif	https://esawebb.org/media/archives/images/original/weic2327a.tif	4457	4133	47262892	0948800f4a0209065d86441a4c0331abc5a3edb4151df2f34ffdd28a543918b5
+deep/galaxies/milky-way-centre-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M91239P2E7R443PXVB8R7Y3H.jpg/jcr:content/renditions/50-Res.jpeg	48751	53910	937127512	52b6a2120ae8c05353317e7110b29babb5dcd76cec2a803904b134e9556118cb
 deep/galaxies/milky-way-centre-vista-vvv-2012.tif	https://cdn.eso.org/images/publicationtiff10k/eso1242a.tif	10000	7533	247623888	2c1d6605936bbb1ccf4903212a5891f6357995f5874820c29cd322adb78f2c31
 deep/galaxies/milky-way-panorama-eso-brunier-2009.jpg	https://cdn.eso.org/images/large/eso0932a.jpg	6000	3000	8228817	60400c92c54b7c1bd12299c69e83b16e5b6256e7dabacc478c021758ecd28179
 deep/galaxies/ngc1300-hubble-2005.jpg	https://cdn.esahubble.org/archives/images/large/opo0501a.jpg	6637	3787	13094774	2545384bea9e6d6c1bf15031cb1a20548a4e4b66edbfd61e5a9a33c5f52065b7
@@ -48,6 +55,7 @@ deep/galaxies/webb-first-deep-field-smacs0723-2022.jpg	https://cdn.esawebb.org/a
 deep/nebulae/47tuc-vista-eso-2013.jpg	https://cdn.eso.org/images/large/eso1302a.jpg	8246	8246	23884005	eaae296a4ba92bb5684139da3781bff498369eca79acf5f47a4ce7f0be4837cd
 deep/nebulae/bubble-hubble-wfc3-2016.jpg	https://cdn.esahubble.org/archives/images/large/heic1608a.jpg	7857	7462	12201445	919fea4e4572f137fa262fc54d840b5768f8cb08099061fa8a04c29df559b20e
 deep/nebulae/carina-cats-head-webb-nircam-2026.jpg	https://cdn.esawebb.org/archives/images/large/weic2622c.jpg	4254	11159	8760443	519d4128b273cd34924cd4200cc00104bf23a2e8d79ab42900bc390fa6269fa9
+deep/nebulae/carina-gum31-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M9127D0NP9VQR3GVYXKY7AYM.jpg/jcr:content/renditions/100-Cropped.jpeg	39242	27743	129070543	ed894f4dd60153d6e4c1a3efa0a964678ef33e6527e15e9c9d8a4e260ccb5e1e
 deep/nebulae/carina-hubble-acs-mosaic-2007.jpg	https://cdn.esahubble.org/archives/images/large/heic0707a.jpg	29566	14321	70093740	d53a1a20bf66ce13777b1c260ed42fb39e151a64d1994b7d4d93b1a1ba046f88
 deep/nebulae/carina-treasure-chest-webb-nircam-2026.jpg	https://cdn.esawebb.org/archives/images/large/potm2607a.jpg	8200	11220	27069121	a08c345625e82b323de825f0e3ec19551377ba5efe232043c21e12628bbe7db3
 deep/nebulae/carina-vst-eso-2012.jpg	https://cdn.eso.org/images/large/eso1250a.jpg	17383	18656	89011493	3991be2737680b090136299eb6da8d52ef9074c206a2df2ef4407d7cfa0d1f57
@@ -76,6 +84,7 @@ deep/nebulae/omega-centauri-vst-eso-2011.jpg	https://cdn.eso.org/images/large/es
 deep/nebulae/omega-m17-eso-wfi-2015.jpg	https://cdn.eso.org/images/large/eso1537a.jpg	8940	8354	20517776	1e3efc207ccab5724023b97b7f41f3c4c8e0c6bcfd1e2bdb28886fbbd66bd9c7
 deep/nebulae/orion-hawki-eso-2016.jpg	https://cdn.eso.org/images/large/eso1625a.jpg	16373	12412	59699685	1c385fdac755fdc5cff9b2825dfe5a238a6826439ae0332f5024f1bbc208738d
 deep/nebulae/orion-hubble-acs-mosaic-2006.jpg	https://cdn.esahubble.org/archives/images/large/heic0601a.jpg	18000	18000	44538600	f79819a5b0ec66fe750aa8e4a6ce8b5a5c656b3e4cfb85a2b4f67f0012db9ce4
+deep/nebulae/orion-roman-2026.jpg	https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/STScI-01M912197P56F57W76FA1F75HH.jpg/jcr:content/renditions/50-Cropped.jpeg	25826	23637	269147755	7d7fafc153ab4e3d25a834e4843e6f08958967717dbe5fc74c342da72c2d011d
 deep/nebulae/pillars-hubble-wfc3-2014.jpg	https://cdn.esahubble.org/archives/images/large/heic1501a.jpg	6780	7071	26841536	284191a3bbb4dddfcdd3b9064a26afde010a29edff35b12bface1fe3eb9e3ea6
 deep/nebulae/pillars-webb-nircam-2022.jpg	https://cdn.esawebb.org/archives/images/large/weic2216b.jpg	8423	14589	31766878	e8dae0b77b5c8cbfd45a55e230d1d3ca766edf9a197a62a87e99f7b5116a2a49
 deep/nebulae/pismis24-webb-nircam-2025.jpg	https://cdn.esawebb.org/archives/images/large/weic2518a.jpg	8088	11164	22414944	6b3e3169884276949d38c06cce5f1117938253933beba187c12a621d204e869f

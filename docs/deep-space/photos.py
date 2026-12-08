@@ -354,8 +354,68 @@ PHOTOS += [
           at=(0.52, 0.50)),
 ]
 
+# The Nancy Grace Roman Space Telescope's first pictures (NASA, 2026-12-07): pictures 25,000 to 54,000 px across here, so
+# each is in once whole and then as close-ups cut from its best parts (`crop`), near the telescope's own sharpness.
+# Public domain: NASA and STScI claim no copyright. Its coronagraph's clip of Beta Carinae is left out (Dave).
+_ROMAN = 'NASA, STScI, Caltech/IPAC; Image Processing: %s, Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC)'
+_PAGAN = _ROMAN % 'Alyssa Pagan (STScI), Joseph DePasquale (STScI), Robert Hurt (Caltech/IPAC)'
+_WIDE, _NEAR = 'Roman Space Telescope, 2026 · infrared', ' · Roman, 2026 · infrared'
+
+
+def _roman(src, body, group, credit, page, views):
+    """One of Roman's pictures as its views, each (whole or closeup, name, caption, crop or None, focus)."""
+    return [kind(name, src, body, group, credit, 'Public domain', f'https://science.nasa.gov/asset/roman/{page}/', caption, at=at,
+                 **({} if crop is None else dict(crop=crop, box=crop) if kind is whole else dict(crop=crop)))  # a whole view's box is its crop
+            for kind, name, caption, crop, at in views]
+
+
+PHOTOS += (
+    _roman(N + 'orion-roman-2026.jpg', 'Orion Nebula', NEB, _ROMAN % 'Joseph DePasquale (STScI), Robert Hurt (Caltech/IPAC), Alyssa Pagan (STScI)',
+           'orion-nebula', [
+               (whole, 'orion-roman', _WIDE, None, (0.52, 0.47)),
+               (closeup, 'orion-roman-trapezium', 'The Trapezium, the young stars at its heart' + _NEAR, (0.4350, 0.4304, 0.5950, 0.5396), (0.526, 0.497)),
+               (closeup, 'orion-roman-m43', 'Messier 43 and its lane of dark dust' + _NEAR, (0.4200, 0.3454, 0.5800, 0.4546), (0.51, 0.40)),
+               (closeup, 'orion-roman-running-man', 'The Running Man Nebula, just to its north' + _NEAR, (0.5400, 0.0326, 0.8400, 0.2374), (0.69, 0.14)),
+               (closeup, 'orion-roman-protostars', 'Newborn stars in the dust to its north' + _NEAR, (0.4950, 0.2104, 0.6550, 0.3196), (0.60, 0.28))])  # stops short of a seam in the mosaic at 0.66
+    + _roman(N + 'carina-gum31-roman-2026.jpg', 'Carina Nebula', NEB, _ROMAN % 'Joseph DePasquale (STScI), Alyssa Pagan (STScI), Robert Hurt (Caltech/IPAC)',
+             'carina-nebula-complex', [
+                 (whole, 'carina-roman', 'The Gum 31 bubble and the clouds around it · ' + _WIDE, None, (0.46, 0.60)),
+                 (closeup, 'carina-roman-bubble', 'The Gum 31 bubble, carved by young stars' + _NEAR, (0.2870, 0.4497, 0.6270, 0.7503), (0.46, 0.62)),
+                 (closeup, 'carina-roman-rim', "Pillars of dust on the bubble's rim" + _NEAR, (0.4800, 0.6193, 0.6400, 0.7607), (0.57, 0.69)),
+                 (closeup, 'carina-roman-dust', 'A tangle of dark dust beside the bubble' + _NEAR, (0.1300, 0.5393, 0.2900, 0.6807), (0.21, 0.61)),
+                 (closeup, 'carina-roman-jewel-box', 'The Little Jewel Box cluster, NGC 3293' + _NEAR, (0.7450, 0.7381, 0.8850, 0.8619), (0.815, 0.81))])
+    # The Milky Way's center is the whole frame at half size (its cropped copy at that size answered 404): the first crop is where
+    # NASA's own cropped picture sits in it.
+    + _roman(G + 'milky-way-centre-roman-2026.jpg', "The Milky Way's center", 'Galaxies', _PAGAN, 'galactic-center', [
+        (whole, 'milky-way-centre-roman', '300 million stars · ' + _WIDE, (0.0545, 0.0200, 0.9435, 0.9778), (0.3964, 0.6237)),
+        (closeup, 'milky-way-centre-roman-core', 'The very center, glowing orange through the dust' + _NEAR, (0.3489, 0.5950, 0.4439, 0.6486), (0.3964, 0.6218)),
+        (closeup, 'milky-way-centre-roman-nebula', 'A glowing nebula inside a cloud of dark dust' + _NEAR, (0.5509, 0.3430, 0.6609, 0.4052), (0.603, 0.375)),
+        (closeup, 'milky-way-centre-roman-cloud', 'A cloud of dark dust against the stars' + _NEAR, (0.4811, 0.3281, 0.6950, 0.4490), (0.60, 0.38)),
+        (closeup, 'milky-way-centre-roman-lanes', 'Dark dust across the crowded core' + _NEAR, (0.4350, 0.4582, 0.5450, 0.5204), (0.49, 0.49))])
+    # Fornax A and Abell 3128 are single frames in the shape of Roman's camera: the first crop of each is the largest
+    # rectangle clear of the frame's empty corners.
+    + _roman(G + 'fornax-a-roman-2026.jpg', 'Fornax A', 'Galaxies', _PAGAN, 'fornax-a', [
+        (whole, 'fornax-a', 'NGC 1316, with the spiral NGC 1317 · ' + _WIDE, (0.012, 0.168, 0.990, 0.835), (0.468, 0.452)),
+        (closeup, 'fornax-a-shells', 'Its shells of stars, left by a merger' + _NEAR, (0.2900, 0.2881, 0.5900, 0.5719), (0.468, 0.452)),
+        (closeup, 'fornax-a-ngc1317', 'Its neighbor, the spiral NGC 1317' + _NEAR, (0.2950, 0.3038, 0.4350, 0.4362), (0.367, 0.372)),
+        (closeup, 'fornax-a-field', 'Galaxies in the same frame' + _NEAR, (0.0120, 0.3738, 0.1520, 0.5062), (0.09, 0.45))])
+    + _roman(G + 'abell-3128-roman-2026.jpg', 'Abell 3128', 'Deep fields',
+             'NASA, Caltech/IPAC, STScI; Image Processing: Robert Hurt (Caltech/IPAC), Alyssa Pagan (STScI), Joseph DePasquale (STScI), '
+             'Dario Fadda (STScI), Vihang Mehta (Caltech/IPAC), Maxime Rizzo (NASA-GSFC)', 'abell-3128', [
+                 (closeup, 'abell3128', 'A cluster of a few hundred galaxies · ' + _WIDE, (0.008, 0.186, 0.976, 0.832), (0.47, 0.50)),
+                 (closeup, 'abell3128-galaxies', 'Galaxies of the cluster, and thousands far beyond' + _NEAR, (0.3800, 0.2177, 0.5800, 0.4023), (0.50, 0.31)),
+                 (closeup, 'abell3128-core', 'The middle of the cluster' + _NEAR, (0.3300, 0.4001, 0.5900, 0.6399), (0.46, 0.52))])
+    # The bar of the Large Magellanic Cloud is an even carpet of stars, so only its three nebulae are in, with no whole view.
+    + _roman(G + 'lmc-bar-roman-2026.jpg', 'Large Magellanic Cloud', 'Galaxies', _PAGAN + ', Rachel Akeson (Caltech/IPAC), Andrea Bellini (STScI)',
+             'large-magellanic-cloud', [
+                 (closeup, 'lmc-roman-nebula', 'A nebula where stars are forming, and the cluster NGC 1916' + _NEAR, (0.5200, 0.6893, 0.7600, 0.9907), (0.69, 0.84)),
+                 (closeup, 'lmc-roman-arc', 'Glowing gas among the stars of its bar' + _NEAR, (0.3200, 0.7184, 0.4500, 0.8816), (0.40, 0.78)),
+                 (closeup, 'lmc-roman-bubble', 'A bubble of gas among millions of stars' + _NEAR, (0.3250, 0.4172, 0.4250, 0.5428), (0.385, 0.47))])
+)
+
 # Dense star fields compress badly; at 50 they look the same on screen and take about a third less room.
 for _p in PHOTOS:
     if _p['name'] in {'andromeda', 'lmc', 'smc', 'milky-way-centre', 'milky-way', 'omega-centauri-core', 'omega-centauri', '47tuc',
-                      'perseus', 'virgo', 'triangulum', 'antennae', 'ngc3603', 'pandora'}:
+                      'perseus', 'virgo', 'triangulum', 'antennae', 'ngc3603', 'pandora'} \
+            or _p['name'].startswith(('milky-way-centre-roman', 'lmc-roman')):
         _p.setdefault('quality', 50)

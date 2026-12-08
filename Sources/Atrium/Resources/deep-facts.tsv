@@ -1,7 +1,8 @@
 # Facts under Space Tour's deep-space captions, two at a time, shuffled per object. body	fact
 # Each read on the object's release page at ESA/Hubble, ESA/Webb, ESO, NOIRLab, Chandra, ESA or the EHT (see
 # deep-photos.tsv for the pages), 2026-09-28, and those from the Lion Nebula down on 2026-12-03 (CG 4's, Chamaeleon I's and
-# Corona Australis's as the researcher read them: NOIRLab's pages refused a second reading). Distances in light-years.
+# Corona Australis's as the researcher read them: NOIRLab's pages refused a second reading), and Fornax A's, Abell 3128's
+# and the lines on Roman's pictures in NASA's articles of 2026-12-07 on its first images, on 2026-12-08. Distances in light-years.
 Ring Nebula	About 2,500 light-years away
 Ring Nebula	Some 20,000 dense globules of molecular hydrogen
 Ring Nebula	About ten faint arcs lie beyond the main ring
@@ -126,12 +127,16 @@ NGC 1300	Its core hides its own tiny spiral, 3,300 light-years long
 Large Magellanic Cloud	Only 163,000 light-years away
 Large Magellanic Cloud	One of the nearest galaxies to the Milky Way
 Large Magellanic Cloud	VISTA's infrared eye sees through its dust
+Large Magellanic Cloud	Roman saw more than 10 million stars in its bar
+Large Magellanic Cloud	Its pulsing stars anchor the distances measured across the universe
 Small Magellanic Cloud	About 200,000 light-years away
 Small Magellanic Cloud	A twelfth of the distance to Andromeda
 Small Magellanic Cloud	Its stars formed far more recently than in bigger neighbors
 The Milky Way's center	About 25,000 light-years from Earth
 The Milky Way's center	VISTA cataloged 84 million stars in this region
 The Milky Way's center	The full mosaic has nearly nine billion pixels
+The Milky Way's center	Roman's mosaic of it holds 300 million stars
+The Milky Way's center	Its giant black hole hides in the orange glow at the very middle
 The Milky Way	Our own galaxy, seen from Chile, the whole sky in one frame
 The Milky Way	The full original has 800 million pixels
 The Milky Way	Photographed between August 2008 and February 2009
@@ -186,10 +191,13 @@ Carina Nebula	About 260 light-years across
 Carina Nebula	A dozen of its stars weigh 50 to 100 Suns
 Carina Nebula	Its star Eta Carinae is heading for a supernova
 Carina Nebula	Star birth here began three million years ago
+Carina Nebula	Young stars of the cluster NGC 3324 carved its Gum 31 bubble
+Carina Nebula	Roman's picture of it has more than a billion pixels
 Orion Nebula	About 1,350 light-years away, in Orion's sword
 Orion Nebula	About 24 light-years across
 Orion Nebula	You can see it with your own eyes as a fuzzy patch
 Orion Nebula	Hubble counted 3,000 stars in it
+Orion Nebula	Roman's mosaic of it covers about 1,800 square light-years
 Horsehead Nebula	About 1,375 light-years away, in Orion
 Horsehead Nebula	Just south of Alnitak, in Orion's Belt
 Horsehead Nebula	Has about five million years left before it breaks up
@@ -351,3 +359,15 @@ RS Puppis	About 6,500 light-years away
 RS Puppis	It brightens and fades almost fivefold every 40 days or so
 RS Puppis	Over ten times the Sun's mass and 15,000 times as bright
 RS Puppis	Its pulses of light echo outward through the dust around it
+Fornax A	About 65 million light-years away, on the edge of the Fornax Cluster
+Fornax A	Also known as NGC 1316, a lenticular galaxy: part spiral, part elliptical
+Fornax A	Its shells and streams of stars are left from a merger of galaxies
+Fornax A	About three billion years into that merger, and not done yet
+Fornax A	Gas from the merger is feeding the black hole at its core
+Fornax A	Its neighbor NGC 1317 has a ring of new stars around its core
+Fornax A	Roman took in all of it in a single frame, in nine hours
+Abell 3128	About 800 million light-years away
+Abell 3128	A cluster of a few hundred galaxies
+Abell 3128	The red and orange dots are galaxies too, far behind the cluster
+Abell 3128	Thousands of other galaxies lie behind, beside and in front of it
+Abell 3128	One frame of Roman's 300-megapixel camera, wider than the full Moon
