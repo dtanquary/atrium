@@ -238,6 +238,12 @@ private func scratch() throws -> URL {
     forecast.u[0][5] = 27
     #expect(WindPlace.strong(forecast) == 8 && WindField.texels(forecast, at: Date(timeIntervalSince1970: 0)).vmax == 27)
     #expect(WindPlace.strong(WindField.Forecast(centre: forecast.centre, cols: 0, rows: 0)) == 0)
+    // what it costs, every 5 s: a day of a full grid
+    let day = (0..<25).map { hour in (0..<384).map { Float(($0 * 7 + hour * 13) % 23) } }
+    let full = WindField.Forecast(centre: forecast.centre, cols: 24, rows: 16, times: (0..<25).map { Double($0) * 3600 }, u: day, v: day)
+    let began = CFAbsoluteTimeGetCurrent()
+    #expect(WindPlace.strong(full) > 22)
+    print(String(format: "windPlaces: the scale of a day's forecast, 9,600 speeds, took %.2f ms", (CFAbsoluteTimeGetCurrent() - began) * 1000))
 }
 
 /// A map across the date line has every column of tiles: those past the last come from the map's other edge, each

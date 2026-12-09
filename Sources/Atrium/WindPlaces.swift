@@ -113,7 +113,8 @@ struct WindPlace {
     /// cell of a squall on the grid's edge, off the screen (27 m/s south of Sri Lanka in the forecast of 2026-12-08),
     /// which left the monsoon's 8 m/s across the whole Bay of Bengal drawn dim under it.
     /// `ponytail:` sorts the forecast's speeds each time the field is shown, every 5 s: one for each point and hour,
-    /// 9,600 for 24 × 16 points over 25 hours. Kept with the forecast, or a histogram, if a finer grid makes that show.
+    /// 9,600 for 24 × 16 points over 25 hours, 6.6 ms in a debug build. Kept with the forecast, or counted into a
+    /// histogram, if a grid several times finer makes that a dropped frame.
     static func strong(_ forecast: WindField.Forecast) -> Float {
         let speeds = zip(forecast.u, forecast.v).flatMap { zip($0, $1).map { hypot($0, $1) } }.sorted()
         return speeds.isEmpty ? 0 : speeds[speeds.count * 99 / 100]
