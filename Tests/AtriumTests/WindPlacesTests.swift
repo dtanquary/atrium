@@ -143,6 +143,7 @@ private func scratch() throws -> URL {
         #expect(kept.cols == WindPlace.first.cols && kept.rows == WindPlace.first.rows && kept.times.count == 3)
         #expect(abs(kept.centre.latitude - centre.latitude) < 0.01 && abs(kept.centre.longitude - centre.longitude) < 0.01)
         #expect(abs(kept.u[1][0] - 10) < 0.01 && abs(kept.v[1][0]) < 0.01)
+        WindPlace.pickedAt = Date() // again: it is one value for every test, and another may have set it while this one waited
         #expect(place.wanted(zoom: zoom) == nil && place.updated(zoom: zoom) != nil)
 
         // another place, and home, have nothing of it
@@ -254,6 +255,54 @@ private func scratch() throws -> URL {
     #expect(WindField(place: 3, folder: folder).wanted(zoom: 2)?.count == look) // the last look the hour has room for
     calls.add(1)
     #expect((0...WindPlace.all.count).allSatisfy { WindField(place: $0, folder: folder).wanted(zoom: 2) == nil })
+}
+
+/// Picking a place and then another can't spend two fetches past the count: each field asks the count as its fetch
+/// begins, and a request is counted only as it goes, so two begun together are both let begin. The count is asked
+/// again at each request's turn, and the one whose turn comes with no room left is not sent and not counted.
+@MainActor @Test func windPlacesTakeTurnsOnOneCount() async throws {
+    let folder = try scratch(), settled = WindPlace.pickedAt
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let calls = WindCalls(file: folder.appending(path: "wind-calls.json")), look = WindPlace.first.cols * WindPlace.first.rows
+    calls.add(WindCalls.limits.hour - look - 1, at: Date(timeIntervalSinceNow: -120)) // the hour has room for one look, the minute for both
+    let one = WindField(place: 1, folder: folder), other = WindField(place: 2, folder: folder)
+    WindPlace.pickedAt = Date()
+    let begun = [one, other].map { $0.wanted(zoom: 2)?.count }
+    WindPlace.pickedAt = settled // put back before this test first waits: it is one value for every test
+    #expect(begun == [look, look])
+    let first = await one.turn(look), second = await other.turn(look)
+    #expect(first != nil && second == nil && calls.count(in: 3600) == WindCalls.limits.hour - 1)
+    #expect(one.wanted(zoom: 2) == nil && other.wanted(zoom: 2) == nil && WindField(place: 0, folder: folder).wanted(zoom: 2) == nil)
+}
+
+/// Not for every run, and not while live fetching is off (Dave, 2026-12-08): it spends this Mac's Open-Meteo calls,
+/// 96 for a place's first look and the zoom's grid for a fetch in full. Not run yet (docs/wind/places.md, Still open).
+///
+///     WIND_PLACE_FETCH=<folder> ./test.sh --filter windPlaceFetchesAsTheAppWould                     # the North Atlantic's first look, 96 calls in one request
+///     WIND_PLACE_FETCH=<folder> WIND_PLACE_FULL=1 ./test.sh --filter windPlaceFetchesAsTheAppWould   # as once it has stayed: 1,457 calls, a little over 3 minutes
+///
+/// `WIND_PLACE=3` is another place, by its number in the menu, and `WIND_PLACE_ZOOM=1` its region (384 calls in
+/// full). Fetches the place's forecast through the app's own request, with a count of its own, checks what the app
+/// keeps of it, and leaves the reply in the folder under the name `windShots` reads with `WIND_CACHE`
+/// (`wind-2-3-p1.json`), for pictures to be made from.
+@MainActor @Test func windPlaceFetchesAsTheAppWould() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let out = env["WIND_PLACE_FETCH"] else { return }
+    let place = Int(env["WIND_PLACE"] ?? "") ?? 1, zoom = Int(env["WIND_PLACE_ZOOM"] ?? "") ?? 2
+    let grid = env["WIND_PLACE_FULL"] != nil ? WindField.grid(zoom) : WindPlace.first, folder = try scratch()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let field = WindField(place: place, folder: folder), centre = try #require(WindPlace.centre(place, zoom: zoom)), start = Date() // never My location
+    let reply = try #require(await field.fetch(WindField.points(around: centre, zoom: zoom, grid: grid), zoom: zoom, into: field.file(zoom)))
+    let kept = try #require(WindField.Forecast(kept: Data(contentsOf: field.file(zoom))))
+    #expect(reply.count == grid.cols * grid.rows && (kept.cols, kept.rows) == grid && kept.times.count == WindField.schedule(zoom).hours + 1)
+    #expect(abs(kept.centre.latitude - centre.latitude) < 0.5 && abs(remainder(kept.centre.longitude - centre.longitude, 360)) < 0.5)
+    #expect(kept.u.count == kept.times.count && kept.u.joined().contains { $0 != 0 } && kept.held.isSuperset(of: WindField.variables(zoom)))
+    let made = WindCalls(file: folder.appending(path: "wind-calls.json")).made.map { Int($0[1]) }
+    #expect(made == (reply.count == WindPlace.first.cols * WindPlace.first.rows ? [reply.count] : WindField.requests(zoom).map(\.count)))
+    let file = URL(fileURLWithPath: out).appending(path: field.file(zoom).deletingPathExtension().lastPathComponent + ".json")
+    try JSONEncoder().encode(reply).write(to: file)
+    print(String(format: "WINDPLACEFETCH %@ at zoom %d: %d points in %d requests, %.0f s, strong %.1f m/s → %@", WindPlace.all[place - 1].name, zoom,
+                 reply.count, made.count, Date().timeIntervalSince(start), WindPlace.strong(kept), file.path))
 }
 
 /// A place with no forecast yet is never an empty picture: it shows the made-up breeze, as home does, centred on the
