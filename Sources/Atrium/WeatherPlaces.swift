@@ -15,8 +15,8 @@ struct WeatherPlace: Sendable, Equatable {
     /// further), and green where there are trees and bushes. The distances are the picture's and not always the
     /// land's: fog, haze and the clouds' shadows go by them, and flat ground seen from eye height is nearly all
     /// within 50 m, which leaves them nothing to act on, so a flat place's map is baked as its ground seen from
-    /// higher up. Blue is kept for water, 0 everywhere so far: nothing reads it, and nothing is promised of it (a
-    /// trial of the sea as a mirror of the sky failed, 2026-12-03).
+    /// higher up. Blue is water, 0 where a place has none: it is drawn as the land is, a still picture of itself (a
+    /// trial of the sea as a mirror of the sky failed, 2026-12-03), and read only by a place with `openWater`.
     var file: String
     /// Its wind map in Resources, if one has been baked for it (`WeatherGround.wind`, docs/weather/wind.md): without
     /// one the wind crosses its ground as gusts and moves nothing.
@@ -52,6 +52,14 @@ struct WeatherPlace: Sendable, Equatable {
     /// that deep snow covers whole, as it does Fort Ord's hills. On rock the dark faces are the steep ones, where
     /// snow doesn't lie: left bare, a canyon under snow is red walls with white ledges, not a white model of one.
     var snowBare = 0.0
+    /// The most blue to green, in the photograph's values, that a point of its open ground can have and still be grass
+    /// for the seasons to regrade: nil for no such limit, as on Fort Ord, where whatever is greener than it is blue is
+    /// grass. A place with pale flowers in its grass needs one: regraded with a green that has little blue in it,
+    /// white flower heads went blue in autumn and pink in winter.
+    var grassBlue: Double?
+    /// Whether the water its map marks (blue) is open water, a sea or a river that does not freeze, which snow does
+    /// not lie on: false as on Fort Ord, whose map marks none.
+    var openWater = false
 
     enum Year: Sendable {
         /// Grass: dormant straw through the winter, green from three weeks before the oaks' buds break until the
@@ -106,8 +114,25 @@ struct WeatherPlace: Sendable, Equatable {
     static let flint = WeatherPlace(name: "Flint Hills", file: "weather-ground-flint", wind: "weather-ground-flint-wind.png", top: 0.40, level: 0.151, brightness: 1.12,
                                     mist: (0.52, 0.07), green: (rg: 0.81, bg: 0.20), year: .grass, snowEven: 0.3, snowBare: 0.25)
 
+    /// Midewin National Tallgrass Prairie, Illinois, in September: goldenrod and big bluestem in flower to a far line
+    /// of woods (USDA Forest Service photograph by Jamille St Hilaire, public domain). Flat: its map's distances are
+    /// its ground seen from 110 m up, and mist lies on its far field, under the woods. Its near ground is dark between
+    /// its stems and its far field pale, so it is drawn brighter by less than its open ground's median asks (2.0),
+    /// which would burn the far field white.
+    static let midewin = WeatherPlace(name: "Midewin prairie", file: "weather-ground-midewin", top: 0.5, level: 0.126, brightness: 1.4,
+                                      mist: (0.72, 0.12), green: (rg: 0.73, bg: 0.10), deciduous: true, grassBlue: 0.5)
+
+    /// The Olympic coast at Kalaloch, Washington, in March: a grey sand beach and its driftwood under a bluff of
+    /// wind-shaped spruce, with the sea and far headlands at its left (National Park Service photograph, public
+    /// domain). Its map's distances are a flat beach's seen from 45 m up, with the bluff standing on it: nearer than
+    /// the model's own, which hazed the bluff's colour away on a clear day. The sea is drawn as the land is, a still
+    /// picture of water: its map marks it, and snow does not lie on it. Nothing here has a year (sand, driftwood,
+    /// evergreens), and mist lies out on the far beach and the sea.
+    static let olympic = WeatherPlace(name: "Olympic coast", file: "weather-ground-olympic", top: 0.755, level: 0.417, brightness: 1.26,
+                                      mist: (0.68, 0.1), year: .none, openWater: true)
+
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois, sonoran, thunderBasin, vermilion, flint]
+    static let all = [fortOrd, illinois, sonoran, thunderBasin, vermilion, flint, midewin, olympic]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
@@ -175,6 +200,14 @@ struct WeatherPlace: Sendable, Equatable {
                 + " albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.59, 0.11))) * vec3(1.07, 1.0, 0.93), 0.0085 * floor(u_grass.a) * smoothstep(0.3, 0.7, aux.g));"
         }
         if regraded != regrade { changes.append((regrade, regraded)) }
+        if let grassBlue {
+            let greener = "smoothstep(0.04, 0.12, albedo.g - albedo.b)"
+            changes.append((greener, greener + " * (1.0 - smoothstep(\(number(grassBlue - 0.1)), \(number(grassBlue + 0.1)), albedo.b / max(albedo.g, 0.01)))"))
+        }
+        if openWater {
+            let cover = "smoothstep(thr - 0.05, thr + 0.05, lum) * min(u_snow * 3.0, 1.0)"
+            changes.append((cover, cover + " * (1.0 - aux.b)"))
+        }
         if let mist, mist != standard.mist! {
             changes.append(("(aux.r - 0.42) / 0.09", "(aux.r - \(number(mist.at))) / \(number(mist.deep))"))
         }
