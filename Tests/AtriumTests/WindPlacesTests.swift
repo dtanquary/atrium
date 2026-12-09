@@ -9,11 +9,294 @@ import UniformTypeIdentifiers
 
 // Wind's Place menu (docs/wind/places.md): `./test.sh WindPlaces` runs these.
 
+/// An Open-Meteo reply for a grid of points, shaped like a real one: a steady wind from `from` over three hours about
+/// now, with the variables the heights and the isobars ask for beside the surface's, which a parser may want.
+private func reply(_ points: [CLLocationCoordinate2D], from: Double = 270, speed: Double = 10) -> Data {
+    let now = (Date().timeIntervalSince1970 / 3600).rounded(.down) * 3600, times = "[\(now - 3600),\(now),\(now + 3600)]"
+    let three = { (value: Double) in "[\(value),\(value),\(value)]" }
+    let hourly = ["wind_speed_10m": three(speed), "wind_direction_10m": three(from), "wind_speed_850hPa": three(speed * 2),
+                  "wind_direction_850hPa": three(from), "wind_speed_250hPa": three(speed * 5), "wind_direction_250hPa": three(from),
+                  "pressure_msl": three(1013), "temperature_2m": three(10), "temperature_850hPa": three(0)]
+        .map { #""\#($0)":\#($1)"# }.sorted().joined(separator: ",")
+    return Data(("[" + points.map { #"{"latitude":\#($0.latitude),"longitude":\#($0.longitude),"hourly":{"time":\#(times),\#(hourly)}}"# }
+        .joined(separator: ",") + "]").utf8)
+}
+
+/// A folder of its own for a test's forecasts, deleted after: no test writes into the app's caches.
+private func scratch() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "atrium-wind-places-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+/// Until the Place menu is offered, Wind's page lists its Zoom as it always did and nothing else, and a place left
+/// in the settings from a time it was offered counts for nothing: the field is the one for where you are.
+@MainActor @Test func windPlacesStayHiddenUntilOffered() {
+    #expect(WindPlace.rows(WindScene.zoom, offered: false).map(\.key) == ["wind.zoom"])
+    let hidden = WindPlace.rows(WindScene.zoom, offered: false)[0]
+    #expect(hidden.shownWhen == nil && hidden.hiddenWhen == nil && hidden.format == WindScene.zoom.format)
+    // offered: Place, then the Zoom that goes with the pick, each under the one label
+    let offered = WindPlace.rows(WindScene.zoom, offered: true)
+    #expect(offered.map(\.key) == ["wind.place", "wind.zoom", "wind.placeZoom"] && offered.map(\.label) == ["Place", "Zoom", "Zoom"])
+    for place in 0...WindPlace.all.count { // exactly one Zoom shows at any pick
+        #expect(offered[1...].filter { $0.shows(gate: Double(place), hide: Double(place)) }.count == 1)
+    }
+    #expect(offered[1].shows(gate: 0, hide: 0) && offered[2].shows(gate: 3, hide: 3))
+    #expect(WindPlace.knob.standard == 0 && WindPlace.knob.format == .choice(["My location"] + WindPlace.all.map(\.name)))
+
+    let defaults = UserDefaults.standard, before = (defaults.object(forKey: "unfinished"), defaults.object(forKey: "wind.place"),
+                                                    defaults.object(forKey: "wind.zoom"), defaults.object(forKey: "wind.placeZoom"), WindPlace.pickedAt)
+    defer {
+        for (key, value) in [("unfinished", before.0), ("wind.place", before.1), ("wind.zoom", before.2), ("wind.placeZoom", before.3)] { defaults.set(value, forKey: key) }
+        _ = WindField.shared
+        WindPlace.pickedAt = before.4
+    }
+    defaults.removeObject(forKey: "unfinished")
+    defaults.set(3.0, forKey: "wind.place")
+    defaults.set(0.0, forKey: "wind.zoom")
+    #expect(!WindScene.offers(.places) && WindPlace.picked == 0 && WindField.shared.place == 0 && WindScene.zoomPicked == 0)
+    defaults.set(true, forKey: "unfinished")
+    #expect(WindScene.offers(.places) && WindPlace.picked == 3 && WindField.shared.place == 3)
+    #expect(WindScene.zoomPicked == 2) // a place's own Zoom, half the continent unless changed, not the town left at home
+    defaults.set(0.0, forKey: "wind.placeZoom")
+    #expect(WindScene.zoomPicked == 1)
+    defaults.set(true, forKey: "wind.without.places")
+    #expect(WindPlace.picked == 0 && WindField.shared.place == 0)
+    defaults.removeObject(forKey: "wind.without.places")
+}
+
+/// Each place's centre puts the wind it is known for in the frame: landmarks at its edges are on a 14-inch display's
+/// screen at half the continent, and the land its region is about is on it close up. No place's map or grid of
+/// points comes within reach of the date line or the pole, on a display on its side or stood on end.
+@MainActor @Test func windPlacesFrameTheirWind() {
+    let marks: [(wide: [(Double, Double)], close: [(Double, Double)])] = [
+        ([(53.3, -6.3), (50, -35), (60.4, 5.3), (48.4, -4.5)], [(51.45, -9.8), (55.38, -7.37), (53.4, -3), (54.6, -5.9)]), // Dublin, mid-ocean, Bergen, Brest; Mizen Head, Malin Head, Liverpool, Belfast
+        ([(36.1, -5.35), (35.2, 24.9), (45.4, 12.3), (43.3, 5.4), (32.9, 13.2)], [(38.1, 13.4), (37.5, 15.1), (40.6, 14.3)]), // Gibraltar, Crete, Venice, Marseille, Tripoli; Palermo, Catania, Capri
+        ([(31.6, 130.6), (45.4, 141.7), (37.6, 127), (35, 155)], [(35.7, 139.7), (37.9, 139), (36.6, 136.6)]), // Kagoshima, Wakkanai, Seoul, the Pacific; Tokyo, Niigata, Kanazawa
+        ([(-55.98, -67.27), (-60, -65), (-41.5, -72.9), (-51.7, -57.9)], [(-53.15, -70.9), (-51, -73), (-51.6, -69.2)]), // Cape Horn, the Drake Passage, Puerto Montt, Stanley; Punta Arenas, Torres del Paine, Río Gallegos
+        ([(13.2, -59.5), (20.4, -86.9), (10.4, -75.5), (23.1, -82.4)], [(18.5, -69.9), (18.5, -72.3), (19.9, -73.4)]), // Barbados, Cozumel, Cartagena, Havana; Santo Domingo, Port-au-Prince, the Windward Passage
+        ([(19.7, -155.1), (22, -159.4), (28, -170), (14, -145)], [(19.7, -155.1), (22, -159.4), (21.3, -157.9)]), // Hilo, Lihue, open ocean either side; Hilo, Lihue, Honolulu
+        ([(59.8, -43.9), (64.1, -21.9), (69.2, -51.1), (62, -6.8)], [(64.1, -21.9), (65.7, -18.1), (65.3, -14)]), // Cape Farewell, Reykjavik, Ilulissat, the Faroes; Reykjavik, Akureyri, Seydisfjordur
+        ([(-33.9, 18.4), (-45, 20), (-29.9, 31), (-40, 5)], [(-33.9, 18.4), (-34.8, 20), (-34.36, 18.47)]), // Cape Town, the Forties, Durban; Cape Town, Cape Agulhas, the Cape of Good Hope
+        ([(13.1, 80.3), (22.3, 91.8), (11.6, 92.7), (7, 81)], [(22.57, 88.36), (22.3, 91.8), (21.6, 88.3)]), // Chennai, Chittagong, Port Blair, Sri Lanka; Kolkata, Chittagong, the Sundarbans
+        ([(35.2, -101.8), (46.8, -100.8), (39.7, -105), (41.3, -96)], [(39.7, -104.9), (38.9, -99.3), (41.1, -100.8)]), // Amarillo, Bismarck, Denver, Omaha; Denver, Hays, North Platte
+    ]
+    #expect(marks.count == WindPlace.all.count)
+    let screen = CGSize(width: 1512, height: 982)
+    for (place, mark) in zip(WindPlace.all, marks) {
+        for (zoom, centre, landmarks) in [(2, place.wide, mark.wide), (1, place.close, mark.close)] {
+            #expect(WindPlace.centre(WindPlace.all.firstIndex { $0.name == place.name }! + 1, zoom: zoom)?.latitude == centre.latitude)
+            let map = WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: screen)
+            for (lat, lon) in landmarks {
+                let at = map.point(lon, lat)
+                #expect(CGRect(origin: .zero, size: screen).contains(at), "\(place.name) at zoom \(zoom) leaves out \(lat), \(lon): \(at)")
+            }
+            // the grid is 1.2 of the screen's longer side across, whichever way up the display is
+            let points = WindField.points(around: centre, zoom: zoom), reach = points.map { abs($0.longitude - centre.longitude) }.max()!
+            #expect(reach < 60 && abs(centre.longitude) + reach < 179, "\(place.name) at zoom \(zoom) reaches \(reach)° from \(centre.longitude)")
+            #expect(points.allSatisfy { abs($0.latitude) < 80 }, "\(place.name) at zoom \(zoom) reaches \(points.map(\.latitude).max()!)° N")
+            // stood on end, the map runs half the zoom's span toward the pole
+            let poleward = WindMap.northing(centre.latitude) + (centre.latitude < 0 ? -0.5 : 0.5) * WindField.spans[zoom] / WindMap.radius(at: centre.latitude)
+            #expect(abs(WindMap.latitude(northing: poleward)) < 80, "\(place.name) at zoom \(zoom), stood on end, reaches \(WindMap.latitude(northing: poleward))°")
+        }
+    }
+    #expect(WindPlace.centre(0, zoom: 2) == nil && WindPlace.centre(WindPlace.all.count + 1, zoom: 2) == nil) // My location, and a pick past the list
+}
+
+/// A place keeps its own forecast: what one place has fetched is never shown or counted as another's or as home's,
+/// a place come back to while its forecast is still good asks for nothing, and one whose forecast has aged asks
+/// again, on the coarser grid if it has only just been picked and on the zoom's own once it has stayed, at launch,
+/// or with Refresh Now.
+@MainActor @Test func windPlacesKeepTheirOwnForecasts() throws {
+    let folder = try scratch(), settled = WindPlace.pickedAt
+    defer {
+        try? FileManager.default.removeItem(at: folder)
+        WindPlace.pickedAt = settled
+    }
+    let first = WindPlace.first.cols * WindPlace.first.rows, japan = try #require(WindPlace.all.firstIndex { $0.name == "Japan" }) + 1
+    for zoom in [1, 2] {
+        let full = WindField.grid(zoom).cols * WindField.grid(zoom).rows, centre = try #require(WindPlace.centre(japan, zoom: zoom))
+        WindPlace.pickedAt = Date()
+        var field = WindField(place: japan, folder: folder)
+        // nothing fetched yet: the made-up breeze, over Japan, and a first forecast wanted on the coarser grid
+        #expect(field.forecast(zoom: zoom).times == [0] && field.forecast(zoom: zoom).centre.longitude == centre.longitude)
+        let asked = try #require(field.wanted(zoom: zoom))
+        #expect(asked.count == first && first <= full)
+        #expect(asked.map(\.longitude).min()! < centre.longitude && asked.map(\.longitude).max()! > centre.longitude)
+        #expect(field.wanted(zoom: zoom, force: true)?.count == full) // Refresh Now asks in full
+
+        // its reply lands: a new field for the place reads it, centred there, and asks for nothing more
+        try reply(asked).write(to: field.file(zoom))
+        field = WindField(place: japan, folder: folder)
+        let kept = field.forecast(zoom: zoom)
+        #expect(kept.cols == WindPlace.first.cols && kept.rows == WindPlace.first.rows && kept.times.count == 3)
+        #expect(abs(kept.centre.latitude - centre.latitude) < 0.01 && abs(kept.centre.longitude - centre.longitude) < 0.01)
+        #expect(abs(kept.u[1][0] - 10) < 0.01 && abs(kept.v[1][0]) < 0.01)
+        #expect(field.wanted(zoom: zoom) == nil && field.updated(zoom: zoom) != nil)
+
+        // another place, and home, have nothing of it
+        for other in [0, japan + 1] {
+            let elsewhere = WindField(place: other, folder: folder)
+            #expect(elsewhere.forecast(zoom: zoom).times == [0] && elsewhere.updated(zoom: zoom) == nil && elsewhere.wanted(zoom: zoom) != nil)
+            #expect(elsewhere.file(zoom) != field.file(zoom) && elsewhere.file(zoom).deletingLastPathComponent().path == folder.path)
+        }
+
+        // aged past its term: asked again, coarse while the place has only just been picked, in full once it has stayed
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -WindField.every - 60)], ofItemAtPath: field.file(zoom).path)
+        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == first)
+        WindPlace.pickedAt = Date(timeIntervalSinceNow: -WindPlace.settle - 60)
+        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == full)
+        WindPlace.pickedAt = nil // picked before launch
+        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == full)
+        // and a reply on the zoom's own grid reads as well as the first look's did
+        try reply(WindField.points(around: centre, zoom: zoom)).write(to: field.file(zoom))
+        #expect(WindField(place: japan, folder: folder).forecast(zoom: zoom).cols == WindField.grid(zoom).cols)
+    }
+    // home asks on its own grid whatever was just picked, as it did before there were places
+    WindPlace.pickedAt = Date()
+    #expect(WindField(place: 0, folder: folder).wanted(zoom: 2)?.count == WindField.grid(2).cols * WindField.grid(2).rows)
+
+    // every place and zoom has a file of its own, twenty in all, beside home's
+    let files = (0...WindPlace.all.count).flatMap { place in [1, 2].map { WindField(place: place, folder: folder).file($0).lastPathComponent } }
+    #expect(Set(files).count == files.count && files.count == 2 * WindPlace.all.count + 2)
+}
+
+/// What the places keep on disk is bounded: a place's forecast is deleted two days after it arrived, by when its
+/// hours have run out, as any forecast lands. Home's, and anything else in the folder, is left alone.
+@MainActor @Test func windPlacesForecastsAreDeletedAfterTwoDays() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let home = WindField(place: 0, folder: folder).file(2), old = WindField(place: 4, folder: folder).file(2), fresh = WindField(place: 5, folder: folder).file(1)
+    let other = folder.appending(path: "clouds.jpg")
+    for file in [home, old, fresh, other] { try Data(count: 10).write(to: file) }
+    for file in [home, old, other] { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -WindPlace.keep - 60)], ofItemAtPath: file.path) }
+    WindPlace.prune(folder)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == [other, home, fresh].map(\.lastPathComponent).sorted())
+}
+
+/// The rule the Place menu is built to (Open-Meteo counts every point as a call, and gives 10,000 a day): stepping
+/// through every place in one sitting costs under 4,000 calls at either zoom, and a day spent on any one place costs
+/// no more than a day at home.
+@MainActor @Test func windPlacesCostLessThanADayAtHome() throws {
+    let folder = try scratch(), settled = WindPlace.pickedAt
+    defer {
+        try? FileManager.default.removeItem(at: folder)
+        WindPlace.pickedAt = settled
+    }
+    let fetches = Int(86400 / WindField.every) // a day's, at home or anywhere
+    for zoom in [1, 2] {
+        let full = WindField.grid(zoom).cols * WindField.grid(zoom).rows
+        WindPlace.pickedAt = Date() // each place as it is picked, with nothing kept for it
+        let steps = try (1...WindPlace.all.count).map { try #require(WindField(place: $0, folder: folder).wanted(zoom: zoom)).count }
+        #expect(steps.reduce(0, +) < 4000, "stepping through the places at zoom \(zoom) costs \(steps.reduce(0, +)) calls")
+        // the first day on a place: its first look, then the day's other forecasts in full. Every day after, and a
+        // day on a place the app was launched on, is the same forecasts as home's
+        #expect(steps.allSatisfy { $0 + (fetches - 1) * full <= fetches * full })
+        WindPlace.pickedAt = nil
+        #expect(try (1...WindPlace.all.count).allSatisfy { try #require(WindField(place: $0, folder: folder).wanted(zoom: zoom)).count == full })
+        print("windPlaces: stepping through \(steps.count) places at zoom \(zoom) costs \(steps.reduce(0, +)) calls; a day at home \(fetches * full)")
+    }
+}
+
+/// A place with no forecast yet is never an empty picture: it shows the made-up breeze, as home does, centred on the
+/// place, blowing everywhere, and south of the equator with its low turning the way lows do there.
+@MainActor @Test func windPlaceWithoutAForecastStillBlows() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    /// The breeze's turning, summed over the grid: positive is anticlockwise.
+    func turning(_ breeze: WindField.Forecast) -> Float {
+        var sum: Float = 0
+        for j in 1..<breeze.rows - 1 { for i in 1..<breeze.cols - 1 {
+            let at = { (di: Int, dj: Int) in (j + dj) * breeze.cols + i + di }
+            sum += breeze.v[0][at(1, 0)] - breeze.v[0][at(-1, 0)] - breeze.u[0][at(0, 1)] + breeze.u[0][at(0, -1)]
+        } }
+        return sum
+    }
+    for (index, place) in WindPlace.all.enumerated() {
+        for zoom in [1, 2] {
+            let breeze = WindField(place: index + 1, folder: folder).forecast(zoom: zoom), centre = zoom == 2 ? place.wide : place.close
+            #expect(breeze.centre.latitude == centre.latitude && breeze.centre.longitude == centre.longitude)
+            #expect(breeze.u[0].count == breeze.cols * breeze.rows && zip(breeze.u[0], breeze.v[0]).allSatisfy { hypot($0, $1) > 0.5 }, "\(place.name) has still air")
+            #expect(turning(breeze) * Float(centre.latitude) > 0, "\(place.name)'s low turns the wrong way")
+            let texels = WindField.texels(breeze, at: Date())
+            #expect(texels.vmax > 5 && Set(stride(from: 0, to: texels.bytes.count, by: 4).map { texels.bytes[$0] }).count > 20)
+        }
+    }
+    // home's breeze is as it was, north or south
+    let north = WindField.Forecast(centre: CLLocationCoordinate2D(latitude: 40, longitude: -90), cols: 2, rows: 2, times: [0], u: [[1, 2, 3, 4]], v: [[5, 6, 7, 8]])
+    #expect(WindPlace.southern(north).u == north.u && WindPlace.southern(north).v == north.v)
+    var south = north
+    south.centre.latitude = -40
+    #expect(WindPlace.southern(south).u == [[3, 4, 1, 2]] && WindPlace.southern(south).v == [[-7, -8, -5, -6]])
+}
+
+/// A map across the date line has every column of tiles: those past the last come from the map's other edge, each
+/// keeping its own number to be drawn by, where there was a bare strip. None of the places needs it.
+@MainActor @Test func windMapCrossesTheDateLine() {
+    let size = CGSize(width: 1512, height: 982)
+    for longitude in [178.0, -178, 180] {
+        let map = WindMap(centre: CLLocationCoordinate2D(latitude: -41, longitude: longitude), kmAcross: 3500, size: size)
+        let tiles = map.earthTiles(Imagery.layers(2)), columns = Set(tiles.map(\.column)).sorted(), rows = Set(tiles.map(\.row))
+        #expect(tiles.allSatisfy { $0.level == 5 } && tiles.count == columns.count * rows.count)
+        #expect(columns == Array(columns.first!...columns.last!) && columns.count >= 5) // 9° tiles, 46° of longitude across
+        #expect(columns.first! < 0 || columns.last! > 39) // past the map's edge, as numbered
+        let named = Set(tiles.map { Int($0.remote.deletingPathExtension().lastPathComponent)! })
+        #expect(named.isSubset(of: Set(0...39)) && named.contains(0) && named.contains(39) && named.count == columns.count)
+        // drawn where they belong: the tile numbered one past the edge sits to the right of the last
+        let west = { (column: Int) in map.point(Double(column) * 9 - 180, -41).x }
+        #expect(zip(columns, columns.dropFirst()).allSatisfy { west($1) > west($0) })
+    }
+    // and the wind's grid over it: asked for inside ±180°, and its middle found from a reply that jumps from 180° to −180°
+    let points = WindField.points(around: CLLocationCoordinate2D(latitude: -41, longitude: 178), zoom: 2)
+    let centre = WindField.forecast(from: reply(points), zoom: 2)?.centre
+    #expect(points.allSatisfy { abs($0.longitude) <= 180 } && points.contains { $0.longitude < 0 })
+    #expect(centre.map { abs(remainder($0.longitude - 178, 360)) < 0.01 && abs($0.latitude + 41) < 0.01 } == true)
+    for place in WindPlace.all {
+        for (zoom, centre) in [(2, place.wide), (1, place.close)] {
+            let tiles = WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: size, pixels: 2).earthTiles(Imagery.layers(2))
+            #expect(!tiles.isEmpty && tiles.allSatisfy { $0.column >= 0 && $0.column < Int(360 / (288 / pow(2, Double($0.level)))) }, "\(place.name) reaches the date line")
+        }
+    }
+}
+
+/// With `WIND_PLACES_LIST` naming a file, writes what a look at every place needs fetched, a line each: the map's
+/// tiles (`tile`, its address, where the app keeps it) for Earth by day on a 14-inch display, and a trial request for
+/// its first forecast (`forecast`, the address, where the place keeps it) on the first look's grid, or the one
+/// `WIND_PLACES_GRID` gives (`24x16`). The request is this test's, for trials outside the app: the nine variables
+/// Wind's heights and isobars ask for, 48 hours, GFS.
+/// With `WIND_CACHE` naming a folder too, the files are in it and not in the app's caches (docs/wind/places.md).
+@MainActor @Test func windPlacesList() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let list = env["WIND_PLACES_LIST"] else { return }
+    let size = (env["WIND_PLACES_GRID"] ?? "").split(separator: "x").compactMap { Int($0) }
+    let grid = size.count == 2 ? (cols: size[0], rows: size[1]) : WindPlace.first
+    var lines: [String] = []
+    for (index, place) in WindPlace.all.enumerated() {
+        for (zoom, centre) in [(2, place.wide), (1, place.close)] {
+            let map = WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: CGSize(width: 1512, height: 982), pixels: 2)
+            lines += map.earthTiles(Imagery.layers(2)).map { "tile\t\($0.remote.absoluteString)\t\($0.file.path)" }
+            let points = WindField.points(around: centre, zoom: zoom, grid: grid)
+            var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+            url.queryItems = [
+                URLQueryItem(name: "latitude", value: points.map { String(format: "%.2f", $0.latitude) }.joined(separator: ",")),
+                URLQueryItem(name: "longitude", value: points.map { String(format: "%.2f", $0.longitude) }.joined(separator: ",")),
+                URLQueryItem(name: "hourly", value: "wind_speed_10m,wind_direction_10m,wind_speed_850hPa,wind_direction_850hPa,wind_speed_250hPa,wind_direction_250hPa,pressure_msl,temperature_2m,temperature_850hPa"),
+                URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "48"),
+                URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
+                URLQueryItem(name: "cell_selection", value: "nearest"), URLQueryItem(name: "models", value: "gfs_global"),
+            ]
+            lines.append("forecast\t\(url.url!.absoluteString)\t\(WindField(place: index + 1).file(zoom).path)")
+        }
+    }
+    try Data((Set(lines).sorted().joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: list))
+}
+
 /// Renders Wind at each of the looks in `WIND_SHOTS`, all in one queued run: `name:key=value,key=value;name:…`, where
 /// the key `appearance` takes `light` or `dark` and every other is a setting, as `SNAPSHOT_DEFAULTS` takes them. Each
 /// is saved to `SNAPSHOT_DIR` as `<name>.jpg` at a pixel a point, after `SNAPSHOT_SECONDS` (8), with its cost per
-/// frame over the last second and a hash of its pixels at full size: with `WIND_SEED` set, two renders of the same
-/// wind and map are the same to the byte, so equal hashes say a change left the picture alone.
+/// frame over the last second, how long the scene took to build, and a hash of its pixels at full size: with
+/// `WIND_SEED` set, two renders of the same wind and map are the same to the byte, so equal hashes say a change left
+/// the picture alone.
 ///
 ///     WIND_SEED=1 WIND_SHOTS="standard:;night:wind.map=3;paper:appearance=light" SNAPSHOT_DIR=/some/dir ./test.sh --filter windShots
 @MainActor @Test func windShots() throws {
@@ -42,8 +325,9 @@ import UniformTypeIdentifiers
         }
         defer { for pair in settings { UserDefaults.standard.removeObject(forKey: String(pair[0])) } }
 
-        let renderer = SKRenderer(device: device)
+        let renderer = SKRenderer(device: device), began = CFAbsoluteTimeGetCurrent()
         renderer.scene = wind(size: size)
+        let built = CFAbsoluteTimeGetCurrent() - began
         let texture = try #require(device.makeTexture(descriptor: descriptor)), pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
@@ -79,24 +363,6 @@ import UniformTypeIdentifiers
         let file = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(file, try #require(small.makeImage()), [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         #expect(CGImageDestinationFinalize(file))
-        print(String(format: "windShots %@: hash %@, cpu≈%.2f ms, gpu %.2f ms per frame → %@", name, hash, cpu / 30 * 1000, gpu / 30 * 1000, url.path))
-    }
-}
-
-/// A map across the date line has every column of tiles: those past the last come from the map's other edge, each
-/// keeping its own number to be drawn by, where there was a bare strip.
-@MainActor @Test func windMapCrossesTheDateLine() {
-    let size = CGSize(width: 1512, height: 982)
-    for longitude in [178.0, -178, 180] {
-        let map = WindMap(centre: CLLocationCoordinate2D(latitude: -41, longitude: longitude), kmAcross: 3500, size: size)
-        let tiles = map.earthTiles(Imagery.layers(2)), columns = Set(tiles.map(\.column)).sorted(), rows = Set(tiles.map(\.row))
-        #expect(tiles.allSatisfy { $0.level == 5 } && tiles.count == columns.count * rows.count)
-        #expect(columns == Array(columns.first!...columns.last!) && columns.count >= 5) // 9° tiles, 46° of longitude across
-        #expect(columns.first! < 0 || columns.last! > 39) // past the map's edge, as numbered
-        let named = Set(tiles.map { Int($0.remote.deletingPathExtension().lastPathComponent)! })
-        #expect(named.isSubset(of: Set(0...39)) && named.contains(0) && named.contains(39) && named.count == columns.count)
-        // drawn where they belong: the tile numbered one past the edge sits to the right of the last
-        let west = { (column: Int) in map.point(Double(column) * 9 - 180, -41).x }
-        #expect(zip(columns, columns.dropFirst()).allSatisfy { west($1) > west($0) })
+        print(String(format: "windShots %@: hash %@, cpu≈%.2f ms, gpu %.2f ms per frame, built in %.0f ms → %@", name, hash, cpu / 30 * 1000, gpu / 30 * 1000, built * 1000, url.path))
     }
 }

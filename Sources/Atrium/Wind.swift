@@ -35,7 +35,7 @@ final class WindScene: SKScene, BatteryPaced {
     nonisolated static let density = Knob(key: "wind.density", label: "Density", range: 0.1...1, standard: 0.6, section: "Streaks")
     /// A faint pool of the palette's colour where it blows, under the streaks, after nullschool's overlay of speed.
     nonisolated static let wash = Knob(key: "wind.wash", label: "Speed wash", range: 0...0.25, standard: 0.1, section: "Streaks")
-    nonisolated static let knobs = [zoom, background, opacity, brightness, saturation, look, speed, length, density, wash]
+    nonisolated static let knobs = WindPlace.rows(zoom, offered: offers(.places)) + [background, opacity, brightness, saturation, look, speed, length, density, wash]
 
     /// What is being built from Dave's picks of 2026-12-08 (docs/wind.md), each offered only while the `unfinished`
     /// default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift): without it Settings lists
@@ -68,7 +68,7 @@ final class WindScene: SKScene, BatteryPaced {
     private let ground = (kind: SKUniform(name: "u_kind", float: 0), opacity: SKUniform(name: "u_opacity", float: 0.35),
                           brightness: SKUniform(name: "u_brightness", float: 1), saturation: SKUniform(name: "u_saturation", float: 0.4))
     private var clockTime: Double = 0, lastUpdate: TimeInterval?, sinceField: TimeInterval = 0
-    private var zoomShown = -1, backgroundShown = -1, mapCentre = CLLocationCoordinate2D()
+    private var zoomShown = -1, backgroundShown = -1, placeShown = -1, mapCentre = CLLocationCoordinate2D()
     private let dark = systemIsDark, base: SIMD3<Float>
     /// The display's pixels to a point, which the map is drawn at.
     private lazy var pixels = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
@@ -126,15 +126,15 @@ final class WindScene: SKScene, BatteryPaced {
         uniforms.trail.floatValue = Float(2 * Self.length.value)
         // a town's streaks run three times as far across the screen as half a continent's, so fewer of them make as
         // much ink: at the full count they were an even haze with the map lost under it
-        uniforms.density.floatValue = Float(Self.density.value) * (Int(Self.zoom.value) == 0 ? 0.4 : 1)
+        uniforms.density.floatValue = Float(Self.density.value) * (Self.zoomPicked == 0 ? 0.4 : 1)
         uniforms.wash.floatValue = Float(Self.wash.value) * (dark ? 1 : 0.5) // ink on paper reads stronger
         ground.opacity.floatValue = Float(Self.opacity.value)
         ground.brightness.floatValue = Float(Self.brightness.value)
         ground.saturation.floatValue = Float(Self.saturation.value)
-        let wanted = (zoom: Int(Self.zoom.value), background: Int(Self.background.value))
-        guard wanted.zoom != zoomShown || wanted.background != backgroundShown else { return }
-        let rezoom = wanted.zoom != zoomShown
-        (zoomShown, backgroundShown) = wanted
+        let wanted = (zoom: Self.zoomPicked, background: Int(Self.background.value), place: WindPlace.picked)
+        guard wanted.zoom != zoomShown || wanted.background != backgroundShown || wanted.place != placeShown else { return }
+        let rezoom = wanted.zoom != zoomShown || wanted.place != placeShown // another place is another map and another grid, as a zoom is
+        (zoomShown, backgroundShown, placeShown) = wanted
         drawMap()
         fetchEarth()
         if rezoom {
@@ -232,6 +232,9 @@ final class WindScene: SKScene, BatteryPaced {
         if sinceField > 5 {
             sinceField = 0
             showField()
+            // a place asks as soon as it may, where home waits for its five minutes: its first forecast can be refused
+            // (Open-Meteo's limit by the minute, while stepping through the places), and the breeze it shows till then is made up
+            if placeShown != 0, view != nil { poll() }
         }
     }
 
@@ -334,7 +337,14 @@ final class WindScene: SKScene, BatteryPaced {
 /// 2026-09-30). That's at most 384 or 1,536 calls a day. The wind blends from hour to hour, keeps going offline, and
 /// the last reply for each zoom is cached on disk so it shows at once.
 @MainActor final class WindField {
-    static let shared = WindField()
+    /// The field of the place picked in Settings (`WindPlace.field`): where you are, or one of the places, each with
+    /// forecasts and a last try of its own. Anything counted across them all can't be kept in one of these.
+    static var shared: WindField { WindPlace.field }
+    /// Which place this is the field of: 0 for where you are.
+    let place: Int
+    private let folder: URL
+
+    init(place: Int = 0, folder: URL = WindField.folder) { (self.place, self.folder) = (place, folder) }
     /// Posted when a new forecast lands.
     static let changed = Notification.Name("WindField.changed")
     static let texels = (x: 93, y: 61)
@@ -355,21 +365,21 @@ final class WindScene: SKScene, BatteryPaced {
 
     /// Where a zoom's last reply is kept. `-2` since 2026-12-03, when the grid's rows moved onto the map's Mercator
     /// and half the continent went to one model: the replies before, named without it, are for other points.
-    private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-2.json") }
+    private static func cache(_ zoom: Int) -> URL { folder.appending(path: "wind-\(zoom)-2.json") }
+    /// This place's, beside it (`WindPlace.file`).
+    func file(_ zoom: Int) -> URL { WindPlace.file(folder.appending(path: Self.cache(zoom).lastPathComponent), place: place) }
+    /// The middle of this place's map: where you are, or the place's own centre for the zoom.
+    private func centre(_ zoom: Int) -> CLLocationCoordinate2D { WindPlace.centre(place, zoom: zoom) ?? Location.shared.coordinate }
+    /// Lets go of the forecasts in memory, as its place is left: they are on disk.
+    func forget() { forecasts = [:] }
 
     /// Fetches the forecast for a zoom once what we have is `every` old or for somewhere else, at most every 10 minutes
     /// however many displays ask; or now with `force` (Refresh Now), if the last try was over `cooldown` ago. Posts
     /// `changed` once a new one has landed.
     func poll(zoom: Int, force: Bool = false) {
-        let here = Location.shared.coordinate, file = Self.cache(zoom), centre = forecast(zoom: zoom).centre
-        let spacing = Self.spans[zoom] / 111 / Double(Self.grid(zoom).cols) // degrees, roughly
-        let moved = abs(centre.latitude - here.latitude) > spacing || abs(remainder(centre.longitude - here.longitude, 360)) > spacing
-        // made up (nothing on disk, or a cache from another grid, which forecast(zoom:) doesn't keep) counts as stale
-        let stale = forecasts[zoom] == nil || abs(Date().timeIntervalSince(updated(zoom: zoom) ?? .distantPast)) > Self.every
-        let since = abs(Date().timeIntervalSince(lastTry[zoom] ?? .distantPast))
-        guard force ? since > Self.cooldown : since > 600 && (stale || moved) else { return }
+        guard let points = wanted(zoom: zoom, force: force) else { return }
+        let file = self.file(zoom), folder = folder
         lastTry[zoom] = Date()
-        let points = Self.points(around: here, zoom: zoom)
         var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         url.queryItems = [
             URLQueryItem(name: "latitude", value: points.map { String(format: "%.2f", $0.latitude) }.joined(separator: ",")), // ~1 km, as Weather
@@ -378,7 +388,7 @@ final class WindScene: SKScene, BatteryPaced {
             URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "24"),
             URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "cell_selection", value: "nearest"),
-        ] + (zoom == 2 ? [URLQueryItem(name: "models", value: "gfs_global")] : []) // one model for half a continent, see the type's note
+        ] + (zoom == 2 || place != 0 ? [URLQueryItem(name: "models", value: "gfs_global")] : []) // one model for half a continent, see the type's note, and for a place's region
         Task {
             guard let (data, _) = try? await URLSession.shared.data(from: url.url!), let forecast = Self.forecast(from: data, zoom: zoom)
             else { return }
@@ -386,21 +396,37 @@ final class WindScene: SKScene, BatteryPaced {
             try? data.write(to: file)
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent().appending(path: "wind-\(zoom).json")) // the reply before 2026-12-03
             forecasts[zoom] = forecast
+            WindPlace.prune(folder)
             NotificationCenter.default.post(name: Self.changed, object: nil)
         }
     }
 
+    /// The grid's points `poll` would ask for now, or nil while it should not: what it has is still good and for
+    /// here, or it asked too lately. A place with nothing real to show asks again after `WindPlace.retry`, and takes
+    /// its first forecast on a coarser grid (`WindPlace.grid`).
+    func wanted(zoom: Int, force: Bool = false) -> [CLLocationCoordinate2D]? {
+        let here = centre(zoom), centre = forecast(zoom: zoom).centre
+        let spacing = Self.spans[zoom] / 111 / Double(Self.grid(zoom).cols) // degrees, roughly
+        let moved = abs(centre.latitude - here.latitude) > spacing || abs(remainder(centre.longitude - here.longitude, 360)) > spacing
+        // made up (nothing on disk, or a cache from another grid, which forecast(zoom:) doesn't keep) counts as stale
+        let stale = forecasts[zoom] == nil || abs(Date().timeIntervalSince(updated(zoom: zoom) ?? .distantPast)) > Self.every
+        let since = abs(Date().timeIntervalSince(lastTry[zoom] ?? .distantPast))
+        let wait = place != 0 && forecasts[zoom] == nil ? WindPlace.retry : 600
+        guard force ? since > Self.cooldown : since > wait && (stale || moved) else { return nil }
+        return Self.points(around: here, zoom: zoom, grid: WindPlace.grid(zoom, place: place, force: force))
+    }
+
     /// When the forecast on disk for a zoom arrived.
     func updated(zoom: Int) -> Date? {
-        (try? Self.cache(zoom).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        (try? file(zoom).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
     /// When Refresh Now can next fetch a zoom.
     func available(zoom: Int) -> Date { (lastTry[zoom] ?? .distantPast) + Self.cooldown }
 
     /// The grid's points around a place, even on the map (`WindMap`'s Mercator): west to east, then south to north.
-    static func points(around here: CLLocationCoordinate2D, zoom: Int) -> [CLLocationCoordinate2D] {
-        let km = spans[zoom], radius = WindMap.radius(at: here.latitude), middle = WindMap.northing(here.latitude), (cols, rows) = grid(zoom)
+    static func points(around here: CLLocationCoordinate2D, zoom: Int, grid: (cols: Int, rows: Int)? = nil) -> [CLLocationCoordinate2D] {
+        let km = spans[zoom], radius = WindMap.radius(at: here.latitude), middle = WindMap.northing(here.latitude), (cols, rows) = grid ?? Self.grid(zoom)
         return (0..<rows).flatMap { j in (0..<cols).map { i in
             let x = (Double(i) / Double(cols - 1) - 0.5) * 1.2 * km, y = (Double(j) / Double(rows - 1) - 0.5) * 0.8 * km
             return CLLocationCoordinate2D(latitude: WindMap.latitude(northing: middle + y / radius),
@@ -410,7 +436,6 @@ final class WindScene: SKScene, BatteryPaced {
 
     /// A forecast from an Open-Meteo reply for a zoom's grid of points.
     static func forecast(from reply: Data, zoom: Int) -> Forecast? {
-        let (cols, rows) = grid(zoom)
         struct Point: Decodable {
             struct Hourly: Decodable {
                 let time: [Double], speed: [Double?], from: [Double?]
@@ -418,7 +443,9 @@ final class WindScene: SKScene, BatteryPaced {
             }
             let latitude: Double, longitude: Double, hourly: Hourly
         }
-        guard let points = try? JSONDecoder().decode([Point].self, from: reply), points.count == cols * rows,
+        // the zoom's own grid, or the coarser one a place's first forecast is asked on
+        guard let points = try? JSONDecoder().decode([Point].self, from: reply),
+              let (cols, rows) = [grid(zoom), WindPlace.first].first(where: { $0.cols * $0.rows == points.count }),
               let times = points.first?.hourly.time, !times.isEmpty else { return nil }
         // the middle of the grid; the reply's points are the model's cells nearest the ones asked for
         let first = points[0].longitude
@@ -443,7 +470,7 @@ final class WindScene: SKScene, BatteryPaced {
     /// The forecast for a zoom, from memory or the disk cache, or a made-up breeze with a low to the north-east.
     func forecast(zoom: Int) -> Forecast {
         if let known = forecasts[zoom] { return known }
-        if let data = try? Data(contentsOf: Self.cache(zoom)), let cached = Self.forecast(from: data, zoom: zoom) {
+        if let data = try? Data(contentsOf: file(zoom)), let cached = Self.forecast(from: data, zoom: zoom) {
             forecasts[zoom] = cached
             return cached
         }
@@ -454,7 +481,8 @@ final class WindScene: SKScene, BatteryPaced {
             u.append(5 - y * swirl - x * 1.5)
             v.append(x * swirl + 1.5 * sin(x * 2.5))
         } }
-        return Forecast(centre: Location.shared.coordinate, cols: cols, rows: rows, times: [0], u: [u], v: [v])
+        let breeze = Forecast(centre: centre(zoom), cols: cols, rows: rows, times: [0], u: [u], v: [v])
+        return place == 0 ? breeze : WindPlace.southern(breeze)
     }
 
     /// The wind at a moment, blended between forecast hours, smoothly upsampled (Catmull–Rom) to `texels` as
@@ -693,7 +721,7 @@ struct Imagery {
     /// A tile's address, and where it's kept.
     func tile(level: Int, row: Int, column: Int) -> (remote: URL, file: URL) {
         (URL(string: "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/\(path)/\(level)/\(row)/\(column).\(format)")!,
-         URL.cachesDirectory.appending(path: "com.dtanquary.atrium/earth/\(name)/\(level)/\(row)-\(column).\(format)"))
+         WindField.folder.appending(path: "earth/\(name)/\(level)/\(row)-\(column).\(format)"))
     }
 }
 

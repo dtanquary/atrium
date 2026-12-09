@@ -69,10 +69,10 @@ struct Refresh {
     /// Open-Meteo's weather where you are, shared by Weather, Dappled Light and Rain on Glass.
     @MainActor static let weather = Refresh(run: { LiveWeather.shared.poll(force: true) },
                                             available: { LiveWeather.shared.available }, updated: { LiveWeather.shared.updated })
-    /// Wind's forecast for the zoom picked.
-    @MainActor static let wind = Refresh(run: { WindField.shared.poll(zoom: Int(WindScene.zoom.value), force: true) },
-                                         available: { WindField.shared.available(zoom: Int(WindScene.zoom.value)) },
-                                         updated: { WindField.shared.updated(zoom: Int(WindScene.zoom.value)) })
+    /// Wind's forecast for the place and zoom picked.
+    @MainActor static let wind = Refresh(run: { WindField.shared.poll(zoom: WindScene.zoomPicked, force: true) },
+                                         available: { WindField.shared.available(zoom: WindScene.zoomPicked) },
+                                         updated: { WindField.shared.updated(zoom: WindScene.zoomPicked) })
     /// Earth from Orbit's storms and cloud map.
     @MainActor static let earth = Refresh(run: {
         Storms.shared.poll(around: Location.shared.coordinate, force: true)
