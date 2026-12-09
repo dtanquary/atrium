@@ -37,6 +37,17 @@ final class WindScene: SKScene, BatteryPaced {
     nonisolated static let wash = Knob(key: "wind.wash", label: "Speed wash", range: 0...0.25, standard: 0.1, section: "Streaks")
     nonisolated static let knobs = [zoom, background, opacity, brightness, saturation, look, speed, length, density, wash]
 
+    /// What is being built from Dave's picks of 2026-12-08 (docs/wind.md), each offered only while the `unfinished`
+    /// default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift): without it Settings lists
+    /// none of their rows or picks, and Wind draws and fetches exactly as it did before them. One can be left out alone
+    /// with `wind.without.<its name>`, to see the rest without it. Unhiding one is taking its case out of here.
+    enum Unfinished: String, CaseIterable { case height, isobars, satellite, places, palettes }
+    /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); what Settings lists
+    /// takes it once, as it is at launch.
+    nonisolated static func offers(_ look: Unfinished) -> Bool {
+        UserDefaults.standard.bool(forKey: "unfinished") && !UserDefaults.standard.bool(forKey: "wind.without.\(look.rawValue)")
+    }
+
     /// Calm to strong, for Dark Mode; Light Mode draws the same hues as ink.
     nonisolated static let palettes: [(name: String, stops: [SIMD3<Float>])] = [
         ("Midnight", [[0.16, 0.20, 0.62], [0.36, 0.28, 0.86], [0.30, 0.66, 1.00], [0.80, 0.94, 1.00]]),

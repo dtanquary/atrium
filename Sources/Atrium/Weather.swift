@@ -26,6 +26,17 @@ import SpriteKit
 class WeatherScene: SKScene, BatteryPaced {
     nonisolated static let knobs = settings("weather")
 
+    /// What is being built from Dave's picks of 2026-12-08 (docs/weather.md), each drawn and offered only while the
+    /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift): without it
+    /// Settings lists none of their rows, and Weather draws exactly as it did before them. One can be left out alone
+    /// with `weather.without.<its name>`, to see the rest without it. Unhiding one is taking its case out of here.
+    enum Unfinished: String, CaseIterable { case skies, wind, cover, showers, rate, haze, places }
+    /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); what Settings lists
+    /// takes it once, as it is at launch.
+    nonisolated static func offers(_ look: Unfinished) -> Bool {
+        UserDefaults.standard.bool(forKey: "unfinished") && !UserDefaults.standard.bool(forKey: "weather.without.\(look.rawValue)")
+    }
+
     /// The weather lock, cloud speed, time preview, the grass's seasons and the sunrise view, stored under `prefix`.
     nonisolated static func settings(_ prefix: String) -> [Knob] {
         [
