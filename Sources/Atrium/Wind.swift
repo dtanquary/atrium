@@ -10,10 +10,9 @@ import SpriteKit
 final class WindScene: SKScene, BatteryPaced {
     /// On battery, its wallpaper's 20 fps.
     let batteryRate: Int? = nil
-    /// Trial, until Dave has compared the two on his own screen: `defaults write com.dtanquary.atrium wind.cap30 -bool
-    /// true` holds it to 30 fps on mains power too, within 5 s and with no relaunch. A streak's head moves 1 to 5
-    /// device pixels a frame at 30, along its own line.
-    private(set) var mainsRate: Int? { didSet { if mainsRate != oldValue { NotificationCenter.default.post(name: .batteryRateChanged, object: self) } } }
+    /// 30 fps on any power: a streak's head moves 1 to 4 device pixels a frame at 30 (up to 6 over a town), along its
+    /// own line with a continuous tail behind it, and 60 only doubled the cost (docs/wind.md, Performance).
+    let mainsRate: Int? = 30
     // half the continent nearly always has a low or a front in it, where a region on an ordinary day blows one way;
     // it's also what the menu's tile and the site show
     nonisolated static let zoom = Knob(key: "wind.zoom", label: "Zoom", range: 0...2, standard: 2, section: "Map",
@@ -208,7 +207,6 @@ final class WindScene: SKScene, BatteryPaced {
 
     /// The wind now, blended between forecast hours, into the texture.
     private func showField() {
-        mainsRate = UserDefaults.standard.bool(forKey: "wind.cap30") ? 30 : nil // read here, every 5 s, so `defaults write` shows while it runs
         let centre = WindField.shared.forecast(zoom: zoomShown).centre
         if centre.latitude != mapCentre.latitude || centre.longitude != mapCentre.longitude {
             drawMap()
