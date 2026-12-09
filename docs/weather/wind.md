@@ -68,6 +68,8 @@ A ground carries its map as **one optional property, `WeatherGround.wind`**, the
 7. Add its line to `Resources/weather-credits.tsv` (it is derived from the photo, so it takes the photo's licence).
 8. Render it still and in a wind and look, most of all round each near tree as a band passes: `SNAPSHOT_DEFAULTS="unfinished=1,weather.lock=1,weather.previewTime=1,weather.previewHour=12,weather.windSpeed=30"`.
 
+The bake is repeatable: steps 2 and 3 run again for Fort Ord give the committed map pixel for pixel (checked 2026-12-08), so a change to the script shows as a change to the map.
+
 The shader takes the map's size from the texture, so a map of another size needs no code. It does assume the ground shader's distance law, `(32^d − 1) / 3.1` km: a place whose aux map means something else by its red needs `windAway` changed with it.
 
 ### A ground without a wind map
