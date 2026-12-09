@@ -340,3 +340,23 @@ private let rowsToday = ["wind.zoom", "wind.map", "wind.mapOpacity", "wind.mapBr
     defaults.set(0, forKey: "wind.isobars")
     #expect(layers() == before)
 }
+
+/// Four more palettes, hidden as unfinished: Ember, Sunset, Aurora and Brass. Until they are offered Settings lists
+/// the six of before, Random draws from those six alone, and one of the four left in the defaults from a time it
+/// was offered is no pick at all, so it is drawn as Random. Offered, each is listed after the six and picked by its
+/// name, and Random reaches them.
+@Test func windHiddenPalettesStayOutOfRandom() {
+    let six = ["Midnight", "Sapphire", "Lagoon", "Amethyst", "Garnet", "Silver"], four = ["Ember", "Sunset", "Aurora", "Brass"]
+    #expect(!WindScene.offers(.palettes) && WindScene.offered(more: false).map(\.name) == six)
+    #expect(WindScene.offered(more: true).map(\.name) == six + four && WindScene.morePalettes.allSatisfy { $0.stops.count == 4 })
+    let hidden = WindScene.morePalettes.map(\.stops), shown = WindScene.palettes.map(\.stops)
+    #expect((0..<400).allSatisfy { _ in shown.contains(WindScene.stops(named: "", more: false)) }) // Random
+    #expect((0..<100).allSatisfy { _ in shown.contains(WindScene.stops(named: "Ember", more: false)) })
+    #expect(WindScene.stops(named: "Garnet", more: false) == shown[4] && WindScene.stops(named: "Garnet", more: true) == shown[4])
+    #expect(four.indices.allSatisfy { WindScene.stops(named: four[$0], more: true) == hidden[$0] })
+    #expect((0..<400).contains { _ in hidden.contains(WindScene.stops(named: "", more: true)) })
+    #expect(WindScene.stops(named: "Ember", more: true) == [[0.45, 0.10, 0.06], [0.85, 0.28, 0.08], [1.00, 0.62, 0.20], [1.00, 0.93, 0.70]])
+    // calm to strong, each brighter than the last: the shader's ramp runs through them in order
+    let luma = { (c: SIMD3<Float>) in 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
+    #expect(WindScene.morePalettes.allSatisfy { palette in zip(palette.stops, palette.stops.dropFirst()).allSatisfy { luma($0) < luma($1) } })
+}

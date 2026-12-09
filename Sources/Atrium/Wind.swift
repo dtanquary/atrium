@@ -75,7 +75,25 @@ final class WindScene: SKScene, BatteryPaced {
         ("Garnet", [[0.36, 0.08, 0.26], [0.70, 0.18, 0.34], [0.96, 0.50, 0.40], [1.00, 0.88, 0.72]]),
         ("Silver", [[0.30, 0.32, 0.36], [0.52, 0.55, 0.60], [0.76, 0.79, 0.84], [1.00, 1.00, 1.00]]),
     ]
-    nonisolated static let paletteOptions = palettes.map { ($0.name, Array($0.stops[1...]), Array($0.stops[..<3])) }
+    /// Four warmer ones, from Dave's picks of 2026-12-08: a fire, a dusk, the northern lights and a ship's
+    /// instruments. Listed, and among Random's, only while they are offered (`Unfinished.palettes`).
+    nonisolated static let morePalettes: [(name: String, stops: [SIMD3<Float>])] = [
+        ("Ember", [[0.45, 0.10, 0.06], [0.85, 0.28, 0.08], [1.00, 0.62, 0.20], [1.00, 0.93, 0.70]]),
+        ("Sunset", [[0.30, 0.12, 0.50], [0.80, 0.22, 0.50], [1.00, 0.55, 0.30], [1.00, 0.92, 0.70]]),
+        ("Aurora", [[0.30, 0.14, 0.50], [0.12, 0.55, 0.50], [0.40, 0.95, 0.55], [0.92, 1.00, 0.85]]),
+        ("Brass", [[0.35, 0.24, 0.08], [0.70, 0.50, 0.14], [0.96, 0.78, 0.34], [1.00, 0.96, 0.80]]),
+    ]
+    /// The palettes there are to pick from.
+    nonisolated static func offered(more: Bool = offers(.palettes)) -> [(name: String, stops: [SIMD3<Float>])] {
+        palettes + (more ? morePalettes : [])
+    }
+    /// A palette's stops by its name, of those offered; any other name, the empty one for Random among them, is one
+    /// of them at random. So Random never lands on a palette that isn't listed, and nor does one stored while it was.
+    nonisolated static func stops(named name: String, more: Bool = offers(.palettes)) -> [SIMD3<Float>] {
+        let all = offered(more: more)
+        return (all.first { $0.name == name } ?? all.randomElement()!).stops
+    }
+    nonisolated static let paletteOptions = offered().map { ($0.name, Array($0.stops[1...]), Array($0.stops[..<3])) }
 
     private let field = SKMutableTexture(size: CGSize(width: WindField.texels.x, height: WindField.texels.y))
     private let uniforms = (clock: SKUniform(name: "u_clock", float: 0), vmax: SKUniform(name: "u_vmax", float: 10),
@@ -99,8 +117,7 @@ final class WindScene: SKScene, BatteryPaced {
     ])
 
     override init(size: CGSize) {
-        let name = UserDefaults.standard.string(forKey: "wind.palette") ?? "Midnight" // empty is Random
-        let stops = (Self.palettes.first { $0.name == name } ?? Self.palettes.randomElement()!).stops
+        let stops = Self.stops(named: UserDefaults.standard.string(forKey: "wind.palette") ?? "Midnight") // empty is Random
         // a night sky tinted by the palette's calmest colour, or paper
         base = dark ? stops[0] * 0.2 + 0.055 : simd_mix(SIMD3(0.955, 0.953, 0.94), stops[1], SIMD3(repeating: 0.04))
         super.init(size: size)

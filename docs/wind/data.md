@@ -4,7 +4,7 @@ What Wind asks Open-Meteo for, how often and how it keeps count, and the looks t
 
 - **Files:** `Sources/Atrium/Wind.swift` (`WindField`: the grid, the schedule, the requests, the forecast; `WindScene`: the rows and what they draw), `Sources/Atrium/WindData.swift` (`WindCalls`, the count of calls, and `WindField.Forecast`'s cache), `Sources/Atrium/WindIsobars.swift` (`Isobars`: the lines, the marks and their picture). Tests in `Tests/AtriumTests/WindDataTests.swift`.
 - **Shown now:** 30 fps on mains power, the 47 × 31 grid, the count of calls.
-- **Hidden as unfinished** (`WindScene.Unfinished`, offered only while the `unfinished` default is set): the Height menu (`.height`) and the isobars (`.isobars`). Without that default Settings lists the rows it listed before, the request asks for the two variables it asked for before, and Wind draws what it drew. `defaults write com.dtanquary.atrium wind.without.height -bool true` (or `wind.without.isobars`) leaves one out to see the rest without it.
+- **Hidden as unfinished** (`WindScene.Unfinished`, offered only while the `unfinished` default is set): the Height menu (`.height`), the isobars (`.isobars`) and four more palettes (`.palettes`). Without that default Settings lists the rows it listed before, the request asks for the two variables it asked for before, and Wind draws what it drew. `defaults write com.dtanquary.atrium wind.without.height -bool true` (or `wind.without.isobars`, `wind.without.palettes`) leaves one out to see the rest without it.
 
 ## Settings
 
@@ -12,6 +12,7 @@ What Wind asks Open-Meteo for, how often and how it keeps count, and the looks t
 | --- | --- | --- | --- | --- |
 | `wind.height` | Height (Map, under Zoom) | 0 Surface, 1 Cloud level, 2 Jet stream | 0, Surface | Hidden as unfinished. Not listed at My town, which draws the surface whatever is stored |
 | `wind.isobars` | Isobars (Map, under Height) | 0 off, 1 on | 0, off | Hidden as unfinished, and **off unless turned on** even when offered. Not listed at My town, which draws none |
+| `wind.palette` | Colors | a palette's name, or empty for Random | Midnight | As before, with Ember, Sunset, Aurora and Brass after Silver while they are offered (hidden as unfinished). One of those four stored while it isn't offered is drawn as Random among the six |
 
 Stored as numbers, like every menu. Nothing else is stored for these: no default is written until a row is touched.
 
@@ -69,17 +70,26 @@ Lines of equal pressure at sea level over the map, as a weather chart draws them
 - **Memory:** the picture is 24 MB on the GPU for a 3024 × 1964 display while the switch is on.
 - **At scene build:** the same 20 ms, only when the switch is on.
 
+## Palettes
+
+Four more, after the six cool ones: **Ember** (a fire: dull red through orange to a pale flame), **Sunset** (violet through rose to peach), **Aurora** (violet through teal to green) and **Brass** (dark bronze to pale gold). Dave's call 8 ("new palettes build them"), read as the four the review recommended; the stops are those in `docs/wind.md`.
+
+- `WindScene.morePalettes`, four stops each, calm to strong, each brighter than the last, as the six are. `offered()` is the six, with the four after them while `offers(.palettes)`; Settings' swatches (`paletteOptions`) and the scene (`stops(named:)`) both go by it, so while hidden the four aren't listed, Random never picks one, and one left stored from a time it was offered is drawn as Random among the six.
+- Nothing else changed: a palette is four uniforms, so the cost is the same, and a palette tints the map's night side as the six do (Ember's map is a warm brown, Aurora's nearly neutral).
+- **In Light Mode** the streaks are the three darker stops, as with the six, and the four read as rust, plum, bottle green and bronze on paper: quieter than by night, where they are the point.
+
 ## How to check
 
 ```sh
-./test.sh WindData            # the grid, the requests, the count, the heights, the isobars of a made-up low
+./test.sh WindData            # the grid, the requests, the count, the heights, the isobars of a made-up low, the hidden palettes
+SNAPSHOT_SCENE="Wind" SNAPSHOT_DEFAULTS="unfinished=1,wind.palette=Ember" ./test.sh --filter everySceneRenders   # a new palette
 SNAPSHOT_SCENE="Wind" SNAPSHOT_DEFAULTS="unfinished=1,wind.isobars=1" ./test.sh --filter everySceneRenders   # the isobars, once a forecast with the pressure is cached
 SNAPSHOT_SCENE="Wind" SNAPSHOT_DEFAULTS="unfinished=1,wind.height=2" ./test.sh --filter everySceneRenders   # the jet stream, once a forecast with it is cached
 WIND_FETCH=<a folder> WIND_FETCH_LOOKS=1 ./test.sh --filter windFetchesAsTheAppWould   # a real fetch for 40° N 90° W with everything the looks draw from: 1,457 calls, a little over three minutes
 WIND_FETCH=<a folder> WIND_FETCH_LOOKS=1 WIND_FETCH_ZOOM=1 ./test.sh --filter windFetchesAsTheAppWould   # a region's: 384 calls
 ```
 
-In the app, with `defaults write com.dtanquary.atrium unfinished -bool true` and a relaunch: Settings → Wind → Height, and Isobars under it. The cached forecast has neither the wind higher up nor the pressure, so the first poll, two seconds after Wind is on the desktop, finds it stale and fetches: a region's lands in a second or two, half the continent's in three and a half minutes, and the surface is drawn until then.
+In the app, with `defaults write com.dtanquary.atrium unfinished -bool true` and a relaunch: Settings → Wind → Height, and Isobars under it; the four palettes are at the end of Colors. The cached forecast has neither the wind higher up nor the pressure, so the first poll, two seconds after Wind is on the desktop, finds it stale and fetches: a region's lands in a second or two, half the continent's in three and a half minutes, and the surface is drawn until then.
 
 ## Shortcuts
 - `ponytail:` while the count refuses a fetch, Refresh Now does nothing and says nothing (`docs/wind.md`).
