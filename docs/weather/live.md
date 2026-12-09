@@ -62,8 +62,9 @@ shaders for rain, snow and the rainbow), one section of `Weather.swift` (`// MAR
   too high or the bow has left the picture. At the stand-in place it was there in June from 05:50 to 07:30 by
   standard time and gone by 08:00, and at the equinoxes the whole arch crossed the picture at 07:45; in December
   its nearest foot is off the right edge all morning, so there is none (When a rainbow stands, below). It is faint
-  through a lull and a burst and brightest as the burst eases off, never bright, and a hard shower has the fainter
-  second bow outside it. Snow showers (85, 86) are snow as before.
+  through a lull and a burst and brightest as the burst eases off, never bright. A hard shower adds the second bow
+  outside it at 0.4 of the first, which at this brightness is too faint to pick out: it could not be seen in the
+  renders of a 12 mm/h shower (Still open). Snow showers (85, 86) are snow as before.
 - **A new report eases in** over about a minute: the streaks thicken, the hills fade, the haze deepens, the layer
   spreads or opens. Nothing is built again and nothing jumps. Only another kind of weather (rain turning to snow, a storm arriving) crossfades to a
   new scene, as before.
@@ -394,7 +395,7 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   then rose): real, and strong. And at a low Sun under 90% cloud the broken layer is dark cores with bright rims,
   thin white outlines round its smallest gaps beside the Sun. Both are for Dave's eye.
 - The rainbow is faint on purpose (0.085 of the Sun's colour at its brightest). Real ones are often vivid; one number
-  (`showBow`) makes it so.
+  (`showBow`) makes it so, and brings the second bow, drawn but not visible now, into sight with it.
 - Showers in December have no rainbow at 40° N with the view facing the sunset: the geometry, not a choice. A view
   that turned to face the bow would be another wallpaper.
 - By night the broken layer is only a shade darker than the sky between, lit by the towns' glow at 0.15 to 0.4 of a
@@ -443,8 +444,8 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   light and the veil are the same (no difference of brightness between the two, 0.001).
 - **Where a rainbow stands** was rendered at the stand-in place in June from 05:50 to 08:00 (there from 05:50, gone
   by 08:00), at the equinoxes at 07:45 and 08:45 (the whole arch, then its left half), in December at 08:45, 09:30
-  and noon (none), at a low evening Sun and by night (none), and in light and hard showers (fainter; with the second
-  bow).
+  and noon (none), at a low evening Sun and by night (none), and in light and hard showers (fainter in the
+  light one; in the hard one, at 12 mm/h in June and September, the second bow could not be made out by eye).
 - **Each look alone:** with `unfinished` set and both looks left out (`weather.without.rate`, `.haze`) six of those
   looks have today's pixels again; with rain and snow by rate left out, rain, snow and a storm do (haze stays out of
   them); with haze left out, clear, partly cloudy and overcast days do; and fog has today's pixels with both on.
