@@ -2,15 +2,16 @@
 
 What Wind asks Open-Meteo for, how often and how it keeps count, and the looks that came with Dave's picks of 2026-12-08 from the review of Wind (`docs/wind.md`, Dave's feedback): the finer grid for half the continent, the Height menu, the isobars and four palettes. `docs/wind.md` is the wallpaper's own doc; this one is the part built on the branch `wind-data`.
 
-- **Files:** `Sources/Atrium/Wind.swift` (`WindField`: the grid, the schedule, the requests, the forecast; `WindScene`: the rows and what they draw), `Sources/Atrium/WindData.swift` (`WindCalls`, the count of calls, and `WindField.Forecast`'s cache). Tests in `Tests/AtriumTests/WindDataTests.swift`.
+- **Files:** `Sources/Atrium/Wind.swift` (`WindField`: the grid, the schedule, the requests, the forecast; `WindScene`: the rows and what they draw), `Sources/Atrium/WindData.swift` (`WindCalls`, the count of calls, and `WindField.Forecast`'s cache), `Sources/Atrium/WindIsobars.swift` (`Isobars`: the lines, the marks and their picture). Tests in `Tests/AtriumTests/WindDataTests.swift`.
 - **Shown now:** 30 fps on mains power, the 47 × 31 grid, the count of calls.
-- **Hidden as unfinished** (`WindScene.Unfinished`, offered only while the `unfinished` default is set): the Height menu (`.height`). Without that default Settings lists the rows it listed before, the request asks for the two variables it asked for before, and Wind draws what it drew. `defaults write com.dtanquary.atrium wind.without.height -bool true` leaves one out to see the rest without it.
+- **Hidden as unfinished** (`WindScene.Unfinished`, offered only while the `unfinished` default is set): the Height menu (`.height`) and the isobars (`.isobars`). Without that default Settings lists the rows it listed before, the request asks for the two variables it asked for before, and Wind draws what it drew. `defaults write com.dtanquary.atrium wind.without.height -bool true` (or `wind.without.isobars`) leaves one out to see the rest without it.
 
 ## Settings
 
 | Key | Row | Values | Standard | Notes |
 | --- | --- | --- | --- | --- |
 | `wind.height` | Height (Map, under Zoom) | 0 Surface, 1 Cloud level, 2 Jet stream | 0, Surface | Hidden as unfinished. Not listed at My town, which draws the surface whatever is stored |
+| `wind.isobars` | Isobars (Map, under Height) | 0 off, 1 on | 0, off | Hidden as unfinished, and **off unless turned on** even when offered. Not listed at My town, which draws none |
 
 Stored as numbers, like every menu. Nothing else is stored for these: no default is written until a row is touched.
 
@@ -47,20 +48,44 @@ The render test at 2x, 1512 × 982, a debug build (which the GPU's time doesn't 
 
 The shader is the same one with the same reads. A pixel's walk upstream stops early where the air is slow (docs/wind.md, Performance), and under the jet stream no air is slow, so every pixel walks its full 64 steps: the cost of a gale at the surface, which is what the 2 ms budget was measured against. Nothing is added while the menu is at Surface or not offered.
 
+## Isobars
+
+Lines of equal pressure at sea level over the map, as a weather chart draws them: one every 2 hPa, those at a multiple of 10 (every fifth) heavier, and each high and low marked **H** or **L** with its pressure. A switch, off unless turned on; Dave's call 5 ("build it as a switch").
+
+- **The request:** while the switch is offered, a region's and half the continent's ask for `pressure_msl` too, the seventh variable with the heights' four, at no more calls. Whether or not the switch is on, so turning it on draws at once.
+- **The forecast** (`Forecast.pressure`): hPa at each hour and point, kept only if every point and hour has a value, since a line can't be drawn round a hole. In the cache as `pressure`: 2.0 MB for half the continent's two days with everything in it.
+- **The lines** (`Isobars` in `WindIsobars.swift`): the pressure now, blended between the hours either side like the wind, is upsampled by Catmull–Rom to 184 × 120 cells over the wind's grid (four to a cell of half the continent's grid, eight to a region's, about 10 points each). Marching squares finds where each level crosses each cell; where all four edges are crossed (a saddle) the cell's middle decides which corners join. A crossing is always worked out from the same end of its edge, so the two cells that share it get the very same point, and the pieces are joined end to end into whole lines by those points: a ring where an isobar closes, a line from edge to edge where it doesn't.
+- **The marks** (`extremes`): a corner that is the highest or the lowest of everything within 14 cells of it, by 1 hPa at least (half a step), not on the grid's edge. Without the 1 hPa, level ground was marked at every ripple of a tenth of a hPa. Kept 40 points clear of the screen's edges and 60 of its top, where the menu bar is.
+- **The picture** (`image`): each weight stroked once, a point wide (a point and a half for the heavy ones), white at 22% and 42% in Dark Mode and ink at 30% and 50% in Light, over an edge of the opposite tone two points wider at the same strength, which can't be seen over a dark map and holds the line over white cloud. The marks are the system font, 22 pt semibold over 11 pt figures, with a soft shadow of the opposite tone. A ring under 16 cells round is left out: a ripple, drawn as a polygon the size of a letter.
+- **On the desktop** (`WindScene.drawIsobars`): a sprite at the display's own pixels between the map and the streaks, so streaks pass over the lines. Drawn again when the zoom, the forecast or the minute has changed (a low travels about a third of a point a minute at the continent zoom, so the lines never jump), and not otherwise: nothing a frame but one more sprite. One picture serves every display of the same size (`sharedTexture`). Gone, with its memory, when the switch goes off.
+- **Not for a town:** 100 km is narrower than the gap between two lines on most days, a town's request doesn't ask for the pressure, and the row isn't listed there.
+- **Over the Rockies the lines crowd and wriggle:** sea-level pressure under high ground is worked out, not measured, and the model's figure swings with the temperature there (1038 hPa over Colorado on the night of 2026-12-08 where the plains had 1023). Every chart of the model shows it.
+- **On a quiet day a region has two or three lines,** and often no mark at all: its whole span was 1017 to 1022 hPa that night.
+
+### Cost
+
+- **A frame:** one more full-screen sprite, 0.05 to 0.1 ms of GPU (1.13–1.17 ms with the lines against 1.05–1.08 without, half the continent, Brush strokes; 1.42 against 1.33 for Comets). CPU unchanged.
+- **The drawing,** once a minute while the switch is on, on the main thread: 1.3 ms to upsample and 19 ms to draw a stormy made-up chart (17 levels, 4,675 points of line) at 3024 × 1964, an optimised build (`swiftc -O` of `WindIsobars.swift` by itself); 10 ms at 1512 × 982. Inside one frame at Wind's 30 fps. It was 81 ms while each cell's piece was stroked separately, which is why the pieces are joined into lines. In a debug build, as the tests run, about 150 ms.
+- **Memory:** the picture is 24 MB on the GPU for a 3024 × 1964 display while the switch is on.
+- **At scene build:** the same 20 ms, only when the switch is on.
+
 ## How to check
 
 ```sh
-./test.sh WindData            # the grid, the requests, the count, the heights
+./test.sh WindData            # the grid, the requests, the count, the heights, the isobars of a made-up low
+SNAPSHOT_SCENE="Wind" SNAPSHOT_DEFAULTS="unfinished=1,wind.isobars=1" ./test.sh --filter everySceneRenders   # the isobars, once a forecast with the pressure is cached
 SNAPSHOT_SCENE="Wind" SNAPSHOT_DEFAULTS="unfinished=1,wind.height=2" ./test.sh --filter everySceneRenders   # the jet stream, once a forecast with it is cached
 WIND_FETCH=<a folder> WIND_FETCH_LOOKS=1 ./test.sh --filter windFetchesAsTheAppWould   # a real fetch for 40° N 90° W with everything the looks draw from: 1,457 calls, a little over three minutes
 WIND_FETCH=<a folder> WIND_FETCH_LOOKS=1 WIND_FETCH_ZOOM=1 ./test.sh --filter windFetchesAsTheAppWould   # a region's: 384 calls
 ```
 
-In the app, with `defaults write com.dtanquary.atrium unfinished -bool true` and a relaunch: Settings → Wind → Height.
+In the app, with `defaults write com.dtanquary.atrium unfinished -bool true` and a relaunch: Settings → Wind → Height, and Isobars under it. The cached forecast has neither the wind higher up nor the pressure, so the first poll, two seconds after Wind is on the desktop, finds it stale and fetches: a region's lands in a second or two, half the continent's in three and a half minutes, and the surface is drawn until then.
 
 ## Shortcuts
 - `ponytail:` while the count refuses a fetch, Refresh Now does nothing and says nothing (`docs/wind.md`).
-- The made-up breeze shown before any forecast has landed has no wind higher up, so Height draws the surface until one has.
+- The made-up breeze shown before any forecast has landed has no wind higher up and no pressure, so Height draws the surface and Isobars nothing until one has.
+- `ponytail:` the isobars are drawn on the main thread, 20 ms once a minute (`Isobars.image`): off it if a display of several times the pixels is seen to drop a frame for it.
+- No figures along the lines, as a chart has: the heavy lines and the marks' own figures say where one is.
 
 ## Sources and licences
 - **Open-Meteo** (open-meteo.com), free for non-commercial use without a key. Its licence page, https://open-meteo.com/en/licence, read 2026-12-08: "API data are offered under Attribution 4.0 International (CC BY 4.0)", and "You must include a link next to any location Open-Meteo data are displayed, for example: Weather data by Open-Meteo.com". Atrium credits it in Settings → About ("Weather and wind", Open-Meteo.com with its link, CC BY 4.0), as it has since Wind was built: a wallpaper has no place beside it for a link. The wind at 850 and 250 hPa comes in the same reply under the same licence.

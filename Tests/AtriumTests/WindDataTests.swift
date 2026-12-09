@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreLocation
 import Foundation
+import SpriteKit
 import Testing
 @testable import Atrium
 
@@ -252,4 +253,90 @@ private let rowsToday = ["wind.zoom", "wind.map", "wind.mapOpacity", "wind.mapBr
     #expect(forecast.u[0][early] == 0 && forecast.u[0][later] == 1) // before its first hour, its first
     // the third fetch starts from nothing
     #expect(await field.fetch(points, zoom: 2, into: folder.appending(path: "wind.plist")) != nil && asked.count == 9)
+}
+
+/// The isobars, hidden as unfinished and off unless turned on. Offered, their switch is listed under Height and not
+/// at My town, and a region's or half the continent's request asks for the pressure at sea level, seven variables
+/// with the heights' of the ten a point may ask for as one call. A reply's pressure is kept only if every point
+/// and hour has it. Of a made-up round low every line is one closed ring at the radius its pressure is found at,
+/// each tenth hPa is among them, and its middle is the one mark, a low.
+@MainActor @Test func windIsobarsOfAMadeUpLow() throws {
+    #expect(!WindScene.offers(.isobars) && WindScene.rows(height: false, isobars: false).map(\.key) == rowsToday)
+    #expect(WindScene.rows(height: true, isobars: true).map(\.key) == ["wind.zoom", "wind.height", "wind.isobars"] + rowsToday[1...])
+    let toggle = WindScene.isobars
+    #expect(toggle.standard == 0 && toggle.format == .toggle && !toggle.shows(gate: 0, hide: 0) && toggle.shows(gate: 2, hide: 0))
+    let surface = ["wind_speed_10m", "wind_direction_10m"]
+    #expect(WindField.variables(2, height: false, isobars: true) == surface + ["pressure_msl"])
+    #expect(WindField.variables(0, height: true, isobars: true) == surface && WindField.variables(1, height: true, isobars: true).count == 7)
+    #expect(WindField.variables(1) == surface) // as it stands, with `unfinished` unset
+
+    // 1013 hPa with a low 24.5 deep in the middle of half the continent's grid, round on the map
+    let (cols, rows) = WindField.grid(2), points = WindField.points(around: CLLocationCoordinate2D(latitude: 40, longitude: -90), zoom: 2)
+    var made = reply(points, places: Array(points.indices), hours: 3) { _ in (5, 270) }
+    for k in made.indices {
+        let x = Double(k % cols - cols / 2), y = Double(k / cols - rows / 2)
+        made[k].hourly["pressure_msl"] = [Double?](repeating: 1013 - 24.5 * exp(-(x * x + y * y) / 60), count: 3)
+    }
+    let forecast = try #require(WindField.forecast(from: made, cols: cols, rows: rows))
+    #expect(forecast.pressure.count == 3 && forecast.pressure[0].count == cols * rows && forecast.aloft.isEmpty)
+    #expect(WindField.Forecast(kept: forecast.kept)?.pressure == forecast.pressure)
+    var holed = made
+    holed[40].hourly["pressure_msl"]?[1] = nil
+    let without = try #require(WindField.forecast(from: holed, cols: cols, rows: rows))
+    #expect(without.pressure.isEmpty && Isobars.fine(without, at: Date(timeIntervalSince1970: 1000)) == nil)
+
+    let fine = try #require(Isobars.fine(forecast, at: Date(timeIntervalSince1970: 1000)))
+    #expect(fine.count == 185 * 121)
+    let middle = CGPoint(x: Double(cols / 2) * 4, y: Double(rows / 2) * 4) // four cells to a grid point each way
+    for level in stride(from: Float(990), through: 1012, by: 2) {
+        let lines = Isobars.lines(fine, at: level), radius = 4 * sqrt(-60 * log(Double(1013 - level) / 24.5))
+        #expect(lines.count == 1 && lines.first?.first == lines.first?.last, "one closed ring at \(level) hPa")
+        #expect(lines.joined().allSatisfy { abs(hypot($0.x - middle.x, $0.y - middle.y) - radius) < 0.5 }, "at \(level) hPa, \(radius) cells out")
+        #expect((lines.first?.count ?? 0) > Int(2 * radius)) // a ring through its cells, not a few points
+    }
+    #expect(Isobars.lines(fine, at: 986).isEmpty && Isobars.lines(fine, at: 1014).isEmpty)
+    let marks = Isobars.extremes(fine)
+    #expect(marks.count == 1 && marks.first?.a == Int(middle.x) && marks.first?.b == Int(middle.y) && marks.first?.high == false)
+
+    // the picture: transparent but for the lines and the mark, at the display's pixels
+    let image = try #require(Isobars.image(fine, size: CGSize(width: 368, height: 240), pixels: 2, over: CGRect(x: 0, y: 0, width: 368, height: 240), dark: true))
+    #expect(image.width == 736 && image.height == 480)
+    let bytes = try #require(image.dataProvider?.data as Data?), alphas = stride(from: 3, to: bytes.count, by: 4).map { bytes[bytes.startIndex + $0] }
+    let inked = alphas.filter { $0 > 0 }.count
+    #expect(alphas[0] == 0 && inked > 2000 && inked < alphas.count / 4)
+}
+
+/// On the desktop the isobars are a layer between the map and the streaks, there only while they are offered, their
+/// switch is on and the forecast has the pressure: not with `unfinished` set alone, and not at My town.
+@MainActor @Test func windIsobarsAreOffUnlessTurnedOn() throws {
+    _ = WindScene.knobs // what Settings lists is taken once: before `unfinished` is set here, as at a launch without it
+    let defaults = UserDefaults.standard, keys = ["unfinished", "wind.isobars", "wind.zoom"], were = keys.map { defaults.object(forKey: $0) }
+    let had = WindField.shared.forecast(zoom: 1)
+    defer {
+        for (key, was) in zip(keys, were) { defaults.set(was, forKey: key) }
+        WindField.shared.show(had, zoom: 1)
+    }
+    let points = WindField.points(around: CLLocationCoordinate2D(latitude: 40, longitude: -90), zoom: 1)
+    var made = reply(points, places: Array(points.indices), hours: 3) { _ in (5, 270) }
+    for k in made.indices { made[k].hourly["pressure_msl"] = [Double?](repeating: 1000 + Double(k % 24), count: 3) }
+    WindField.shared.show(try #require(WindField.forecast(from: made, cols: 24, rows: 16)), zoom: 1)
+    defaults.set(1, forKey: "wind.zoom")
+
+    let scene = WindScene(size: CGSize(width: 320, height: 200))
+    let layers = { scene.children.map { $0 is SKEffectNode ? "streaks" : ($0 as? SKSpriteNode)?.texture == nil ? "bare" : "picture" } }
+    let before = layers()
+    #expect(before.count == 2 && before.last == "streaks")
+    defaults.set(1, forKey: "wind.isobars") // not offered: `unfinished` is unset
+    #expect(layers() == before)
+    defaults.set(0, forKey: "wind.isobars")
+    defaults.set(true, forKey: "unfinished") // offered, and still off
+    #expect(layers() == before)
+    defaults.set(1, forKey: "wind.isobars")
+    #expect(layers() == [before[0], "picture", "streaks"])
+    defaults.set(0, forKey: "wind.zoom") // a town has no pressure to draw
+    #expect(layers().count == 2)
+    defaults.set(1, forKey: "wind.zoom")
+    #expect(layers().count == 3)
+    defaults.set(0, forKey: "wind.isobars")
+    #expect(layers() == before)
 }

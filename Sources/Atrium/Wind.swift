@@ -43,11 +43,16 @@ final class WindScene: SKScene, BatteryPaced {
     /// surface's and the jet stream's seven times, and at the surface's pace the jet's streaks crossed the screen in
     /// a second.
     nonisolated static let paces: [Float] = [1, 0.45, 0.15]
+    /// Lines of equal pressure over the map, with the highs and lows marked (`Isobars`): off unless turned on, and
+    /// not for a town, which is narrower than the gap between two lines. (`Unfinished.isobars`.)
+    nonisolated static let isobars = Knob(key: "wind.isobars", label: "Isobars", range: 0...1, standard: 0, section: "Map",
+                                          format: .toggle, shownWhen: zoom.key)
     nonisolated static let knobs = rows()
 
     /// The rows Settings lists, with those of the looks being built only while they are offered.
-    nonisolated static func rows(height: Bool = offers(.height)) -> [Knob] {
-        [zoom] + (height ? [Self.height] : []) + [background, opacity, brightness, saturation, look, speed, length, density, wash]
+    nonisolated static func rows(height: Bool = offers(.height), isobars: Bool = offers(.isobars)) -> [Knob] {
+        [zoom] + (height ? [Self.height] : []) + (isobars ? [Self.isobars] : [])
+            + [background, opacity, brightness, saturation, look, speed, length, density, wash]
     }
 
     /// What is being built from Dave's picks of 2026-12-08 (docs/wind.md), each offered only while the `unfinished`
@@ -82,6 +87,8 @@ final class WindScene: SKScene, BatteryPaced {
                           brightness: SKUniform(name: "u_brightness", float: 1), saturation: SKUniform(name: "u_saturation", float: 0.4))
     private var clockTime: Double = 0, lastUpdate: TimeInterval?, sinceField: TimeInterval = 0
     private var zoomShown = -1, backgroundShown = -1, heightShown = 0, mapCentre = CLLocationCoordinate2D()
+    /// The isobars' layer, between the map and the streaks, while their switch is on; and what it was drawn from.
+    private var lines: SKSpriteNode?, linesWanted = false, linesDrawn = ""
     private let dark = systemIsDark, base: SIMD3<Float>
     /// The display's pixels to a point, which the map is drawn at.
     private lazy var pixels = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
@@ -145,8 +152,9 @@ final class WindScene: SKScene, BatteryPaced {
         ground.brightness.floatValue = Float(Self.brightness.value)
         ground.saturation.floatValue = Float(Self.saturation.value)
         let wanted = (zoom: Int(Self.zoom.value), background: Int(Self.background.value))
-        let height = Self.offers(.height) ? Int(Self.height.value) : 0, climbed = height != heightShown
-        heightShown = height
+        let height = Self.offers(.height) ? Int(Self.height.value) : 0, lined = Self.offers(.isobars) && Self.isobars.value > 0.5
+        let climbed = height != heightShown || lined != linesWanted
+        (heightShown, linesWanted) = (height, lined)
         guard wanted.zoom != zoomShown || wanted.background != backgroundShown else {
             if climbed { showField() }
             return
@@ -242,6 +250,36 @@ final class WindScene: SKScene, BatteryPaced {
         // faster as the pace is slower.
         uniforms.ref.floatValue = max(strong, (zoomShown == 0 ? 12 : 8) / Self.paces[level])
         field.modifyPixelData { data, length in bytes.withUnsafeBytes { data?.copyMemory(from: $0.baseAddress!, byteCount: min(length, $0.count)) } }
+        drawIsobars(forecast)
+    }
+
+    /// The isobars for now, while their switch is on and the forecast has the pressure (a town's never has): drawn
+    /// again when the zoom, the forecast or the minute has changed, a minute being a third of a point of a low's
+    /// travel, and shared by every display of a size. Gone with the switch.
+    private func drawIsobars(_ forecast: WindField.Forecast) {
+        guard linesWanted, !forecast.pressure.isEmpty else {
+            lines?.removeFromParent()
+            (lines, linesDrawn) = (nil, "")
+            return
+        }
+        let now = Date(), rect = uniforms.rect.vectorFloat4Value
+        let drawn = "wind isobars \(zoomShown) \(forecast.times[0]) \(forecast.centre.latitude) \(forecast.centre.longitude) "
+            + "\(Int(now.timeIntervalSince1970 / 60)) \(size.width) \(size.height) \(pixels) \(dark)"
+        guard drawn != linesDrawn else { return }
+        linesDrawn = drawn
+        let texture = sharedTexture(drawn) { [size, pixels, dark] in
+            Isobars.fine(forecast, at: now).flatMap {
+                Isobars.image($0, size: size, pixels: pixels, over: CGRect(x: Double(rect.x), y: Double(rect.y), width: Double(rect.z), height: Double(rect.w)), dark: dark)
+            }.map { SKTexture(cgImage: $0) } ?? SKTexture()
+        }
+        if lines == nil {
+            let layer = SKSpriteNode()
+            layer.anchorPoint = .zero
+            insertChild(layer, at: children.firstIndex { $0 is SKEffectNode } ?? children.count)
+            lines = layer
+        }
+        lines?.texture = texture
+        lines?.size = size
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -355,7 +393,8 @@ final class WindScene: SKScene, BatteryPaced {
 /// in four requests a minute apart (`requests`). That's at most 384, 1,536 or 2,914 calls a day, and `WindCalls`
 /// keeps the count. The wind blends from hour to hour, keeps going offline, and the last forecast for each zoom is
 /// cached on disk so it shows at once. While the Height menu is offered a region's and half the continent's
-/// requests ask for the wind at 850 and 250 hPa too, at no more calls: a point is one call for up to ten variables.
+/// requests ask for the wind at 850 and 250 hPa too, and while the isobars are for the pressure at sea level, at no
+/// more calls: a point is one call for up to ten variables.
 @MainActor final class WindField {
     static let shared = WindField()
     /// Posted when a new forecast lands.
@@ -393,6 +432,8 @@ final class WindScene: SKScene, BatteryPaced {
         var held: Set<String> = []
         /// The wind higher up, as `u` and `v`, where the reply has it: at 850 hPa, then at 250.
         var aloft: [(u: [[Float]], v: [[Float]])] = []
+        /// The pressure at sea level in hPa, at each hour and point, where the reply has it at every one.
+        var pressure: [[Float]] = []
 
         /// The forecast with the wind at a height as its wind: 0 the surface, 1 cloud level, 2 the jet stream.
         func at(height: Int) -> Forecast {
@@ -400,6 +441,14 @@ final class WindScene: SKScene, BatteryPaced {
             var higher = self
             (higher.u, higher.v) = aloft[height - 1]
             return higher
+        }
+
+        /// One of its values at a moment, at each point: blended between the forecast hours either side of it.
+        func blend(_ hours: [[Float]], at date: Date) -> [Float] {
+            let t = date.timeIntervalSince1970
+            let h = max((times.lastIndex { $0 <= t } ?? 0), 0), next = min(h + 1, times.count - 1)
+            let f = Float(next > h ? min(max((t - times[h]) / (times[next] - times[h]), 0), 1) : 0)
+            return zip(hours[h], hours[next]).map { $0 + ($1 - $0) * f }
         }
     }
     private var forecasts: [Int: Forecast] = [:]
@@ -414,11 +463,14 @@ final class WindScene: SKScene, BatteryPaced {
 
     init(calls: WindCalls = WindCalls()) { self.calls = calls }
 
-    /// What a zoom's request asks for at each point and hour, by Open-Meteo's names: the wind at 10 m, and while the
-    /// Height menu is offered the wind at 850 and 250 hPa, for a region and half the continent.
-    static func variables(_ zoom: Int, height: Bool = WindScene.offers(.height)) -> [String] {
+    /// What a zoom's request asks for at each point and hour, by Open-Meteo's names: the wind at 10 m, and for a
+    /// region and half the continent the wind at 850 and 250 hPa while the Height menu is offered, and the pressure
+    /// at sea level while the isobars are. Whether or not they are picked: a pick then shows at once, and all of it
+    /// is seven of the ten variables a point may ask for as one call.
+    static func variables(_ zoom: Int, height: Bool = WindScene.offers(.height), isobars: Bool = WindScene.offers(.isobars)) -> [String] {
         ["wind_speed_10m", "wind_direction_10m"]
             + (zoom > 0 && height ? ["wind_speed_850hPa", "wind_direction_850hPa", "wind_speed_250hPa", "wind_direction_250hPa"] : [])
+            + (zoom > 0 && isobars ? ["pressure_msl"] : [])
     }
 
     /// Where a zoom's last forecast is kept (`Forecast.kept`). `-3` since 2026-12-08, when half the continent's grid
@@ -579,6 +631,8 @@ final class WindScene: SKScene, BatteryPaced {
         let higher = ["850hPa", "250hPa"].map { wind(points, at: $0, hours: times.count) }
         // all or nothing: a model without them answers with no values, which would be drawn as a dead calm
         if higher.allSatisfy({ $0.u.joined().contains { $0 != 0 } }) { forecast.aloft = higher }
+        let pressure = times.indices.map { h in points.compactMap { ($0.hourly["pressure_msl"]?.dropFirst(h).first ?? nil).map { Float($0) } } }
+        if pressure.allSatisfy({ $0.count == points.count }) { forecast.pressure = pressure }
         return forecast
     }
 
@@ -619,11 +673,7 @@ final class WindScene: SKScene, BatteryPaced {
     /// and in blue how hard it converges there, which the shader took four more reads a pixel to find. `strong` is
     /// what brightness and colour take as a strong wind: `vmax`, but for half the continent's finer grid.
     static func texels(_ forecast: Forecast, at date: Date) -> (bytes: [UInt8], vmax: Float, strong: Float) {
-        let t = date.timeIntervalSince1970, times = forecast.times
-        let h = max((times.lastIndex { $0 <= t } ?? 0), 0), next = min(h + 1, times.count - 1)
-        let f = Float(next > h ? min(max((t - times[h]) / (times[next] - times[h]), 0), 1) : 0)
-        let u = zip(forecast.u[h], forecast.u[next]).map { $0 + ($1 - $0) * f }
-        let v = zip(forecast.v[h], forecast.v[next]).map { $0 + ($1 - $0) * f }
+        let u = forecast.blend(forecast.u, at: date), v = forecast.blend(forecast.v, at: date)
         var vmax: Float = 3
         for k in forecast.u.indices { for i in forecast.u[k].indices { vmax = max(vmax, hypot(forecast.u[k][i], forecast.v[k][i])) } }
         // A grid finer than 24 × 16 finds single cells far above everything round them (the Rocky Mountain Front at
@@ -663,7 +713,7 @@ final class WindScene: SKScene, BatteryPaced {
     }
 
     /// Catmull–Rom interpolation of a grid of `size` columns and rows at a point in grid units, clamped at the edges.
-    private static func catmullRom(_ grid: [Float], _ size: (cols: Int, rows: Int), _ x: Float, _ y: Float) -> Float {
+    nonisolated static func catmullRom(_ grid: [Float], _ size: (cols: Int, rows: Int), _ x: Float, _ y: Float) -> Float {
         let (cols, rows) = size
         func weights(_ t: Float) -> [Float] {
             [((-t + 2) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((-3 * t + 4) * t + 1) * t / 2, (t - 1) * t * t / 2]

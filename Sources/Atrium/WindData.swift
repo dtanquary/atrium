@@ -43,8 +43,8 @@ struct WindCalls {
 
 extension WindField.Forecast {
     /// A forecast as the cache keeps it: where, the grid, the hours and what the reply held, then each kind of
-    /// value by a name (`u` and `v`, `u1` and `v1` for the first height above the surface) as it sits in memory,
-    /// four bytes each, an hour's grid after another.
+    /// value by a name (`u` and `v`, `u1` and `v1` for the first height above the surface, `pressure`) as it sits in
+    /// memory, four bytes each, an hour's grid after another.
     private struct Kept: Codable {
         var latitude: Double, longitude: Double, cols: Int, rows: Int, times: [Double], held: [String], grids: [String: Data]
     }
@@ -56,6 +56,7 @@ extension WindField.Forecast {
         func packed(_ hours: [[Float]]) -> Data { hours.reduce(into: Data()) { data, hour in hour.withUnsafeBufferPointer { data.append($0) } } }
         var grids = ["u": packed(u), "v": packed(v)]
         for (k, wind) in aloft.enumerated() { (grids["u\(k + 1)"], grids["v\(k + 1)"]) = (packed(wind.u), packed(wind.v)) }
+        if !pressure.isEmpty { grids["pressure"] = packed(pressure) }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return (try? encoder.encode(Kept(latitude: centre.latitude, longitude: centre.longitude, cols: cols, rows: rows, times: times,
@@ -76,5 +77,6 @@ extension WindField.Forecast {
         self.init(centre: CLLocationCoordinate2D(latitude: kept.latitude, longitude: kept.longitude), cols: kept.cols, rows: kept.rows,
                   times: kept.times, u: u, v: v, held: Set(kept.held))
         while let u = grids("u\(aloft.count + 1)"), let v = grids("v\(aloft.count + 1)") { aloft.append((u, v)) }
+        pressure = grids("pressure") ?? []
     }
 }
