@@ -72,8 +72,9 @@ struct WeatherPlace: Sendable, Equatable {
 
     /// A soybean field in Iroquois County, Illinois, in July, to a far tree line and a farm (Nyttend, public domain).
     /// Flat: its map's distances are its ground seen from 80 m up, about 47 times its own, so weather has ground to
-    /// cross; and mist lies only on its far third, under the tree line.
-    static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", top: 0.34, level: 0.158, brightness: 1.20,
+    /// cross; and mist lies only on its far third, under the tree line. Its wind map goes by the field's own
+    /// distances, not those: its leaves tremble in tufts out to 120 m, and the tree line and the farm stay still.
+    static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", wind: "weather-ground-illinois-wind.png", top: 0.34, level: 0.158, brightness: 1.20,
                                        mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
 
     /// Vermilion Cliffs National Monument, Arizona, in February: red rock walls round a dry wash, the far wall about
