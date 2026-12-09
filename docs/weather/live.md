@@ -17,6 +17,13 @@ out alone.
 | A mostly cloudy sky (cumulus in front of a broken layer) | `cover`, on the photographed skies (`skies`) | built 2026-12-08 |
 | Sunshine and showers, with a rainbow | `showers`, on `rate` and `skies` | built 2026-12-09 |
 
+**What it asks of Open-Meteo.** Only the mostly cloudy sky (`cover`) asks the report for anything new: low and
+middle cloud, two numbers more in the same one request, so seventeen in place of fifteen, which Open-Meteo counts as
+1.7 calls in place of 1.5 (The report, below). Rain, snow, haze, showers and the veil of high cloud draw from numbers
+the report always had. With `cover` left out (`weather.without.cover`), or `unfinished` unset, it is fifteen again.
+None of the looks needs a report to be seen or tested: every one has a pick or a pin (To try it), and the render
+tests never fetch.
+
 The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the
 shaders for rain, snow and the rainbow), one section of `Weather.swift` (`// MARK: - Live`, the scene's state), and a `haze` argument to
 `SkyLight.bake` in `WeatherSky.swift`. The tests are `Tests/AtriumTests/WeatherLiveTests.swift`.
@@ -74,8 +81,21 @@ With `unfinished` set the looks are on. Settings → Weather → Drizzle, Rain, 
 standard rate (below), and two new picks at the end of that menu show the rest: Mostly cloudy, the broken layer at
 75%, and Showers, moderate showers (4 mm an hour) under 70%. Preview a time of day gives their sunsets and nights.
 It cannot give the rainbow in December: the preview changes the hour, not the season, and a December morning has
-no bow in this view. Until February it is in the renders only. Six numbers can be pinned to see the rest without waiting for the weather; they count only while a look is offered,
-and nothing in Settings sets them:
+no bow in this view. Until February it is in the renders only.
+
+Each look from a set mode, with no report (the pick is Settings → Weather → Weather, stored in `weather.lock`):
+
+| Look | Pick | Pins for the rest of it |
+|---|---|---|
+| Rain by its rate | Drizzle (5), Rain (6), Thunderstorm (8) | `weather.rate` |
+| Snow by its rate | Snow (7) | `weather.rate`, `weather.temperature` |
+| Haze | Clear (1), Partly cloudy (2), Mostly cloudy (9) | `weather.visibility`: a pick's own 30 km is nearly clear air |
+| The mostly cloudy sky | Mostly cloudy (9): 75% | `weather.cover` for 50 to 94% |
+| The veil of high cloud | Mostly cloudy (9) | `weather.high` 100, over the layer; with `weather.cover` 30, the veil alone |
+| Sunshine and showers | Showers (10) | `weather.shower` to hold one moment; `weather.rate` |
+| The rainbow | Showers (10), a morning from February to October | `weather.shower` 0.75 |
+
+Six numbers can be pinned; they count only while a look is offered, and nothing in Settings sets them:
 
 ```sh
 defaults write com.dtanquary.atrium weather.rate -float 25        # mm of rain an hour (or cm of snow): 0.2, 2, 8, 25, 60
@@ -180,7 +200,8 @@ sky), so it needs the photographed skies offered too: without them (`weather.wit
   in Settings, the cover pin) counts all its cloud. How much layer there is runs from 0 at 50% to 1 at 95%
   (`brokenSky.layer`). A code 3 under 95% is drawn as partly cloudy weather is (cumulus, cirrus, stars) with the layer
   behind; from 95% it is the overcast kind, untouched. The cumulus are as many as the lower cloud asks, by the count
-  partly cloudy always used.
+  partly cloudy always used. Low and middle cloud are the two numbers this look adds to the report's request (17
+  in place of 15, 1.7 calls in place of 1.5); a pick or the cover pin needs neither.
 - **Nothing at 50%.** The photographed sky opens its layer where the photograph is brighter than a level it takes
   from the cover it is asked for. The cover asked is not the share wanted: with a soft edge cloud shows from well
   above that level, so the covers were measured. Sixteen covers from −4 to 0.95 were rendered at noon in December and
