@@ -56,7 +56,10 @@ and is gone.
   blue-grey specks a pixel or two across left inside them. The right-hand box stops at row 1000 on purpose: under
   it are bleached snags on the bluff, which look pale enough for the key to take (not tried).
 - **Holes.** The bake counts 144 holes in the land, the largest 4,363 px at (4085, 861) to (4207, 997) of the
-  original: sky through the crowns of the tallest spruce, which is right.
+  original: sky through the crowns of the spruce, which is right. Outside the four boxes there are 58, of 12 px at
+  most, between the tips of the trees along the tops of the woods. One of 31 px touches the photograph's right edge
+  at row 815, between the boughs of the tallest spruce. None is at the foot, on the bluff's face or at the left
+  side, so there is no `--solid`.
 - **Left in:** a pale shape at the seaward end of the far woods at about (1190, 1735) of the original, a snag or a
   building, and two things that are the campground's on the bluff's top, a white one at about (1960, 1715) and a
   pale grey one at about (1565, 1770). A few pixels each on a screen.
@@ -119,7 +122,8 @@ crowns), with 1:1 cuts of the sea in eight looks, the skyline at sunset, dusk, a
 and the logs and the bluff's foot in clear weather, fog and snow. After the last bake (above) all 51 were rendered
 again and each compared with the one looked at: at most 146 pixels of a look differ by more than 12 of 255, all but
 13 over the whole set within six pixels of the screen's right edge, where the specks of sky closed (seen 1:1 at
-sunset, noon and night).
+sunset, noon and night). The two sides at noon, dusk and in snow, and the foot on a screen stood on end in the same
+three, were looked at 1:1: no holes.
 
 - **Best:** sunset and dusk, the spruce in silhouette against the glow; the live dawn, the Sun coming up behind the
   bluff with a lit band of mist out on the flat; fog and drizzle, which belong on this coast (the bluff going into

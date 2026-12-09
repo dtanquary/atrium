@@ -3,8 +3,8 @@
 One of Weather's places (`docs/weather/places.md` has the recipe and what a place is). Restored tallgrass prairie at
 Midewin National Tallgrass Prairie, Illinois, on 6 September 2024, looking north from Explosives Road Trailhead:
 goldenrod in flower to the foot of the picture, a band of big bluestem behind it, a pale field beyond, and a far line
-of woods under more than half a screen of sky. `weather-ground-midewin.heic` 4096 × 1379 (1,672,682 bytes) and its map
-`weather-ground-midewin-aux.png` 2048 × 690 (280,595 bytes): 1.95 MB together, 28 MB as textures (Fort Ord's 30).
+of woods under more than half a screen of sky. `weather-ground-midewin.heic` 4096 × 1379 (1,672,996 bytes) and its map
+`weather-ground-midewin-aux.png` 2048 × 690 (280,594 bytes): 1.95 MB together, 28 MB as textures (Fort Ord's 30).
 Built on 2026-12-09, hidden with the Place menu (`unfinished`).
 
 ```sh
@@ -16,12 +16,14 @@ python3 -P docs/weather/bake.py "<originals>/midewin/20240906-FS-JS-MNTP-Prairie
   --holes "2,508,2150,528,2194 / 2,1880,2165,1916,2200 / 2,2152,2186,2178,2203 / 2,4094,2166,4120,2182 / 2,5060,2140,5128,2218 / 2,5128,2140,5200,2216 / 2,5200,2140,5268,2214 / 2,5338,2140,5490,2217 / 2,5560,2140,5625,2210 / 2,5655,2140,5815,2197 / 2,5890,2140,5945,2212 / 2,5985,2140,6030,2190$PALE"
 ```
 
-Run a second time it gave the map to the byte and the photograph's pixels the same. That was with `bake.py` as it was before
-the Sonoran Desert and Thunder Basin were added, and the files are that bake's. The script's cut has since stopped
-wearing the land away from the photograph's own edges, and the same command now gives files that differ where no one
-would see it: 35 of the photograph's pixels a little more solid (by 18 of 255 at most) at its top corners, the
-encoder's own noise in the two 512 px tiles there, and 9 of the map's pixels by 2. Not baked again: every look was
-judged on the files as they are.
+Run a second time it gave the map to the byte and the photograph's pixels the same. The place was built with
+`bake.py` as it was before its cut stopped wearing the land away from the photograph's own edges, and baked again
+with the mended script, whose files these are. The flaw had not bitten here: neither bake has a hole at the foot or
+the sides. What the second bake changed is where no one would see it: 35 of the photograph's pixels a little more
+solid (by 18 of 255 at most) at its top corners, the encoder's own noise in the two 512 px tiles there, and 9 of the
+map's pixels by 2. The bake counts 40 holes in the land, 426 px in all, the largest 128 px at (4827, 2219) to
+(4859, 2236) of the original, every one between rows 2062 and 2240: sky between the crowns of the far woods, which
+is right (seen at four times size at sunset, dusk, noon and in snow), so there is no `--solid`.
 
 `top: 0.5, level: 0.126, brightness: 1.4, mist: (0.72, 0.12), green: (rg: 0.73, bg: 0.10), deciduous: true,
 grassBlue: 0.5` (its year is grass, the standard)
@@ -95,7 +97,10 @@ and is new work in `windmap.py`, not a bake.
 
 All 51 looks of `docs/weather/place-looks.txt`, pasted six to a sheet, with 1:1 cuts of clear noon across
 the skyline and the near ground, the skyline at sunset, dusk, in a storm and at night, and Fort Ord beside it at a low
-Sun, in snow and in rain.
+Sun, in snow and in rain. After the second bake all 51 were rendered with the files of each and compared: at most
+1,043 pixels of a look differ by more than 12 of 255 (46 at most), all in the grass by the two top corners of the
+photograph, and 29 looks have none. The two sides at noon, dusk and in snow, and the foot on a screen stood on end in
+the same three, were looked at 1:1: no holes.
 
 - **Best:** clear and partly cloudy noon; snow, by day and under the Moon; the live dawn, with a bank of mist over the
   far field and the flowers clear of it; sunset and dusk, the Sun going down on the field's edge behind a clean line
