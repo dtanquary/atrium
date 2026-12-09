@@ -31,7 +31,7 @@ What Weather's other settings do on a place:
 - **Face the sunrise at dawn** turns the view east from first light until the Sun is 10° up, as on Fort Ord, and
   draws the same land under it: the Sun rises over the skyline it sets over.
 - **Wind** (unfinished, `docs/weather/wind.md`): gusts cross a place's open ground by its distances. Trees and
-  grass move only where a place has a wind map of its own, as Fort Ord has; Illinois has none yet.
+  grass move only where a place has a wind map of its own, as Fort Ord, Illinois and the Flint Hills have.
 - **The photographed grey skies** (unfinished, `docs/weather/skies.md`) are the sky's alone, the same over every
   place.
 - **The light on the land** is not a setting: the whole of a place is lit by the sky's light for the moment, dims
@@ -133,8 +133,9 @@ deciduous: true, snowEven: 0.93`
   across the near field.
 - **With the other unfinished looks on** (checked on 2026-12-08 against main with the photographed skies, the wind,
   and rain, snow and haze by the report on it): the grey skies sit over it as over Fort Ord, and the wind's gusts
-  cross the field in soft bands by the plane's distances, with no grain from the map's dither. Nothing in it moves:
-  it has no wind map. Rain by its rate veils a flat field more evenly than hills: in heavy rain the far half and the
+  cross the field in soft bands by the plane's distances, with no grain from the map's dither. Nothing in it moved
+  then; its wind map came on 2026-12-09 ([places-illinois.md](places-illinois.md)): the near leaves tremble in tufts,
+  by the field's own distances, and the tree line and the sheds are left still. Rain by its rate veils a flat field more evenly than hills: in heavy rain the far half and the
   tree line are gone into one pale wall, with the near field under it.
 
 ### 2. Sonoran Desert
@@ -148,6 +149,19 @@ range by its own colour so that what stands against it keeps its own distance.
 
 A flat-topped butte on the shortgrass prairie of Thunder Basin National Grassland, Wyoming, with a dead-flat horizon
 either side: [places-thunder-basin.md](places-thunder-basin.md) (merged 2026-12-09).
+
+### 4. Vermilion Cliffs
+
+A dry wash between red rock walls in Vermilion Cliffs National Monument, Arizona, to a far wall with the last snow on
+its rim: [places-vermilion.md](places-vermilion.md) (merged 2026-12-09). Its photograph is CC BY 2.0, the only place
+that is not public domain, credited as the licence asks.
+
+### 5. Flint Hills
+
+Tallgrass prairie in flower in the Flint Hills of Kansas, to low grass hills under three fifths of sky:
+[places-flint.md](places-flint.md) (merged 2026-12-09). It has a wind map, so its near grass trembles in a wind.
+
+Illinois's wind map came the same day: [places-illinois.md](places-illinois.md).
 
 A place's number is its place in `WeatherPlace.all`, and is stored as `weather.place`: places are only ever added at
 the end of that list.
@@ -529,7 +543,7 @@ Marked `ponytail:` in the code, with where each stops being good enough:
 - **Illinois**: soft in the nearest quarter at 1:1; out of season it is the standing crop gone tan, not stubble; no
   autumn colour in the tree line; the crop's dates are not looked up.
 - **Water** is marked in the map and drawn as land.
-- **No wind map for Illinois**: the wind's gusts cross the field but its leaves and tree line do not move.
+- **Illinois's wind map is a tremble**, not soybeans turning their pale backs over in a wind, and its tree line is left still ([places-illinois.md](places-illinois.md)).
 - **The Place menu sits last in the section called Hills**, which is Fort Ord's word. It wants a name of its own
   when places are unhidden.
 - **Six places to build** by this recipe: Sonoran Desert, Thunder Basin, Olympic coast, Vermilion Cliffs, Flint
