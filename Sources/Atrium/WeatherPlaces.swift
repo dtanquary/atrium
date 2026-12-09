@@ -38,6 +38,9 @@ struct WeatherPlace: Sendable, Equatable {
     var green = (rg: 0.75, bg: 0.29)
     /// What its open ground does with Follow my local seasons on.
     var year = Year.grass
+    /// Whether its trees lose their leaves: with Follow my local seasons on they are then bare, grey-brown, from the
+    /// oaks' leaf fall until their buds break, whatever the open ground is doing.
+    var deciduous = false
     /// How far snow lying on its open ground is evened out, 0 shaded by the photograph's own light and shade, as on
     /// Fort Ord's hills, whose form it keeps, to 1 one flat white. A crop's leaves under snow shaded so read as
     /// frosted leaves, not a white field.
@@ -60,8 +63,14 @@ struct WeatherPlace: Sendable, Equatable {
     /// as 0, and what anyone sees who has never opened the menu.
     static let fortOrd = WeatherPlace(name: "Fort Ord hills", file: "weather-ground")
 
+    /// A soybean field in Iroquois County, Illinois, in July, to a far tree line and a farm (Nyttend, public domain).
+    /// Flat: its map's distances are its ground seen from 80 m up, about 47 times its own, so weather has ground to
+    /// cross; and mist lies only on its far third, under the tree line.
+    static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", top: 0.34, level: 0.158, brightness: 1.20,
+                                       mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
+
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd]
+    static let all = [fortOrd, illinois]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
@@ -76,8 +85,10 @@ struct WeatherPlace: Sendable, Equatable {
         knobs.first { $0.key.hasSuffix(".place") }.map { all[Int($0.value)] } ?? fortOrd
     }
 
-    /// Its open ground on day `day` of the year at `latitude`, as the ground shader's `u_grass`: what to multiply its
-    /// colour by, and how far it is from green, 0 at its peak to 1 dormant.
+    /// Its land on day `day` of the year at `latitude`, as the ground shader's `u_grass`: what to multiply its open
+    /// ground's colour by, and how far that is from green, 0 at its peak to 1 dormant. Where the trees are deciduous
+    /// the last is halved, to make room above it for how bare they are, in hundredths: the shader has no uniform
+    /// to spare, and a place's copy of it reads the two apart (`changes`).
     func season(day: Double, latitude: Double) -> SIMD4<Float> {
         let oak = Phenology.whiteOak.moved(latitude: latitude, warmer: 0)
         let greenness: Double
@@ -87,9 +98,13 @@ struct WeatherPlace: Sendable, Equatable {
         // 11 October): up from about 21 May, the rows closed by 25 June, yellowing from about 11 September and cut
         // by 6 October.
         case .crop: greenness = smoothstep(oak.full + 5, oak.full + 40, day) * (1 - smoothstep(oak.onset - 30, oak.onset - 5, day))
-        case .none: return SIMD4(1, 1, 1, 0)
+        case .none: greenness = 1
         }
-        return SIMD4(grass(greenness: greenness), Float(1 - greenness))
+        let tint = year == .none ? SIMD3<Float>(1, 1, 1) : grass(greenness: greenness)
+        guard deciduous else { return SIMD4(tint, Float(1 - greenness)) }
+        // ponytail: bare or in leaf, with no autumn colour between; the oak's own (Phenology) is there to take.
+        let leaf = smoothstep(oak.breaks, oak.full, day) * (1 - smoothstep(oak.peak, oak.bare, day))
+        return SIMD4(tint, Float((1 - greenness) * 0.5 + ((1 - leaf) * 100).rounded(.down)))
     }
 
     /// What to multiply its open ground by for `greenness`, as `WeatherScene.grass(greenness:)` does Fort Ord's: to
@@ -114,12 +129,24 @@ struct WeatherPlace: Sendable, Equatable {
             let r = green.rg.squareRoot(), b = green.bg.squareRoot(), sum = 0.3 * r + 0.59 + 0.11 * b
             changes.append(("vec3(0.953, 1.1, 0.593)", "vec3(\(number(r / sum)), \(number(1 / sum)), \(number(b / sum)))"))
         }
+        let regrade = "albedo = mix(albedo, mix(albedo, even, 0.7 * u_grass.a) * u_grass.rgb, clamp(green * (0.45 + 1.1 * patches), 0.0, 1.0));"
+        var regraded = regrade
+        // A crop's leaves shine with the sky: regraded with 30% of each one's own colour left, they went lavender.
+        if year == .crop { regraded = regraded.replacingOccurrences(of: "0.7 * u_grass.a", with: "0.95 * u_grass.a") }
+        if deciduous {
+            regraded = regraded.replacingOccurrences(of: "u_grass.a", with: "fract(u_grass.a) * 2.0")
+                + " albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.59, 0.11))) * vec3(1.07, 1.0, 0.93), 0.0085 * floor(u_grass.a) * smoothstep(0.3, 0.7, aux.g));"
+        }
+        if regraded != regrade { changes.append((regrade, regraded)) }
         if let mist, mist != standard.mist! {
             changes.append(("(aux.r - 0.42) / 0.09", "(aux.r - \(number(mist.at))) / \(number(mist.deep))"))
         }
         if snowEven != standard.snowEven {
             let shade = "clamp(pow(lum / 0.42, 0.55), 0.45, 1.08)"
-            changes.append((shade, "mix(\(shade), 1.0, \(number(snowEven)))"))
+            // Evened out, it is the snow's own surface: drifts, by where the ground lies, fading out with distance.
+            let drifts = "texture2D(u_noise, nuv(vec2((screen.x * 2.0 - 1.0) * u_cam.x, 1.0) * (pow(32.0, aux.r) - 1.0) * 0.55)).r"
+            let even = "0.93 + 0.3 * (1.0 - smoothstep(0.5, 0.9, aux.r)) * (\(drifts) - 0.5)"
+            changes.append((shade, "mix(\(shade), \(even), \(number(snowEven)))"))
         }
         return changes
     }

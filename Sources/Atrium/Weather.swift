@@ -1152,6 +1152,9 @@ class WeatherScene: SKScene, BatteryPaced {
 
     // MARK: - Places
 
+    /// The place it stands on.
+    var place: WeatherPlace { ground.place }
+
     /// Moves to the place picked in Settings, where the scene stands on the Place menu's pick and not on a ground of
     /// its own: built again there, crossfading from the place it was.
     private func movePlace() {

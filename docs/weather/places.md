@@ -15,7 +15,7 @@ sunset, dusk, night, moonlight and dawn, the seasons, four screen shapes) came o
 
 | Setting | Key | Stored | |
 |---|---|---|---|
-| Place | `weather.place` | 0 Fort Ord hills | In Hills, last. A new place takes the next number: never reorder `WeatherPlace.all`. |
+| Place | `weather.place` | 0 Fort Ord hills, 1 Illinois fields | In Hills, last. A new place takes the next number: never reorder `WeatherPlace.all`. |
 
 The scene goes to a newly picked place with a 4 s crossfade, as it does to another kind of weather. Someone who has
 never opened the menu sees Fort Ord.
@@ -81,6 +81,51 @@ the HEIC differs only in a time `sips` writes into it).
 
 Weather's own (`docs/weather.md`): `weather-ground.heic` 4096 × 1485 and its map, 2.35 MB. Its numbers are the
 defaults above. It was made before `bake.py`, by the steps that script now holds.
+
+### 1. Illinois fields
+
+A soybean field in Martinton Township, Iroquois County, Illinois, on 30 July 2015, to a far tree line with a farm's
+sheds in it, under two thirds of sky: the Sun sets on a flat horizon. `weather-ground-illinois.heic` 4096 × 899 and its
+map 2048 × 449, 1.04 MB together, 18 MB as textures (Fort Ord's 30).
+
+```sh
+python3 -P docs/weather/bake.py <originals>/illinois-fields/Martinton_Township_soybean_field_on_US52.jpg illinois \
+  --depth <tools>/depth --out Sources/Atrium/Resources --work <work> \
+  --roll 0.32 --crop 0,1760,6016,3080 --top 0.34 --horizon-row 1969 --flat 80 --far 6 --trees-above 1969 \
+  --sky-key 0.06 --solid "2926,1960,3050,1971 / 2958,1951,3040,1961" --sharpen 2,0.7
+```
+
+`top: 0.34, level: 0.158, brightness: 1.20, mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop,
+deciduous: true, snowEven: 0.93`
+
+- **Level.** The photograph drops 0.32° to the right; turned level, the field's edge is at row 1969 all the way
+  across (1966 to 1971 where no trees stand on it).
+- **Distances.** A field seen from eye height is all within 200 m: fog had nothing to thicken over and a cloud's
+  shadow nothing to cross. Its distances are those of flat ground seen from 80 m up, about 47 times its own, which
+  puts the middle of the field where the middle of Fort Ord's land is (log distance 0.34 against 0.33; the mock-up's
+  24 times left fog an even veil). The tree line is at 6 km. The model's own distances are not used at all: across
+  the width its tiles disagreed, which showed as seams in fog.
+- **The cut.** The sky is a clear blue paling to the horizon and the model reads the far tree line as sky, so the cut
+  follows the sky's colour down (`--sky-key`); the sheds' pale walls and roof, the sky's colour, are kept by two
+  boxes.
+- **Trees** are whatever stands above the field's edge: the tree line is too fine for its texture to be found, and
+  the soybean leaves have a tree's.
+- **Soft at full size, mended as far as it goes.** The original is soft in its nearest ground (the camera's focus
+  and a breeze in the leaves), and an unsharp mask (radius 2 px, 0.7) on the shipped photograph brings the leaves'
+  edges back over most of the field. What is left: the nearest quarter of the land is still soft at 1:1 on a
+  14-inch screen, more so on a 5K or 6K display, which draws the 4096 px photograph larger than it is. Only another
+  photograph would mend that.
+- **Snow read as frosted leaves, mended.** Snow shaded by the photograph's own light and shade kept every leaf.
+  `snowEven` 0.93 takes nearly all of that out and puts drifts in its place, from the cloud noise by where the ground
+  lies, fading with distance: it reads as a snowfield. What is left: no stubble or row shows through thin snow, and
+  the tree line under snow is Fort Ord's oaks' recipe on a thin band.
+- **Its year** (Follow my local seasons, by the oak's year where you are; at 40° N): bare tan until the crop is up
+  from about 21 May, green with the rows closed by 25 June, yellowing from about 11 September and cut by 6 October.
+  The dates are a Corn Belt soybean's as best remembered, not looked up. The tree line goes bare grey-brown from the
+  oaks' leaf fall to their bud break. What is left: the field out of season is the same crop gone tan, leaf shapes
+  and all, not stubble or bare soil; and the trees have no autumn colour between green and bare.
+- **Mist** lies on the far third of the field under the tree line at dawn (ground fog on a still morning), never
+  across the near field.
 
 ## Adding a place
 
@@ -265,7 +310,7 @@ sharpness and the cut's edge. What each group is for:
 | `wide-`, `hd-`, `tall-`: 21:9, 16:9 and a screen stood on end | The horizon still on the land's edge; what the place is still in the picture with a third of it under the foot or two thirds off the sides. |
 
 Never an empty or broken picture in any of them. For cost, render a few looks on Fort Ord (`weather.place=0`) and on
-the place in one list, three times over: a place draws from the same shader with different numbers, so
+the place in one list, three times over, as below: a place draws from the same shader with different numbers, so
 they should be the same within what a busy Mac varies by.
 
 Then the place's section here (its files and sizes, the bake's command line as run, the entry, what each choice
@@ -345,6 +390,31 @@ What each page says about rights, quoted:
   https://flickr.com/photos/38880169@N03/54103238171. It was reviewed on 4 March 2026 by FlickreviewR 2 and was
   confirmed to be licensed under the terms of the Public Domain Mark."
 
+## Cost
+
+A place is drawn by the same shader as Fort Ord with other numbers in it, so a frame costs the same. Four looks on
+each place in one list, three times over (a debug build at 3024 × 1964, other sessions at work on the Mac; the
+median, ms a frame as CPU / GPU), 2026-12-08:
+
+| | Fort Ord | Illinois fields |
+|---|---|---|
+| Clear noon | 0.47 / 0.38 | 0.47 / 0.38 |
+| Partly cloudy, low Sun | 0.52 / 0.60 | 0.56 / 0.52 |
+| Thunderstorm | 0.50 / 0.83 | 0.47 / 0.85 |
+| Snow | 0.50 / 1.17 | 0.48 / 1.21 |
+
+Snow on Illinois reads the cloud noise once more, for its drifts. And Fort Ord before and after the change, over the
+27 looks it was compared by: 0.49 / 0.79 on main, 0.49 / 0.73 here. Nothing is added to its frame: its shader source
+is the one on main, to the character.
+
+- **In the app**: Fort Ord 2.35 MB, Illinois 1.04 MB: 3.39 MB for the two. A place is to be 2 MB or less (the test
+  allows 2.4, Fort Ord's own size).
+- **In memory**: only the place on show, as textures: Fort Ord 30 MB (4096 × 1485 and its map), Illinois 18 MB. Two
+  for the 4 s of a crossfade between places.
+- **To build**: the scene is built in about 0.3 s in a debug build whichever place it stands on (Fort Ord 296 to
+  319 ms, Illinois 292 to 336 ms, three builds each), and its first frame drawn in 8 to 12 ms for either. Not
+  measured in a release build or in the app.
+
 ## How to check
 
 ```sh
@@ -372,10 +442,15 @@ Marked `ponytail:` in the code, with where each stops being good enough:
 
 ## Still open
 
+- **Denali valley is built but not on this branch**, because of what its source's page says (The eight sources).
+  It is on the local branch `weather-places-denali`, one commit on top of this one, finished and checked like
+  Illinois: Dave decides whether NPGallery's wording stops it.
+- **Illinois**: soft in the nearest quarter at 1:1; out of season it is the standing crop gone tan, not stubble; no
+  autumn colour in the tree line; the crop's dates are not looked up.
 - **Water** is marked in the map and drawn as land.
 - **The Place menu sits last in the section called Hills**, which is Fort Ord's word. It wants a name of its own
   when places are unhidden.
-- **Eight places to build** by this recipe: Illinois fields, Denali valley, Sonoran Desert, Thunder Basin, Olympic coast, Vermilion Cliffs, Flint
+- **Six places to build** by this recipe: Sonoran Desert, Thunder Basin, Olympic coast, Vermilion Cliffs, Flint
   Hills, Midewin prairie.
 - **Under snow at night the far land is a browner, paler band** than the land in front of it. Fort Ord's far ridges
   do the same, so it is the scene's and not a place's; it shows more where a place's far land is one patch.

@@ -37,13 +37,39 @@ import UniformTypeIdentifiers
     #expect(WeatherPlace.all.first == .fortOrd && WeatherPlace.all[0].name == "Fort Ord hills")
 }
 
+/// A scene stands on the place picked in the menu, and goes to another as it is picked; one given a ground of its own
+/// stays on it. And a place's horizon stays at its level on the land on a screen of any shape, where Fort Ord's is at
+/// 0.45 of every screen.
+@MainActor @Test func weatherPlacesFollowTheMenu() throws {
+    let size = CGSize(width: 1512, height: 982), other = try #require(WeatherPlace.all.dropFirst().first)
+    with("unfinished", true) {
+        with("weather.place", 1.0) {
+            let scene = WeatherScene(size: size), own = WeatherScene(size: size, ground: .fortOrd)
+            #expect(scene.place == other && own.place == .fortOrd)
+            #expect(abs(scene.viewpoint.horizon - WeatherGround(other).horizon(on: size)) < 1e-9)
+            UserDefaults.standard.set(0.0, forKey: "weather.place")
+            #expect(scene.place == .fortOrd && scene.viewpoint.horizon == 0.45 && own.place == .fortOrd)
+        }
+    }
+    for place in WeatherPlace.all.dropFirst() {
+        let ground = WeatherGround(place), level = try #require(place.level, "\(place.name) has no level")
+        for screen in [size, CGSize(width: 2560, height: 1080), CGSize(width: 1080, height: 1920)] {
+            let photo = ground.photo.size(), wide = max(screen.width, screen.height * ground.top * photo.width / photo.height)
+            let shown = wide * photo.height / photo.width / screen.height // the photograph's height, in screens
+            #expect(abs(ground.horizon(on: screen) - (Double(ground.top) - level * Double(shown))) < 1e-9)
+            #expect(ground.horizon(on: screen) > 0.1 && ground.horizon(on: screen) < Double(ground.top))
+        }
+    }
+    #expect(WeatherGround.fortOrd.horizon(on: CGSize(width: 2560, height: 1080)) == 0.45)
+}
+
 /// Fort Ord's ground is drawn from the ground shader as it stands, and each line another place writes its own
 /// number into is in it once: a line reworded there would leave that place drawn with Fort Ord's number and nothing
 /// to say so.
 @MainActor @Test func weatherPlacesChangeLinesTheShaderHas() {
     #expect(WeatherPlace.fortOrd.changes.isEmpty && WeatherPlace.fortOrd.shader(WeatherScene.groundShader) == WeatherScene.groundShader)
-    let other = WeatherPlace(name: "", file: "", brightness: 1.2, mist: (0.6, 0.1), green: (0.6, 0.2), snowEven: 0.5)
-    #expect(other.changes.count == 4)
+    let other = WeatherPlace(name: "", file: "", brightness: 1.2, mist: (0.6, 0.1), green: (0.6, 0.2), year: .crop, deciduous: true, snowEven: 0.5)
+    #expect(other.changes.count == 5)
     for place in WeatherPlace.all + [other] {
         for change in place.changes {
             #expect(WeatherScene.groundShader.components(separatedBy: change.from).count == 2, "\(place.name): \(change.from)")
@@ -71,7 +97,8 @@ import UniformTypeIdentifiers
 
 /// Renders Weather at each look in the file `WEATHER_SHEET` names, as a JPEG in `SNAPSHOT_DIR` to look at, with a
 /// line for each in `sheet.tsv` there: its name, a hash of its pixels (two builds drew the same picture where the
-/// hashes match) and what a frame cost. A look is a line, `<name> <settings> [<width>x<height>]`: the settings as
+/// hashes match), what a frame cost, and how long the scene took to build and to draw its first frame, which is when a
+/// place's files are read. A look is a line, `<name> <settings> [<width>x<height>]`: the settings as
 /// `SNAPSHOT_DEFAULTS` takes them (`-` for none), the size in points (1512x982, a 14-inch MacBook Pro, unless given),
 /// drawn at 2x. `date=2026-12-24T04:00:00Z` among the settings is no setting: it pins the moment the scene shows, where
 /// a preview hour is that hour on the day of the render, so a pinned look draws the same picture on any day (and
@@ -107,11 +134,13 @@ import UniformTypeIdentifiers
         pass.colorAttachments[0].storeAction = .store
         let renderer = SKRenderer(device: device)
         if let date { WeatherAt.date = date }
+        let began = CFAbsoluteTimeGetCurrent()
         renderer.scene = date == nil ? weather(size: size) : WeatherAt(size: size)
+        let built = CFAbsoluteTimeGetCurrent() - began
         // Four seconds at 30 fps, as the render test runs a scene, the last second timed.
         let clock = ProcessInfo.processInfo.systemUptime + 1
         WallpaperTime.restart()
-        var cpu = 0.0, gpu = 0.0
+        var cpu = 0.0, gpu = 0.0, first = 0.0
         for frame in 0...120 {
             let start = CFAbsoluteTimeGetCurrent()
             WallpaperTime.set(clock + Double(frame) / 30)
@@ -120,6 +149,7 @@ import UniformTypeIdentifiers
             renderer.render(withViewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: buffer, renderPassDescriptor: pass)
             buffer.commit()
             buffer.waitUntilCompleted()
+            if frame == 0 { first = CFAbsoluteTimeGetCurrent() - start }
             if frame > 90 {
                 gpu += buffer.gpuEndTime - buffer.gpuStartTime
                 cpu += CFAbsoluteTimeGetCurrent() - start - (buffer.gpuEndTime - buffer.gpuStartTime)
@@ -137,9 +167,9 @@ import UniformTypeIdentifiers
         let file = try #require(CGImageDestinationCreateWithURL(dir.appendingPathComponent("\(words[0]).jpg") as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         #expect(CGImageDestinationFinalize(file))
-        table += String(format: "%@\t%016llx\t%.2f\t%.2f\n", String(words[0]), hash, cpu / 30 * 1000, gpu / 30 * 1000)
+        table += String(format: "%@\t%016llx\t%.2f\t%.2f\t%.0f\t%.0f\n", String(words[0]), hash, cpu / 30 * 1000, gpu / 30 * 1000, built * 1000, first * 1000)
     }
-    try ("# look\thash of its pixels\tCPU ms a frame\tGPU ms a frame\n" + table)
+    try ("# look\thash of its pixels\tCPU ms a frame\tGPU ms a frame\tms to build the scene\tms for its first frame\n" + table)
         .write(to: dir.appendingPathComponent("sheet.tsv"), atomically: true, encoding: .utf8)
 }
 
