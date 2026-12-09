@@ -12,13 +12,13 @@ as it did, lists the same Settings rows and asks the report for the same fifteen
 | Look | Gate | State |
 |---|---|---|
 | Rain and snow by how hard they fall | `rate` | built 2026-12-08 |
-| Haze by the reported visibility | `haze` | next |
+| Haze by the reported visibility | `haze` | built 2026-12-08 |
 | A mostly cloudy sky (cumulus in front of a broken layer) | `cover` | not built: waits for the photographed skies |
 | Sunshine and showers, with a rainbow | `showers` | not built: waits for the photographed skies |
 
 The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the two
-shaders) and one section of `Weather.swift` (`// MARK: - Live`, the scene's state). The tests are
-`Tests/AtriumTests/WeatherLiveTests.swift`.
+shaders), one section of `Weather.swift` (`// MARK: - Live`, the scene's state), and a `haze` argument to
+`SkyLight.bake` in `WeatherSky.swift`. The tests are `Tests/AtriumTests/WeatherLiveTests.swift`.
 
 ## What you see
 
@@ -31,18 +31,24 @@ shaders) and one section of `Weather.swift` (`// MARK: - Live`, the scene's stat
   powder, many and slow; near freezing they are big wet flakes, fewer and falling faster. Flurries (0.1 cm/h) are a
   few flakes with the far ridge plain behind them; heavy snow (4 cm/h and up) is thick with flakes and takes the far
   ridge and softens the middle one, but never whites the picture out.
-- **A new report eases in** over about a minute: the streaks thicken, the hills fade. Nothing is
+- **Haze** follows the visibility on clear, partly cloudy and overcast days. Where 40 km or more is reported the air is
+  the clear air Weather always had. An ordinary 22 km softens the far ridges a little and pales the sky toward the
+  horizon. At 10 km the ridges are pale shapes, the sky is milky, the cumulus fade into it with distance, and a low
+  Sun stands in a wide gold glow with the valley lit under it. Below 10 km the haze turns from the sky's colour to
+  mist, and at 1 km the ground is drawn exactly as fog draws it. By night the stars and the Moon dim with it.
+- **A new report eases in** over about a minute: the streaks thicken, the hills fade, the haze deepens. Nothing is
   built again and nothing jumps. Only another kind of weather (rain turning to snow, a storm arriving) crossfades to a
   new scene, as before.
 
 ### To try it
-With `unfinished` set the look is on. Settings → Weather → Drizzle, Rain, Thunderstorm or Snow shows each at a
-standard rate (below). Two numbers can be pinned to see the rest without waiting for the weather; they count only
+With `unfinished` set both looks are on. Settings → Weather → Drizzle, Rain, Thunderstorm or Snow shows each at a
+standard rate (below). Three numbers can be pinned to see the rest without waiting for the weather; they count only
 while a look is offered, and nothing in Settings sets them:
 
 ```sh
 defaults write com.dtanquary.atrium weather.rate -float 25        # mm of rain an hour (or cm of snow): 0.2, 2, 8, 25, 60
 defaults write com.dtanquary.atrium weather.temperature -float -12 # °C, for snow's flakes: -12, -6, -2, 0.5
+defaults write com.dtanquary.atrium weather.visibility -float 8   # km, on a clear or cloudy day: 40, 22, 10, 5, 2
 defaults delete com.dtanquary.atrium weather.rate                  # and the others, to go back to the report
 ```
 
@@ -94,6 +100,30 @@ defaults delete com.dtanquary.atrium weather.rate                  # and the oth
   heavy wet snow has plainly bigger flakes and a nearer horizon; powder at −12 °C is plainly finer. I judged it better
   at every rate I rendered, so snow goes by its rate, not by the flake's size alone.
 
+### Haze (`WeatherLive.air`, `hazed`, `through`)
+- **The mapping.** The reported visibility is drawn doubled (Dave's pick: reports run low, 22 km on an ordinary day,
+  which drawn straight was hazier than Weather had ever looked). The air's extinction is Koschmieder's 3.912 over
+  that distance, per km. 40 km reported is 0.049, the 0.05 Weather always drew, so 40 km and beyond is clear air.
+- **On the ground** it is the ground shader's own haze (`u_haze`, which was fixed at 0.05), so it works by each
+  ground's own distances and costs nothing: 0.089 at 22 km, 0.196 at 10 km, never more than 0.2.
+- **In the sky** it is drawn into the sky's bake, once a minute on the CPU (`SkyLight.bake(haze:)`), not in the
+  shader: each pixel goes toward its column's light at the horizon low down and its own light brightened higher up,
+  with up to half the colour taken out (a tenth at the horizon, so a low Sun's haze stays gold), by how much hazy air
+  the line of sight crosses (a 1.2 km deep layer). Where that would be brighter than the bake can hold, it is dimmed
+  whole, not clipped colour by colour, which turned the glow white.
+- **The Sun's disc, the Moon and the stars** dim by the same air (`through`), and the **cumulus** fade into the haze
+  sooner with distance (their `a_far`).
+- **Meeting fog.** Fog at a kilometre is drawn far thinner than a kilometre's visibility is, so haze cannot go on
+  thickening down to it. From 10 km reported the ground's haze hands over to mist (`u_fog`, by fog's own curve,
+  1.6 − 0.4·log10(metres)): at 1 km the haze is back at 0.05 and the mist is 0.4, which is exactly how fog is drawn at
+  1 km. A test checks that what is left of a hill 3 km and 10 km off never grows as the visibility falls. What still
+  changes when the code turns to fog is fog's own sky (its low deck) and its banks in the valley, by the 4 s crossfade
+  every change of kind has.
+- **Only in dry weather.** In rain, snow and fog the reported visibility is their own doing, and they draw it
+  themselves; haze stays at clear air there.
+- **Why the mock-up's haze cost 0.15 ms under cloud:** it paled the sky in the sky's shader, two more reads of the sky
+  and the arithmetic for every pixel of sky. Baked, it costs the frame nothing (Cost, below).
+
 ### The report
 - Rain and snow by rate keep the report's rain, showers, snowfall, precipitation and gusts (and the temperature in
   snow) through `drawn(_:)`, only in weather that is falling and only while the look is offered: a dry day's report
@@ -104,8 +134,8 @@ defaults delete com.dtanquary.atrium weather.rate                  # and the oth
   the fifteen it always asked for are 1.5 calls, the seventeen are 1.7.
 
 ## Settings and stored values
-No new rows and no new stored settings. `weather.lock` keeps its meaning. `weather.rate` and `weather.temperature`
-are the pins above, read only while a look is offered and written by nothing in the app.
+No new rows and no new stored settings. `weather.lock` keeps its meaning. `weather.rate`, `weather.temperature` and
+`weather.visibility` are the pins above, read only while a look is offered and written by nothing in the app.
 
 ## Cost
 Per frame at 3024 × 1964, `weatherLiveLooks` on 2026-12-08: medians of three, a debug build, other sessions at work on
@@ -113,6 +143,12 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 
 | Look | CPU ms off → on | GPU ms off → on |
 |---|---|---|
+| Clear, 22 km | 0.45 → 0.43 | 0.45 → 0.39 |
+| Clear, 8 km | 0.45 → 0.45 | 0.38 → 0.38 |
+| Clear, 8 km, low Sun | 0.41 → 0.46 | 0.37 → 0.40 |
+| Partly cloudy, 12 km | 0.56 → 0.53 | 0.62 → 0.59 |
+| Overcast, 5 km | 0.41 → 0.40 | 0.47 → 0.48 |
+| Clear night, 12 km | 0.40 → 0.45 | 0.54 → 0.55 |
 | Drizzle, 0.2 mm/h | 0.46 → 0.45 | 0.80 → 0.98 |
 | Rain, 2 mm/h | 0.44 → 0.49 | 0.81 → 0.97 |
 | Rain, 8 mm/h | 0.43 → 0.47 | 0.80 → 0.98 |
@@ -121,11 +157,14 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 | Snow, 0.5 cm/h at −8 °C | 0.50 → 0.49 | 1.13 → 1.14 |
 | Snow, 4 cm/h at +0.5 °C | 0.53 → 0.50 | 1.12 → 1.13 |
 
+- **Haze costs the frame nothing**, clear or cloudy: no shader changed and no uniform was added (the sky's shader
+  has 29 and room for one more, `docs/weather.md`). The differences above are the run's noise.
 - **Rain costs 0.17 ms more GPU** at every rate (a fifth layer and the sheets' noise). It is a second shader source,
   chosen as the scene is built, so rain while hidden runs the shader it had.
 - **Snow costs the same.**
 - **Building the scene** took the same with the looks on as off (309 to 348 ms in this debug build either way, the
-  first frame 6 to 10 ms).
+  first frame 6 to 10 ms). The first sky is baked on the main thread as it always was; with haze it marches 128 more
+  rays, one for each column's horizon, beside the 12,288 it had.
 - Not measured: a release build, and `LIVE_COST` on the desktop (it takes over the desktop).
 
 ## Shortcuts
@@ -133,6 +172,8 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   (`docs/weather/wind.md`) draws gusts as bands crossing the grass; with both on, the rain and the grass agree in the
   wind's direction, mean and gusts but not in the moment a gust arrives.
 - The thunderstorm's veil is held at 0.35 whatever its rate (above).
+- The sky's haze changes at a bake: a report with another visibility bakes the sky again at once and fades to it
+  over the minute every bake takes, while the ground eases on its own 20 s.
 - Rain and snow restart their pattern once an hour, when the scene's clock wraps, as they always did.
 - The figures quoted for rain (Atlas 1953's visibility in rain; Marshall and Palmer's drop sizes; Atlas and Ulbrich's
   fall speed) were not read at their sources: the first is the mock-up builder's reading of a thesis that quotes it,
@@ -143,6 +184,9 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 - Parts 1 and 2, the mostly cloudy sky and sunshine and showers, wait for the photographed skies to land.
 - Whether Settings should offer how hard it rains (a row beside the Weather menu). Not built: the brief asked for a
   sensible standard for a kind picked by hand.
+- Haze under a mostly cloudy or showery sky, when those exist.
+- A dry code with a visibility under a kilometre (rare: under a kilometre is fog by definition) is drawn as mist under
+  whatever sky the code gives.
 
 ## Checking it
 ```sh
@@ -155,6 +199,9 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
 - **Hidden means unchanged:** thirty looks (each Settings kind at noon, a low Sun, night and dawn, and reports by code
   with rates and visibilities) rendered with `unfinished` unset before the first change and after the last have the
   same SHA-256, all thirty. Two runs of one build are identical, so the comparison means something.
+- **Each look alone:** with `unfinished` set and both looks left out (`weather.without.rate`, `.haze`) six of those
+  looks have today's pixels again; with rain and snow by rate left out, rain, snow and a storm do (haze stays out of
+  them); with haze left out, clear, partly cloudy and overcast days do; and fog has today's pixels with both on.
 - **The same at any frame rate:** rain at 8 mm/h after 4 s at 15, 30 and 60 fps differs by 0.015 of 255 a pixel on
   average (6 at most); snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of a pixel apart).
 
@@ -165,5 +212,6 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   Its pricing page, <https://open-meteo.com/en/pricing>, on what a call is: "a request for 2 weeks of data with 15
   weather variables will be calculated as 1.5 API calls". Its docs, <https://open-meteo.com/en/docs>, on the two new
   numbers: `cloud_cover_low`, "Low level clouds and fog up to 3 km altitude"; `cloud_cover_mid`, "Mid level clouds
-  from 3 to 8 km altitude". Read on 2026-12-08.
+  from 3 to 8 km altitude"; and on `visibility`: "Viewing distance in meters. Influenced by low clouds, humidity and
+  aerosols." Read on 2026-12-08.
 - No pictures or other data were added.

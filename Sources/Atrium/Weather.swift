@@ -187,6 +187,7 @@ class WeatherScene: SKScene, BatteryPaced {
         settleClouds()
         lean()
         if let lit { light(by: lit) } // how even the light is goes by the cloud
+        if let lit, !baking, abs(air.sky - lit.haze) > 0.005 { bakeSky(fade: true) } // the sky pales in step with the ground
     }
 
     /// Builds the scene again for `next`, crossfading from how it looked over `fade` seconds.
@@ -249,6 +250,8 @@ class WeatherScene: SKScene, BatteryPaced {
         let calm = [.clear, .partlyCloudy, .overcast, .fog].contains(conditions.kind)
         (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
         looks = (Self.offers(.rate), Self.offers(.haze))
+        haze = air.haze
+        if looks.haze { groundHaze.floatValue = Float(haze) }
         removeAllChildren()
         removeAction(forKey: "lightning")
         addSky()
@@ -300,7 +303,7 @@ class WeatherScene: SKScene, BatteryPaced {
         cirrus.floatValue = clouds.cirrus
         snowCover.floatValue = Float(conditions.snowCover)
         addChild(sky)
-        show(SkyLight.bake(camera: viewpoint, date: now, latitude: here.latitude, longitude: here.longitude), fade: false)
+        show(SkyLight.bake(camera: viewpoint, date: now, latitude: here.latitude, longitude: here.longitude, haze: air.sky), fade: false)
         track()
     }
 
@@ -308,8 +311,9 @@ class WeatherScene: SKScene, BatteryPaced {
     private func bakeSky(fade: Bool) {
         baking = true
         let (camera, date, here) = (viewpoint, now, Location.shared.coordinate)
+        let more = air.sky
         Task.detached(priority: .utility) {
-            let light = SkyLight.bake(camera: camera, date: date, latitude: here.latitude, longitude: here.longitude)
+            let light = SkyLight.bake(camera: camera, date: date, latitude: here.latitude, longitude: here.longitude, haze: more)
             await MainActor.run { [weak self] in
                 self?.show(light, fade: fade)
                 self?.baking = false
@@ -333,6 +337,11 @@ class WeatherScene: SKScene, BatteryPaced {
         let dark = smoothstep(-0.07, -0.25, light.sun.z)
         starsUniform.floatValue = Float(dark * (1 - 0.6 * moonUp) * visible)
         sunDisc.vectorFloat3Value = light.sun.z > -0.02 ? SIMD3<Float>(light.sunColour) : .zero
+        // Haze dims the Sun's disc and the stars as it pales the sky they stand in (`SkyLight.bake`).
+        if light.haze > 0 {
+            sunDisc.vectorFloat3Value *= Float(WeatherLive.through(light.haze, up: light.sun.z))
+            starsUniform.floatValue *= Float(WeatherLive.through(light.haze, up: 0.4))
+        }
         // What comes through a deck is a low Sun's light mixed with the whole sky's and scattered many times, so most
         // of its colour has gone: left as it reaches the cloud, an overcast sunrise was rust-brown and a sunset maroon.
         let clouds = conditions.clouds
@@ -413,6 +422,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let moonNight = smoothstep(0.05, -0.1, light.sun.z)
         nightUniform.floatValue = Float(smoothstep(-0.05, -0.2, light.sun.z) * 0.6)
         moonColour.vectorFloat3Value = SIMD3<Float>(Atmosphere.shared.sunlight(viewpoint.height, light.moon.z) * (0.5 + 1.5 * moonNight))
+        if light.haze > 0 { moonColour.vectorFloat3Value *= Float(WeatherLive.through(light.haze, up: light.moon.z)) }
     }
 
     /// How much the land's light is multiplied by as the eye adapts to it: compressed by its brightness (`^−0.38`),
@@ -860,7 +870,7 @@ class WeatherScene: SKScene, BatteryPaced {
             cloud.node.zPosition = 1 + CGFloat(1 - cloud.away / 45) // nearer in front, all behind the hills
             let frame = cloud.node.frame
             attribute("a_screen", of: cloud.node, to: [Float(frame.minX / w), Float(frame.minY / h), Float(frame.width / w), Float(frame.height / h)])
-            attribute("a_far", of: cloud.node, to: Float(1 - exp(-cloud.away / 45)))
+            attribute("a_far", of: cloud.node, to: Float(1 - exp(-cloud.away / 45 - cloud.away * (haze - 0.05) * 0.3))) // sooner in haze
             let dir = normalize(viewpoint.right * cloud.across + viewpoint.forward * cloud.away + Sky.Vector(0, 0, cloud.base + 0.6 - viewpoint.height))
             attribute("a_back", of: cloud.node, to: Float(smoothstep(0.8, 0.97, dot(dir, sunNow))))
             // A low Sun lights a cloud from one side: where it is on the cloud's own picture (right and up of the line
@@ -1352,7 +1362,7 @@ class WeatherScene: SKScene, BatteryPaced {
         }
     }
 
-    // MARK: - Live: rain and snow by their rate (WeatherLive.swift, docs/weather/live.md)
+    // MARK: - Live: rain and snow by their rate, haze by the visibility (WeatherLive.swift, docs/weather/live.md)
 
     /// Which of the looks drawn from the live report's numbers this scene was built with (`Unfinished.rate` and
     /// `.haze`), read as it's built so that no frame reads a default; `redraw` builds it again when one is switched.
@@ -1364,29 +1374,43 @@ class WeatherScene: SKScene, BatteryPaced {
     /// How far the snow has fallen and drifted and the rain's sheets have crossed, added up frame by frame so that a
     /// change of speed or of wind moves nothing at once.
     private var fallen = SIMD3<Double>.zero
+    /// The ground's haze per km as it's drawn just now, easing toward the report's; 0.05 is clear air.
+    private var haze = 0.05
     private let rainStreaks = SKUniform(name: "u_rate", vectorFloat4: .zero), rainLook = SKUniform(name: "u_fall", vectorFloat4: .zero)
     private let rainSheets = SKUniform(name: "u_sheet", vectorFloat4: .zero), flakes = SKUniform(name: "u_flake", vectorFloat4: .zero)
 
     /// `c` with any numbers pinned for a picture, or to show a look without waiting for the weather, in place of its
-    /// own: `weather.rate` (mm of rain an hour, or cm of snow) and `weather.temperature` (°C). Only tests, snapshots
-    /// and `defaults write` set them, and they count only while a live look is offered.
+    /// own: `weather.rate` (mm of rain an hour, or cm of snow), `weather.temperature` (°C) and `weather.visibility`
+    /// (km). Only tests, snapshots and `defaults write` set them, and they count only while a live look is offered.
     private static func pinned(_ c: Conditions) -> Conditions {
-        guard offers(.rate) else { return c }
+        guard offers(.rate) || offers(.haze) else { return c }
         func pin(_ name: String) -> Double? { UserDefaults.standard.object(forKey: "weather." + name) as? Double }
         var c = c
         if let rate = pin("rate") { (c.rain, c.showers, c.snowfall, c.precipitationTotal) = (rate / 4, 0, rate / 4, rate / 4) }
         if let air = pin("temperature") { c.temperature = air }
+        if let km = pin("visibility") { c.visibility = km * 1000 }
         return c
     }
 
-    /// How thick the fog is drawn (`u_fog`): the weather's own, or with the live looks rain's veil by its rate.
+    /// How thick the fog is drawn (`u_fog`): the weather's own, or with the live looks rain's veil by its rate, and
+    /// under a sky that is neither raining nor fogged, mist by the visibility.
     private var veil: Float {
         if looks.rate, let rate = conditions.rate {
             if conditions.kind == .snow { return Float(WeatherLive.snowVeil(rate.falling)) }
             // A storm keeps its thin dark veil: thicker, its far hills took the colour of the bright band beyond it.
             return Float(min(WeatherLive.rainVeil(rate.falling), conditions.kind == .storm ? 0.35 : .infinity))
         }
+        if looks.haze, conditions.dry { return Float(WeatherLive.air(visibility: conditions.visibility).mist) }
         return conditions.fog
+    }
+
+    /// The haze to draw: the ground's per km, and how much more than clear air's the sky pales by. Clear air unless
+    /// haze goes by the visibility and nothing is falling or fogged: in rain, snow and fog the reported visibility
+    /// is their own doing, and they draw it themselves.
+    private var air: (haze: Double, sky: Double) {
+        guard looks.haze, conditions.dry else { return (0.05, 0) }
+        let air = WeatherLive.air(visibility: conditions.visibility)
+        return (air.haze, air.sky)
     }
 
     /// What `falling` eases toward, or nil where nothing falls or rain and snow aren't drawn by their rate.
@@ -1396,11 +1420,16 @@ class WeatherScene: SKScene, BatteryPaced {
         return [rate.falling, rate.air, across * conditions.wind, across * max(conditions.gusts, conditions.wind)]
     }
 
-    /// Steps what the live looks draw by `dt` seconds: the rate of the rain or snow and the wind in it ease toward
-    /// the report's, the wind swings up to its gusts and back, and the rain's or snow's shader is told.
+    /// Steps what the live looks draw by `dt` seconds: the haze, the rate of the rain or snow and the wind in it
+    /// ease toward the report's, the wind swings up to its gusts and back, and the rain's or snow's shader is told.
     private func settle(_ dt: Double) {
+        let ease = 1 - exp(-dt / 20)
+        if looks.haze, abs(air.haze - haze) > 1e-6 {
+            haze += (air.haze - haze) * ease
+            groundHaze.floatValue = Float(haze)
+        }
         guard let fall else { return }
-        falling += (fall - falling) * (1 - exp(-dt / 20))
+        falling += (fall - falling) * ease
         // ponytail: one swing of the wind for the whole sheet, by the clock. Good until the wind on the land is shown
         // with it (`Unfinished.wind`): then the rain should lean as that wind's gusts reach the viewer, from its field.
         let blowing = (falling[2] + (falling[3] - falling[2]) * WeatherLive.gust(Double(clock.floatValue))) / 3.6 // m/s across
@@ -1422,6 +1451,9 @@ class WeatherScene: SKScene, BatteryPaced {
 }
 
 private extension WeatherScene.Conditions {
+    /// Whether nothing is falling and there's no fog: the weather whose haze goes by the reported visibility.
+    var dry: Bool { [.clear, .partlyCloudy, .overcast].contains(kind) }
+
     /// What is falling, for rain and snow drawn by their rate: mm of rain or cm of snow an hour, and the air's °C;
     /// nil in dry weather. The rate is the report's for its last 15 minutes, or where it has none (a kind picked in
     /// Settings, or a code that speaks for the hour before) a standard for the code's light, moderate or heavy. Snow

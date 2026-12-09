@@ -67,15 +67,17 @@ private let small = CGSize(width: 320, height: 200)
 
 /// With the `unfinished` default unset nothing of these looks shows: Settings lists the rows it always has, none of
 /// the looks is offered, the report is asked for the fifteen numbers it always was, and the scene is the one it was:
-/// rain by its code with the shader it had, and nothing pinned.
+/// rain by its code with the shader it had, clear air whatever the visibility, and nothing pinned.
 @MainActor @Test func weatherLiveIsHiddenUnlessUnfinished() throws {
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
     defer {
         defaults.set(before, forKey: "unfinished")
         defaults.removeObject(forKey: "weather.rate")
+        defaults.removeObject(forKey: "weather.visibility")
     }
     defaults.removeObject(forKey: "unfinished")
     defaults.set(40.0, forKey: "weather.rate")
+    defaults.set(3.0, forKey: "weather.visibility")
     var heavy = LiveWeather.Conditions(code: 65, cloudCover: 100, wind: 10, windFrom: 250)
     (heavy.rain, heavy.precipitationTotal) = (6, 6)
     let rain = WeatherScene(size: small, conditions: heavy)
@@ -85,6 +87,10 @@ private let small = CGSize(width: 320, height: 200)
     heavy.code = 61
     rain.take(heavy) // another strength of rain is another scene, as it was
     #expect(built.allSatisfy { $0.parent == nil })
+    var hazy = LiveWeather.Conditions(code: 0, cloudCover: 5, wind: 10, windFrom: 250)
+    hazy.visibility = 5000
+    let clear = WeatherScene(size: small, conditions: hazy)
+    #expect(uniform("u_haze", in: clear)?.floatValue == 0.05 && uniform("u_fog", in: clear)?.floatValue == 0)
     #expect(WeatherScene.Unfinished.allCases.allSatisfy { !WeatherScene.offers($0) })
     let rows = WeatherScene.settings("weather") // afresh: `WeatherScene.knobs` is as the default stood when first read
     #expect(rows.map(\.key) == ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour",
@@ -127,8 +133,32 @@ private let small = CGSize(width: 320, height: 200)
     #expect(zip(veils, veils.dropFirst()).allSatisfy { $1 >= $0 } && veils[0] == 0.12 && veils.last! == 0.55)
 }
 
+/// Haze by the visibility: clear air from 40 km reported, the figure drawn doubled below it, and the ground veiled
+/// more at every step down (what is left of a hill 3 and 10 km off, as the ground's shader works it out) until at
+/// 1 km it is drawn exactly as fog is at 1 km: clear air's haze and fog's own thickness.
+@Test func weatherLiveHazeGoesByTheVisibility() {
+    let clear = WeatherLive.air(visibility: 40_000), ordinary = WeatherLive.air(visibility: 22_000)
+    #expect(clear == (0.05, 0, 0) && WeatherLive.air(visibility: 90_000) == (0.05, 0, 0))
+    #expect(abs(ordinary.haze - 3.912 / 44) < 1e-9 && abs(ordinary.sky - (3.912 / 44 - 0.05)) < 1e-9 && ordinary.mist == 0)
+    for far in [3.0, 10] {
+        let left = stride(from: 4.7, through: 3, by: -0.05).map { step -> Double in
+            let air = WeatherLive.air(visibility: pow(10, step))
+            return exp(-air.haze * far) * (1 - 0.97 * (1 - exp(-far * air.mist * 0.45)))
+        }
+        #expect(zip(left, left.dropFirst()).allSatisfy { $1 <= $0 + 1e-9 }, "\(far) km off")
+    }
+    let fogged = WeatherLive.air(visibility: 1000)
+    #expect(abs(fogged.haze - 0.05) < 1e-9 && abs(fogged.mist - 0.4) < 1e-9)
+    // The sky pales toward its horizon's light without ever being brighter than the baked sky holds.
+    let low = WeatherLive.hazed([0.5, 0.8, 1.6], horizon: [3.9, 3.4, 2.2], up: 0.05, by: 0.15)
+    let high = WeatherLive.hazed([0.5, 0.8, 1.6], horizon: [3.9, 3.4, 2.2], up: 0.7, by: 0.15)
+    #expect(low.x > 2 && low.max() <= 4 && low.x > low.z && high.z > high.x && high.x > 0.5)
+    #expect(WeatherLive.through(0.15, up: 0.05) < WeatherLive.through(0.15, up: 0.7) && WeatherLive.through(0, up: 0.05) == 1)
+}
+
 /// Offered, a report of harder rain builds nothing again and moves nothing at once: the streaks and the veil ease
-/// to it over the next minute.
+/// to it over the next minute. Haze does the same when the visibility changes, and stays out of rain, whose
+/// visibility is the rain's own doing.
 @MainActor @Test func weatherLiveEasesToAnotherReport() throws {
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
     defer { defaults.set(before, forKey: "unfinished") }
@@ -138,7 +168,7 @@ private let small = CGSize(width: 320, height: 200)
     let scene = WeatherScene(size: small, conditions: light), built = scene.children
     let streaks = try #require(uniform("u_rate", in: scene)), look = try #require(uniform("u_fall", in: scene))
     let fog = try #require(uniform("u_fog", in: scene)), was = (streaks.vectorFloat4Value, look.vectorFloat4Value, fog.floatValue)
-    #expect(abs(Double(was.2) - WeatherLive.rainVeil(1)) < 1e-6)
+    #expect(uniform("u_haze", in: scene)?.floatValue == 0.05 && abs(Double(was.2) - WeatherLive.rainVeil(1)) < 1e-6)
     var heavy = light
     (heavy.code, heavy.rain, heavy.precipitationTotal) = (65, 6, 6)
     scene.take(heavy)
@@ -148,6 +178,16 @@ private let small = CGSize(width: 320, height: 200)
     #expect(scene.children.count == built.count && zip(scene.children, built).allSatisfy { $0 === $1 })
     #expect(streaks.vectorFloat4Value.w > was.0.w + 0.3 && look.vectorFloat4Value.y > was.1.y + 0.1 && fog.floatValue > was.2 + 0.5)
     #expect(Double(fog.floatValue) < WeatherLive.rainVeil(24))
+
+    var hazy = LiveWeather.Conditions(code: 0, cloudCover: 5, wind: 10, windFrom: 250)
+    hazy.visibility = 10_000
+    let clear = WeatherScene(size: small, conditions: hazy), sky = clear.children, haze = try #require(uniform("u_haze", in: clear))
+    #expect(abs(haze.floatValue - 0.1956) < 1e-4)
+    hazy.visibility = 22_000
+    clear.take(hazy)
+    #expect(clear.children.count == sky.count && zip(clear.children, sky).allSatisfy { $0 === $1 } && abs(haze.floatValue - 0.1956) < 1e-4)
+    for frame in 0...600 { clear.update(Double(frame) / 10) }
+    #expect(haze.floatValue < 0.1 && haze.floatValue > 0.0889)
 }
 
 /// Renders Weather as each line of a file of looks asks, for judging a look and for proving that a change leaves the

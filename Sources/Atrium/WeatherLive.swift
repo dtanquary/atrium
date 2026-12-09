@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// Weather's skies from the numbers in the live report, where it went by the weather code alone: rain and snow by
-/// how hard they are falling (docs/weather/live.md). Here are the mappings from the
+/// how hard they are falling, and haze by how far you can see (docs/weather/live.md). Here are the mappings from the
 /// report's numbers to what is drawn and the shaders for rain and snow drawn so; `WeatherScene` keeps the state
 /// (`// MARK: - Live` in Weather.swift). From Dave's picks of 2026-12-08, hidden as unfinished until he says.
 enum WeatherLive {
@@ -138,4 +138,40 @@ enum WeatherLive {
         gl_FragColor = vec4(u_snowCol * b, b);
     }
     """
+
+    // MARK: Haze
+
+    /// The air where you can see `metres`, as the report gives it: what the ground's haze takes out of the light per
+    /// km (`u_haze`; 0.05 is the clear air Weather always drew, about 80 km), how much more than that the sky pales
+    /// by (`hazed`), and how much mist there is (`u_fog`, as fog's own). The reported figure is drawn doubled, by
+    /// Koschmieder's 3.912 over the distance, since it runs low: 22 km on an ordinary day, which taken straight was
+    /// hazier than Weather had ever looked (Dave's pick, 2026-12-08). Haze has to meet fog without a jump, and fog
+    /// at a kilometre is drawn far thinner than it is, so the ground's haze stops thickening at 10 km reported and
+    /// from there down to 1 km gives way to mist, which reaches fog's own thickness there.
+    static func air(visibility metres: Double) -> (haze: Double, sky: Double, mist: Double) {
+        let extinction = 3.912 / (2 * max(metres, 50) / 1000)
+        let misty = min(max(1 - log10(max(metres, 50) / 1000), 0), 1) // 0 at 10 km and beyond, 1 at 1 km and nearer
+        let mist = min(max(1.6 - 0.4 * log10(max(metres, 50)), 0), 0.9)  // fog's own curve, which is 0 at 10 km
+        return (min(max(extinction, 0.05), 0.2) - 0.15 * misty, min(max(extinction, 0.05), 0.4) - 0.05, mist)
+    }
+
+    /// How much of a light `up` the sky (the sine of its height) comes through haze of `more` per km than clear air:
+    /// the low air's own, 1.2 km deep (the scale height the sky's bake gives its aerosols).
+    static func through(_ more: Double, up: Double) -> Double { exp(-more * 1.2 / max(up + 0.015, 0.015)) }
+
+    /// The sky's light `light` in a direction `up` (the sine of its height), paled by haze of `more` per km than
+    /// clear air. It goes toward the horizon's own light in its column, `horizon`, low down, and toward its own
+    /// brightened higher up (the horizon's alone, carried up its column, stood over a low Sun as a pillar), with
+    /// up to half its colour gone: a pale sky, a paler horizon, and a wide glow round a low Sun.
+    static func hazed(_ light: SIMD3<Double>, horizon: SIMD3<Double>, up: Double, by more: Double) -> SIMD3<Double> {
+        // No brighter than the baked sky holds (4), as the shaders read it back.
+        let own = simd_min(light, SIMD3(repeating: 4)) * 1.5, low = exp(-max(up, 0) * 7)
+        let from = own + (simd_min(horizon, SIMD3(repeating: 4)) - own) * low
+        // Less of the colour goes low down, where the ground's haze takes its own from: a low Sun's is gold.
+        let grey = 0.5 - 0.4 * low
+        let pale = from + (SIMD3(repeating: simd_dot(from, SIMD3(0.3, 0.5, 0.2)) * 1.05) - from) * grey
+        let hazed = pale + (light - pale) * through(more, up: up)
+        // Kept in what the baked sky holds by dimming, since clipping each colour at it turned a low Sun's glow white.
+        return hazed * min(4 / max(hazed.max(), 1e-9), 1)
+    }
 }
