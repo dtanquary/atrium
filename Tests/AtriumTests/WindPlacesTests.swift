@@ -206,6 +206,7 @@ private func scratch() throws -> URL {
     field.poll(zoom: 2)
     for _ in 0..<500 where FileManager.default.fileExists(atPath: old.path) { try await Task.sleep(for: .milliseconds(10)) }
     #expect(asked == [WindPlace.first.cols * WindPlace.first.rows] && !FileManager.default.fileExists(atPath: old.path))
+    WindPlace.pickedAt = Date() // again: it is one value for every test, and in the whole suite this one waited 29 minutes for its turn
     #expect(field.forecast(zoom: 2).cols == WindPlace.first.cols && field.updated(zoom: 2) != nil && field.wanted(zoom: 2) == nil)
 }
 

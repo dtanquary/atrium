@@ -346,8 +346,9 @@ private let rowsToday = ["wind.zoom", "wind.map", "wind.mapOpacity", "wind.mapBr
 /// Four more palettes, hidden as unfinished: Ember, Sunset, Aurora and Brass. Until they are offered Settings lists
 /// the six of before, Random draws from those six alone, and one of the four left in the defaults from a time it
 /// was offered is no pick at all, so it is drawn as Random. Offered, each is listed after the six and picked by its
-/// name, and Random reaches them.
-@Test func windHiddenPalettesStayOutOfRandom() {
+/// name, and Random reaches them. On the main actor, as the tests that set `unfinished` are: off it, the first line
+/// read the switch while one of them had it on (the whole suite of 2026-12-09).
+@MainActor @Test func windHiddenPalettesStayOutOfRandom() {
     let six = ["Midnight", "Sapphire", "Lagoon", "Amethyst", "Garnet", "Silver"], four = ["Ember", "Sunset", "Aurora", "Brass"]
     #expect(!WindScene.offers(.palettes) && WindScene.offered(more: false).map(\.name) == six)
     #expect(WindScene.offered(more: true).map(\.name) == six + four && WindScene.morePalettes.allSatisfy { $0.stops.count == 4 })
