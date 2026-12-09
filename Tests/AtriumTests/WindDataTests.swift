@@ -72,12 +72,13 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
 
 /// Wind counts its own Open-Meteo calls and keeps to its share of the free allowance: a fetch that would take the
 /// last day past 8,000 calls, or the last hour past 4,000, is refused, and a request waits for a minute with room.
-/// The count outlives a relaunch, forgets what is over a day old, and gives back a request that never arrived.
+/// The count outlives a relaunch, forgets what is over a day old, and gives back a request that never arrived. It
+/// is one count however many hold it: a field for each place would otherwise each spend a day of its own.
 @Test func windCallsStayInsideTheAllowance() throws {
     let file = FileManager.default.temporaryDirectory.appending(path: "atrium-wind-calls-\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: file) }
     let now = Date(timeIntervalSince1970: 1_800_000_000), dense = 1457
-    var calls = WindCalls(file: file)
+    let calls = WindCalls(file: file), another = WindCalls(file: file)
     #expect(calls.allows(dense, at: now) && calls.fits(384, at: now))
 
     // a fetch of half the continent: four requests, each in a minute of its own
@@ -86,10 +87,11 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
     #expect(calls.fits(16, at: now + 30)) // a small one still fits beside it
     for (k, request) in [358, 358, 357].enumerated() { calls.add(request, at: now + 66 * Double(k + 1)) }
     #expect(calls.count(in: 3600, at: now + 300) == dense && calls.count(in: 65, at: now + 300) == 0)
+    #expect(another.count(in: 3600, at: now + 300) == dense)
 
     // flipping through places: the hour allows a second and refuses a third, and takes it an hour later
     #expect(calls.allows(dense, at: now + 300))
-    calls.add(dense, at: now + 300)
+    another.add(dense, at: now + 300)
     #expect(!calls.allows(dense, at: now + 600) && calls.allows(384, at: now + 600))
     #expect(calls.allows(dense, at: now + 3600 + 301))
 
@@ -101,7 +103,7 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
     #expect(!calls.allows(dense, at: now + 86400 - 60) && calls.allows(dense, at: now + 86400 + 301))
 
     // kept on disk, so a relaunch knows the day; and a request that never arrived is given back
-    var relaunched = WindCalls(file: file)
+    let relaunched = WindCalls(file: file)
     #expect(relaunched.count(in: 86400, at: evening) == 5 * dense)
     relaunched.add(384, at: evening)
     #expect(relaunched.count(in: 65, at: evening + 10) == 384)

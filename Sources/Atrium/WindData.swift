@@ -6,17 +6,18 @@ import Foundation
 /// share of each. A fetch that would take the last day past 8,000 or the last hour past 4,000 isn't made, and what
 /// is cached shows on: flipping through zooms and places can't spend the day. And a request waits until the last
 /// minute has had no more than 400 with it, which spreads half the continent's 1,457 points over three minutes.
-/// Kept on disk beside the forecasts, under a kilobyte, so a relaunch doesn't forget the day.
+/// Kept on disk beside the forecasts, under a kilobyte, so a relaunch doesn't forget the day; and read from there
+/// each time it is asked, so however many fields there come to be (one for each place) they keep the one count.
 struct WindCalls {
     static let limits = (day: 8000, hour: 4000, minute: 400)
-    /// When each request went, in seconds since 1970, and the points it asked for: the last day's.
-    private(set) var made: [[Double]]
     private let file: URL
 
-    init(file: URL = URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-calls.json")) {
-        self.file = file
-        made = (try? JSONDecoder().decode([[Double]].self, from: Data(contentsOf: file))) ?? []
-    }
+    init(file: URL = URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-calls.json")) { self.file = file }
+
+    /// When each request went, in seconds since 1970, and the points it asked for: the last day's.
+    // ponytail: the file is read at each question, a few a minute while a fetch waits and one each five minutes
+    // otherwise. In memory, shared, if it is ever asked each frame.
+    var made: [[Double]] { (try? JSONDecoder().decode([[Double]].self, from: Data(contentsOf: file))) ?? [] }
 
     /// The calls made in the `seconds` up to `now`.
     func count(in seconds: TimeInterval, at now: Date = Date()) -> Int {
@@ -34,8 +35,8 @@ struct WindCalls {
 
     /// Counts a request of `calls` points sent at `now`; or takes one back that never arrived, with the time it
     /// was sent and its points below zero.
-    mutating func add(_ calls: Int, at now: Date = Date()) {
-        made = made.filter { abs(now.timeIntervalSince1970 - ($0.first ?? 0)) < 86400 } + [[now.timeIntervalSince1970, Double(calls)]]
+    func add(_ calls: Int, at now: Date = Date()) {
+        let made = made.filter { abs(now.timeIntervalSince1970 - ($0.first ?? 0)) < 86400 } + [[now.timeIntervalSince1970, Double(calls)]]
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(made).write(to: file)
     }
