@@ -15,23 +15,20 @@ import UniformTypeIdentifiers
     try body()
 }
 
-/// Until Dave says, a photographed sky is drawn only with `unfinished` set: without it every kind of weather wears
-/// the sky it always did and nothing of a photograph is made (the renders compared pixel for pixel are in
-/// docs/weather/skies.md). With it the grey kinds wear one, and not fog, which is inside the cloud, nor a blue day.
-@MainActor @Test func weatherSkiesAreOfferedOnlyAsUnfinished() throws {
+/// The grey kinds of weather wear a photographed sky, with or without the `unfinished` switch (unhidden on
+/// 2026-12-09, on Dave's word), and not fog, which is inside the cloud, nor a blue day.
+@MainActor @Test func weatherSkiesAreWornByTheGreyKinds() throws {
     // clear, partly cloudy, overcast, fog, drizzle, rain, snow, thunderstorm
     let grey = [0: false, 2: false, 3: true, 45: false, 51: true, 61: true, 71: true, 95: true]
     func photographed(_ code: Int) -> Bool {
         let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: code, cloudCover: code == 2 ? 50 : 100, wind: 15, windFrom: 250))
         return scene.children.contains { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_photo") != nil }
     }
-    with(["unfinished": nil, "weather.without.skies": nil]) {
-        for code in grey.keys { #expect(!photographed(code), "weather \(code) wears a photograph while hidden") }
+    for unfinished in [nil, true] as [Bool?] {
+        with(["unfinished": unfinished]) {
+            for (code, wears) in grey { #expect(photographed(code) == wears, "weather \(code), unfinished \(String(describing: unfinished))") }
+        }
     }
-    with(["unfinished": true, "weather.without.skies": nil]) {
-        for (code, wears) in grey { #expect(photographed(code) == wears, "weather \(code)") }
-    }
-    with(["unfinished": true, "weather.without.skies": true]) { #expect(!photographed(3), "left out, and still drawn") }
 }
 
 /// The photographed sky travels with the wind, as the cumulus and the rain do, and as the layer of noise does since
@@ -39,7 +36,7 @@ import UniformTypeIdentifiers
 /// and the whole sky turns to the right in a wind from the left (the view faces the sunset, south of west or north
 /// of it by the season, so a wind from 160° crosses it left to right all year).
 @MainActor @Test func weatherSkiesDriftWithTheWind() throws {
-    try with(["unfinished": true, "weather.without.skies": nil, "weather.seed": 3]) {
+    try with(["weather.seed": 3]) {
         let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: 3, cloudCover: 100, wind: 15, windFrom: 160))
         let found = scene.children.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_photoMove") }.first
         let move = try #require(found)
@@ -56,7 +53,7 @@ import UniformTypeIdentifiers
 /// Built again for the same weather (heavier rain; the turn to face the sunrise is the same rebuild) the scene keeps
 /// the sky it had, so the picture doesn't jump. Another kind of weather wears another, and a blue day none.
 @MainActor @Test func weatherSkiesKeepTheirSkyThroughARebuild() throws {
-    try with(["unfinished": true, "weather.without.skies": nil]) {
+    try with(["unfinished": nil]) {
         func weather(_ code: Int) -> WeatherScene.Conditions { .init(code: code, cloudCover: code == 0 ? 5 : 100, wind: 15, windFrom: 250) }
         let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: weather(61))
         func sky() -> SKUniform? { scene.children.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_photoMove") }.first }
@@ -137,7 +134,7 @@ private final class PinnedWeather: WeatherScene {
     nonisolated(unsafe) static var cover = 1.0
     override var now: Date { Self.moment }
     override var skyLook: PhotoSky.Look? {
-        Self.cover < 1 && Self.offers(.skies) ? .init(photo: .stratocumulus, strength: 1.2, cover: Self.cover) : super.skyLook
+        Self.cover < 1 ? .init(photo: .stratocumulus, strength: 1.2, cover: Self.cover) : super.skyLook
     }
 }
 

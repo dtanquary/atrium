@@ -101,13 +101,14 @@ private let small = CGSize(width: 320, height: 200)
     #expect(uniform("u_high", in: partly)?.floatValue == 0.7)
     (cloudy.code, cloudy.cloudCover) = (3, 85)
     #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: cloudy))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
-    // Showers are the steady rain they were, under the solid deck, with no rainbow, whatever is pinned.
+    // Showers are the steady rain they were, under the solid deck (a photographed one since the skies were unhidden),
+    // with no rainbow, whatever is pinned.
     defaults.set(0.75, forKey: "weather.shower")
     defer { defaults.removeObject(forKey: "weather.shower") }
     var showers = LiveWeather.Conditions(code: 81, cloudCover: 70, wind: 10, windFrom: 250)
     (showers.showers, showers.precipitationTotal) = (1, 1)
     let wet = WeatherScene(size: small, conditions: showers)
-    #expect(uniform("u_cloud", in: wet)?.vectorFloat4Value == [1, 0.8, 2.2, 0.9] && uniform("u_bow", in: wet) == nil && uniform("u_photo", in: wet) == nil)
+    #expect(uniform("u_cloud", in: wet)?.vectorFloat4Value == [1, 0.8, 2.2, 0.9] && uniform("u_bow", in: wet) == nil && uniform("u_photo", in: wet) != nil)
     #expect(WeatherScene.Unfinished.allCases.allSatisfy { !WeatherScene.offers($0) })
     let rows = WeatherScene.settings("weather") // afresh: `WeatherScene.knobs` is as the default stood when first read
     #expect(rows.map(\.key) == ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour",
@@ -128,14 +129,10 @@ private let small = CGSize(width: 320, height: 200)
 /// than the broken sky came with. It comes into the sky's own sprite from nothing when a report first has some, and
 /// opens to nothing before the sprite gets its shader back when one has none: nothing is built again either way. A
 /// code 3 under 95% is broken cloud too, by its low and middle cloud where the report has them, and one that is high
-/// cloud alone is cirrus over a few cumulus; from 95% it is the solid deck it was, as it is at any cover without the
-/// photographed skies.
+/// cloud alone is cirrus over a few cumulus; from 95% it is the solid deck it was.
 @MainActor @Test func weatherLiveMostlyCloudyComesInFromNothing() throws {
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
-    defer {
-        defaults.set(before, forKey: "unfinished")
-        defaults.removeObject(forKey: "weather.without.skies")
-    }
+    defer { defaults.set(before, forKey: "unfinished") }
     defaults.set(true, forKey: "unfinished")
     // The covers asked of the photograph: under its darkest at none, rising all the way, its own 95% at all of it.
     let asked = stride(from: 0.0, through: 1, by: 0.05).map(WeatherLive.layerCover)
@@ -190,12 +187,6 @@ private let small = CGSize(width: 320, height: 200)
     let was = deck.children
     deck.take(grey)
     #expect(was.allSatisfy { $0.parent == nil })
-    // Without the photographed skies there is no layer to draw it from: the sky it was.
-    defaults.set(true, forKey: "weather.without.skies")
-    grey.cloudCover = 85
-    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
-    half.cloudCover = 70
-    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: half))?.vectorFloat4Value == [0, 1.4, 1, 0])
 }
 
 /// Rain by its rate: the harder it falls the more streaks there are and the longer, wider and brighter they are,
