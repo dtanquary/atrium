@@ -194,6 +194,7 @@ class WeatherScene: SKScene, BatteryPaced {
         guard next != conditions else { return }
         // Rain and snow drawn by their rate ease to another strength (`settle`), with nothing built again.
         let another = next.kind != conditions.kind || (next.intensity != conditions.intensity && !looks.rate) || (next.code == 95) != (conditions.code == 95)
+            || next.showery != conditions.showery // showers are another sky than steady rain's
         if another { return rebuild(next, fade: 4) }
         conditions = next
         relayer()
@@ -265,6 +266,8 @@ class WeatherScene: SKScene, BatteryPaced {
         (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
         looks = (Self.offers(.rate), Self.offers(.haze))
         layer = conditions.brokenSky?.layer ?? 0
+        showerPin = Self.offers(.showers) ? UserDefaults.standard.object(forKey: "weather.shower") as? Double : nil
+        showerLit = showerNow
         haze = air.haze
         if looks.haze { groundHaze.floatValue = Float(haze) }
         removeAllChildren()
@@ -275,6 +278,7 @@ class WeatherScene: SKScene, BatteryPaced {
         addGround()
         addForeground()
         addPrecipitation()
+        if conditions.showery { addBow() }
         if conditions.kind == .storm { addLightning() }
     }
 
@@ -350,7 +354,7 @@ class WeatherScene: SKScene, BatteryPaced {
 
     /// Lights the scene by `light`: the clouds, the land, rain and snow, the haze and the stars, for the weather it shows.
     private func light(by light: SkyLight) {
-        let visible: Double = conditions.kind == .clear || conditions.kind == .partlyCloudy ? 1 : 0
+        let visible: Double = conditions.kind == .clear || conditions.kind == .partlyCloudy || conditions.showery ? 1 : 0
         let moonUp: Double = light.moon.z > 0 ? min(light.moonPower / 2.5e-6, 1) : 0
         let dark = smoothstep(-0.07, -0.25, light.sun.z)
         starsUniform.floatValue = Float(dark * (1 - 0.6 * moonUp) * visible)
@@ -841,12 +845,14 @@ class WeatherScene: SKScene, BatteryPaced {
     /// clear day with some.
     private var cloudsWanted: Int {
         let cover = conditions.brokenSky?.lower ?? conditions.cloudCover / 100
-        return conditions.kind == .partlyCloudy ? 6 + Int(cover * 14) : conditions.kind == .clear && cover > 0.08 ? 1 + Int(cover * 6) : 0
+        return conditions.kind == .partlyCloudy || conditions.showery ? 6 + Int(cover * 14) : conditions.kind == .clear && cover > 0.08 ? 1 + Int(cover * 6) : 0
     }
 
     /// One more cumulus somewhere in view, part-way through its life (`formed`) or to form within a minute and a half.
     private func addCloud(formed: Bool) {
-        let tower = !photoCloudsShown.contains { $0.base < 1 } && Double.random(in: 0...1, using: &rng) < 0.15
+        // One tower at most, now and then; showers fall from them, so their sky has up to three.
+        let tower = conditions.showery ? photoCloudsShown.filter { $0.base < 1 }.count < 3 && Double.random(in: 0...1, using: &rng) < 0.4
+            : !photoCloudsShown.contains { $0.base < 1 } && Double.random(in: 0...1, using: &rng) < 0.15
         let pick = Self.photoClouds.filter { $0.tower == tower }.randomElement(using: &rng)!
         let node = SKSpriteNode(texture: cloudTexture(pick.name))
         node.anchorPoint = CGPoint(x: 0.5, y: 0.077) // the photo's base, in a node 4% bigger so puffs can swell
@@ -1482,11 +1488,56 @@ class WeatherScene: SKScene, BatteryPaced {
     /// The cloud layer as it's drawn just now: the weather's, with a broken layer as far in as it has eased.
     private var clouded: (cover: Float, base: Float, thickness: Float, deck: Float, cirrus: Float) {
         var clouds = conditions.clouds
-        if layered { (clouds.cover, clouds.thickness, clouds.deck) = WeatherLive.layerClouds(layer) }
+        if layered { (clouds.cover, clouds.thickness, clouds.deck) = WeatherLive.layerClouds(layer, wet: conditions.showery) }
         return clouds
     }
-    /// How much more even the light is under that layer than the cumulus alone make it (`Conditions.cloudiness`).
-    private var shade: Double { layered ? 0.55 * layer : 0 }
+    /// How much more even the light is under that layer than the cumulus alone make it (`Conditions.cloudiness`),
+    /// and in a shower's burst, when the cloud that rains is over the Sun.
+    private var shade: Double { layered ? 0.55 * layer + (conditions.showery ? 0.3 * showerLit : 0) : 0 }
+    /// Seconds into the hour for a shower's bursts: the scene's clock, or `weather.shower` (0…1 of the five minutes
+    /// from one lull to the next; 0.46 is the burst at its hardest, 0.75 the rainbow at its brightest) pinned for a
+    /// picture or to see one without waiting.
+    private var showerClock: Double { showerPin.map { $0 * 300 } ?? Double(clock.floatValue) }
+    private var showerPin: Double?
+    /// The burst the light is set for (`WeatherLive.gush`), in fiftieths, so that the light is the clock's alone
+    /// and the same at any frame rate.
+    private var showerLit = 0.0
+    private var showerNow: Double { (WeatherLive.gush(showerClock) * 50).rounded() / 50 }
+    private let bowLight = SKUniform(name: "u_bow", vectorFloat4: .zero)
+    private var bow: SKSpriteNode?
+
+    /// The rainbow's sprite over the picture, under the rain (`WeatherLive.bowShader`), hidden until there is a bow
+    /// to see (`showBow`).
+    private func addBow() {
+        guard let land = children.first(where: { ($0 as? SKSpriteNode)?.texture === ground.photo }) else { return }
+        let sprite = SKSpriteNode(color: .black, size: size), on = land.frame
+        sprite.anchorPoint = .zero
+        sprite.zPosition = 6
+        sprite.shader = SKShader(source: WeatherLive.bowShader, uniforms: [
+            cameraUniforms.lens, cameraUniforms.forward, cameraUniforms.right, sunDirection, bowLight, billow,
+            SKUniform(name: "u_noise", texture: CloudNoise.texture), SKUniform(name: "u_aux", texture: ground.aux),
+            SKUniform(name: "u_frame", vectorFloat4: [Float(on.minX / size.width), Float(on.minY / size.height),
+                                                       Float(on.width / size.width), Float(on.height / size.height)]),
+        ])
+        addChild(sprite)
+        bow = sprite
+        showBow()
+    }
+
+    /// How bright the rainbow is just now. There is one only while the Sun is up and under 42° (higher, the whole
+    /// bow is below the horizon), the point opposite it is ahead of the view (so in the morning, once the view has
+    /// turned from the sunrise; in the evening the bow is behind us) and rain is falling in the Sun: brightest as a
+    /// burst eases off. All of it changes over a minute or more, so the bow only ever comes and goes slowly, and
+    /// its sprite is hidden while there is none.
+    private func showBow() {
+        guard let bow, let lit, let rate = conditions.rate else { return }
+        let sun = lit.sun, peak = max(lit.sunColour.x, lit.sunColour.y, lit.sunColour.z, 1e-9)
+        let up = smoothstep(0, 0.06, sun.z) * smoothstep(0.669, 0.6, sun.z) // sin 42° is 0.669
+        let ahead = smoothstep(-0.05, 0.15, -simd_dot(sun, viewpoint.forward))
+        let strength = up * ahead * WeatherLive.bowShows(showerClock) * smoothstep(0, 1.5, rate.falling) * 0.085
+        bowLight.vectorFloat4Value = SIMD4<Float>(SIMD3<Float>(lit.sunColour / peak * strength), Float(smoothstep(4, 15, rate.falling * 2.5)))
+        bow.isHidden = strength < 1e-4
+    }
     /// The sky's sprite, the shader it has with the layer of noise, and where the sprite starts, kept so that a
     /// broken layer can come and go in it with nothing built again.
     private var skySprite: SKSpriteNode?, plainSky: SKShader?, skyBottom = 0.0
@@ -1536,7 +1587,9 @@ class WeatherScene: SKScene, BatteryPaced {
         if looks.rate, let rate = conditions.rate {
             if conditions.kind == .snow { return Float(WeatherLive.snowVeil(rate.falling)) }
             // A storm keeps the thin veil it had, whatever its rate: a thick one covers the bright band under its base.
-            return conditions.kind == .storm ? conditions.fog : Float(WeatherLive.rainVeil(rate.falling))
+            // A shower's is thin: it falls from one cloud, with the hills in the Sun beyond it.
+            return conditions.kind == .storm ? conditions.fog
+                : Float(conditions.showery ? WeatherLive.rainVeil(rate.falling * WeatherLive.burst(showerClock)) * 0.3 : WeatherLive.rainVeil(rate.falling))
         }
         if looks.haze, conditions.dry { return Float(WeatherLive.air(visibility: conditions.visibility).mist) }
         return conditions.fog
@@ -1555,7 +1608,9 @@ class WeatherScene: SKScene, BatteryPaced {
     private var fall: SIMD4<Double>? {
         guard looks.rate, let rate = conditions.rate else { return nil }
         let across = simd_dot(conditions.windToward, SIMD2(viewpoint.right.x, viewpoint.right.y))
-        return [rate.falling, rate.air, across * conditions.wind, across * max(conditions.gusts, conditions.wind)]
+        // Showers come in bursts and lulls (`WeatherLive.burst`).
+        return [rate.falling * (conditions.showery ? WeatherLive.burst(showerClock) : 1), rate.air, across * conditions.wind,
+                across * max(conditions.gusts, conditions.wind)]
     }
 
     /// Steps what the live looks draw by `dt` seconds: the haze, the rate of the rain or snow and the wind in it
@@ -1573,6 +1628,11 @@ class WeatherScene: SKScene, BatteryPaced {
         if looks.haze, abs(air.haze - haze) > 1e-6 {
             haze += (air.haze - haze) * ease
             groundHaze.floatValue = Float(haze)
+        }
+        if conditions.showery {
+            // The light follows a shower's bursts, set again for each fiftieth of the way, and the rainbow with it.
+            if showerNow != showerLit, let lit { showerLit = showerNow; light(by: lit) }
+            showBow()
         }
         guard let fall else { return }
         falling += (fall - falling) * ease
@@ -1604,10 +1664,19 @@ private extension WeatherScene.Conditions {
     /// nothing up to half the sky and all of it at 95%. From 95% it is the solid deck it always was, and a code 3
     /// that is high cloud alone (8% of overcast hours over 92 days, docs/weather/live.md) is cirrus over a few cumulus.
     var brokenSky: (lower: Double, layer: Double)? {
-        guard WeatherScene.offers(.cover), WeatherScene.offers(.skies), code == 2 || code == 3 else { return nil }
+        guard showery || (WeatherScene.offers(.cover) && WeatherScene.offers(.skies) && (code == 2 || code == 3)) else { return nil }
         var lower = cloudCover / 100
         if let low = lowCloud, let mid = midCloud { lower = min(1 - (1 - low / 100) * (1 - mid / 100), lower) }
+        // Showers fall from broken cloud with the Sun between, whatever cover the hour's report gives.
+        if showery { lower = min(max(lower, 0.6), 0.8) }
         return lower < 0.95 ? (lower, min(max((lower - 0.5) / 0.45, 0), 1)) : nil
+    }
+
+    /// Sunshine and showers: rain by a showers code (80 to 82), while that sky is offered (`Unfinished.showers`, on
+    /// rain by its rate and the photographed skies). Drawn as rain is, under the broken sky of `brokenSky` with the
+    /// cumulus and their towers, in bursts and lulls, with a rainbow where the Sun puts one.
+    var showery: Bool {
+        (80...82).contains(code) && WeatherScene.offers(.showers) && WeatherScene.offers(.rate) && WeatherScene.offers(.skies)
     }
 
     /// The photographed sky a broken layer is drawn from, or nil where there is none of it.
@@ -1707,7 +1776,10 @@ private extension WeatherScene.Conditions {
         case .overcast: return (0.97, 1.0, 1.3, 0.75, 0)
         case .fog: return (1, 0.3, 0.6, 1, 0)
         case .drizzle: return (1, 0.5, 1.25, 0.95, 0)
-        case .rain: return (1, 0.8, 2.2, 0.9, 0)
+        case .rain:
+            guard showery, let layer = brokenSky?.layer else { return (1, 0.8, 2.2, 0.9, 0) }
+            let behind = WeatherLive.layerClouds(layer, wet: true) // showers: broken cloud, as a mostly cloudy sky's
+            return (behind.cover, 1.2, behind.thickness, behind.deck, 0)
         case .snow: return (1, 0.9, 1.3, 0.95, 0)
         case .storm: return (1, 1.0, 3.2, 0.6, 0)
         }
@@ -1750,6 +1822,7 @@ private extension WeatherScene.Conditions {
         switch kind {
         case .clear: 0
         case .partlyCloudy: cloudCover / 100 * 0.2 // the rest is the clouds' own shadows
+        case .rain where showery: 0.15 // sunshine and showers: the Sun is out between them
         default: 1
         }
     }
@@ -1770,7 +1843,7 @@ private extension WeatherScene.Conditions {
         switch kind {
         case .overcast: .init(photo: .stratocumulus, strength: 1.2)
         case .drizzle: .init(photo: .nimbostratus, strength: 0.7)
-        case .rain: .init(photo: .nimbostratus, strength: 1.6)
+        case .rain: brokenLook ?? .init(photo: .nimbostratus, strength: 1.6) // showers' broken sky, while offered
         case .snow: .init(photo: .nimbostratus, strength: 1.1)
         case .storm: .init(photo: .base, strength: 3)
         default: brokenLook

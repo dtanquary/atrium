@@ -5,19 +5,20 @@ looks draw the numbers that come with the code. Dave picked them from the mock-u
 love the higher fidelity skies"; `docs/weather.md`, Dave's feedback and decisions).
 
 **Hidden as unfinished.** Each look is drawn only while the `unfinished` default is set and `WeatherScene.offers` says
-so (`WeatherScene.Unfinished`: `rate`, `haze`, `cover`, and later `showers`). Without it Weather draws pixel for pixel
-as it did, lists the same Settings rows and asks the report for the same fifteen numbers (Checking it, below).
-`defaults write com.dtanquary.atrium weather.without.rate -bool true` (or `.haze`, `.cover`) leaves one out alone.
+so (`WeatherScene.Unfinished`: `rate`, `haze`, `cover`, `showers`). Without it Weather draws pixel for pixel as it
+did, lists the same Settings rows and asks the report for the same fifteen numbers (Checking it, below).
+`defaults write com.dtanquary.atrium weather.without.rate -bool true` (or `.haze`, `.cover`, `.showers`) leaves one
+out alone.
 
 | Look | Gate | State |
 |---|---|---|
 | Rain and snow by how hard they fall | `rate` | built 2026-12-08 |
 | Haze by the reported visibility | `haze` | built 2026-12-08 |
 | A mostly cloudy sky (cumulus in front of a broken layer) | `cover`, on the photographed skies (`skies`) | built 2026-12-08 |
-| Sunshine and showers, with a rainbow | `showers` | not built yet |
+| Sunshine and showers, with a rainbow | `showers`, on `rate` and `skies` | built 2026-12-09 |
 
-The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the two
-shaders), one section of `Weather.swift` (`// MARK: - Live`, the scene's state), and a `haze` argument to
+The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the
+shaders for rain, snow and the rainbow), one section of `Weather.swift` (`// MARK: - Live`, the scene's state), and a `haze` argument to
 `SkyLight.bake` in `WeatherSky.swift`. The tests are `Tests/AtriumTests/WeatherLiveTests.swift`.
 
 ## What you see
@@ -46,21 +47,38 @@ shaders), one section of `Weather.swift` (`// MARK: - Live`, the scene's state),
   the stars, which show in its gaps. From 95% the sky is the solid deck it was. An "overcast" that is high cloud
   alone (8% of overcast hours over 92 days, by the review's count) is no longer a low grey ceiling: it is the cirrus
   with blue behind it, over a few cumulus.
+- **Sunshine and showers.** A report of showers (codes 80 to 82) was steady rain under a solid grey deck. Now it is
+  broken cloud with grey bases and the cumulus in front, a tower or two among them far off, and the Sun on the hills
+  between. The rain comes in bursts and lulls, one about every five minutes and no two running as hard: a lull of
+  thin rain in sunshine, then over a minute and a half the streaks thicken, the far ridges fade and the light on the
+  hills goes flat, and as slowly it clears. **A rainbow** stands where the geometry puts one: 42° round the point
+  opposite the Sun, red on the outside, the sky a little brighter inside it, over the sky and the far hills and
+  fading out on the near ground. It needs the Sun up and under 42° and behind the viewer, and the view faces the
+  sunset, so it is a morning thing: from when the view has turned from the sunrise (the Sun 10° up) until the Sun is
+  too high or the bow has left the picture. At the stand-in place it was there in June from 05:50 to 07:30 by
+  standard time and gone by 08:00, and at the equinoxes the whole arch crossed the picture at 07:45; in December
+  its nearest foot is off the right edge all morning, so there is none (When a rainbow stands, below). It is faint
+  through a lull and a burst and brightest as the burst eases off, never bright, and a hard shower has the fainter
+  second bow outside it. Snow showers (85, 86) are snow as before.
 - **A new report eases in** over about a minute: the streaks thicken, the hills fade, the haze deepens, the layer
   spreads or opens. Nothing is built again and nothing jumps. Only another kind of weather (rain turning to snow, a storm arriving) crossfades to a
   new scene, as before.
 
 ### To try it
 With `unfinished` set the looks are on. Settings → Weather → Drizzle, Rain, Thunderstorm or Snow shows each at a
-standard rate (below), and Mostly cloudy, a new pick at the end of that menu, shows the broken layer at 75% (with
-Preview a time of day for its sunset and its night). Four numbers can be pinned to see the rest without waiting for
-the weather; they count only while a look is offered, and nothing in Settings sets them:
+standard rate (below), and two new picks at the end of that menu show the rest: Mostly cloudy, the broken layer at
+75%, and Showers, moderate showers (4 mm an hour) under 70%. Preview a time of day gives their sunsets and nights.
+It cannot give the rainbow in December: the preview changes the hour, not the season, and a December morning has
+no bow in this view. Until February it is in the renders only. Five numbers can be pinned to see the rest without waiting for the weather; they count only while a look is offered,
+and nothing in Settings sets them:
 
 ```sh
 defaults write com.dtanquary.atrium weather.rate -float 25        # mm of rain an hour (or cm of snow): 0.2, 2, 8, 25, 60
 defaults write com.dtanquary.atrium weather.temperature -float -12 # °C, for snow's flakes: -12, -6, -2, 0.5
 defaults write com.dtanquary.atrium weather.visibility -float 8   # km, on a clear or cloudy day: 40, 22, 10, 5, 2
 defaults write com.dtanquary.atrium weather.cover -float 60       # % of sky, at Mostly cloudy: 50, 52, 55, 60, 70, 80, 90, 94
+defaults write com.dtanquary.atrium weather.shower -float 0.46    # how far through a shower's five minutes, held there:
+                                                                   # 0 the lull, 0.46 the burst, 0.75 the rainbow at its brightest
 defaults delete com.dtanquary.atrium weather.rate                  # and the others, to go back to the report
 ```
 
@@ -190,6 +208,49 @@ sky), so it needs the photographed skies offered too: without them (`weather.wit
   crossing 95% builds the scene again with a 4 s crossfade, as another kind of weather does: the solid deck is the
   overcast kind, with no cumulus and no stars.
 
+### Sunshine and showers (`Conditions.showery`; `WeatherLive.burst`, `gush`, `bowShows`, `bowShader`; `addBow`, `showBow`)
+Rain by a showers code, while `showers` is offered together with rain by its rate and the photographed skies; with
+either of those left out a shower is the rain it was. It is still the rain kind of weather, so the streaks, the
+sheets, the lean and the gusts are rain's by its rate (above). What showers change:
+
+- **The sky** is the mostly cloudy sky's broken layer (`brokenSky`), with the lower cloud held between 60 and 80% of
+  the sky whatever the hour's report gives, since a model's hour of showers is often "100% cloud" and showers fall
+  from broken cloud. The layer is thicker than a dry one (thickness 0.5 to 1.5 against 0.5 to 0.9), so its cores are
+  the grey of rain cloud. The cumulus are as many as partly cloudy has for that cover, and where a dry sky has one
+  tower at most, now and then, a showery one has up to three. The shader is the broken sky's with both rewrites, the
+  soft edge and the veil's grey, and still 30 uniforms. The stars show in the gaps by night.
+- **Bursts and lulls** (`burst`): the rain's rate is the report's times 0.2 in a lull and up to 2.5 at a burst's
+  hardest, by the scene's clock: five minutes from lull to lull, the burst coming on from 36 s to 126 s, hardest to
+  150 s, easing to 255 s. The six bursts of a half hour are 1, 0.55, 0.8, 0.45, 0.95 and 0.65 of the hardest, so the
+  hour's mean is 0.9 of the report's rate. Twelve to the hour, so the clock's wrap is no jump. The rate still eases
+  on the rain's own 20 s, so the fastest it changes is under half a percent of its range in a quarter second.
+- **The veil** is 0.3 of steady rain's at the rate falling just now: a shower falls from one cloud with sunlit hills
+  beyond it, where steady rain fills the whole view.
+- **The light**: 0.15 of even light for the cloud (steady rain has 1), plus the layer's 0.55 as on a dry day, plus
+  0.3 of the burst, the cloud that rains being over the Sun. The burst's share is taken in fiftieths, by the clock
+  alone, so the light is the same at any frame rate; each step is set as it comes, about one a second while a burst
+  comes on.
+- **The rainbow** (`bowShader`) is one more sprite, added to the picture between the land and the rain, in showers
+  only, and hidden whenever there is no bow to see, so it costs nothing then. For each pixel it takes the angle from
+  the point opposite the Sun by the sky's own lens: the primary's colours from 40.3° (violet) to 42.5° (red), 0.2 of
+  white inside it falling off over 13°, nothing between the bows (Alexander's band is the picture as it is), and
+  the secondary from 50.3° to 53.7° with its colours reversed, at 0.4 of the primary and only in a shower of 1.6 mm
+  an hour and up, whole from 6. It is drawn where there is rain to make it: not on ground nearer than the rain (the
+  land's own depth map, as the land's haze reads it), and stronger and weaker in patches that drift with the
+  cumulus. `showBow` sets how bright it is, each frame: the Sun's colour, times 0.085 at most, times how far the Sun
+  is above the horizon and under 42° (sin 42° is 0.669; it fades from 0.6), how far the point opposite it is ahead of
+  the view, how much is falling (whole from 1.5 mm an hour), and `bowShows`: 0.3 through the lull and the burst's
+  onset, rising to 1 between 135 s and 210 s as the burst eases off, and back by 300 s. Every one of those moves over
+  a minute or more.
+- **Another sky than steady rain's:** a report that turns rain to showers or back builds the scene again with the
+  4 s crossfade, as another kind of weather does. Within showers, another rate or cover eases in.
+- **When a rainbow stands.** Reckoned from the Sun's path at 40° N, as how much of the arc above the horizon falls
+  inside the view (64° wide, facing that day's sunset) while the Sun is between 10° and 42° up in the east: none in
+  December; a sliver at the right edge for twenty minutes in January and November; from February to October two to
+  three hours of the morning, from when the view turns (06:55 at the equinoxes, 05:35 in June, standard time), the
+  whole arch in view at some point from April to August. The renders above agree where they were made; the rest is
+  the reckoning, and near the end of each window the bow is low on the hills and hard to see.
+
 ### The report
 - Rain and snow by rate keep the report's rain, showers, snowfall, precipitation and gusts (and the temperature in
   snow) through `drawn(_:)`, only in weather that is falling and only while the look is offered: a dry day's report
@@ -201,11 +262,12 @@ sky), so it needs the photographed skies offered too: without them (`weather.wit
 
 ## Settings and stored values
 No new rows. `weather.lock` keeps its meanings, 0 to 8, and while the mostly cloudy sky or the showers are offered its
-menu has two more picks after them: **9, Mostly cloudy** (code 2 at 75% cover) and **10, Showers** (code 81 under 70%;
-until that look is built it is drawn as moderate rain). A 9 or 10 stored and then read with the looks hidden is held
-to the menu's last pick, Thunderstorm, as any knob's value is held to its range. `weather.rate`, `weather.temperature`,
-`weather.visibility` and `weather.cover` are the pins above, read only while a look is offered and written by nothing
-in the app.
+menu has two more picks after them: **9, Mostly cloudy** (code 2 at 75% cover) and **10, Showers** (code 81 under 70%,
+at the standard 4 mm an hour of a moderate code). Both are listed while either look is offered; a pick whose own look
+is left out draws what that report always did. A 9 or 10 stored and then read with the looks hidden is held to the
+menu's last pick, Thunderstorm, as any knob's value is held to its range. `weather.rate`, `weather.temperature`,
+`weather.visibility`, `weather.cover` and `weather.shower` are the pins above, read only while a look is offered and
+written by nothing in the app.
 
 ## Cost
 Per frame at 3024 × 1964, `weatherLiveLooks` on 2026-12-08: medians of three, a debug build, other sessions at work on
@@ -233,6 +295,29 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   chosen as the scene is built, so rain while hidden runs the shader it had. The rain and snow rows were measured
   again after the last change (the veil's grey, the sheets' lean), the dry rows before it; the CPU column moves by
   0.1 ms from run to run with other sessions at work.
+- **The mostly cloudy sky and the showers**, medians of three on 2026-12-09 with the skies, the wind and the other
+  looks all on, the Mac busy (a load of 5 to 9), a debug build:
+
+  | Look | CPU ms | GPU ms |
+  |---|---|---|
+  | Code 2 at 70%: today's partly cloudy | 0.82 | 0.62 |
+  | the same, mostly cloudy (55% and 70% alike) | 0.80 | 0.90 |
+  | Code 3 at 90%: today's overcast | 0.43 | 0.49 |
+  | the same with the photographed deck alone | 0.47 | 0.60 |
+  | the same, mostly cloudy | 0.63 | 0.88 |
+  | the same, by night (stars in the gaps) | 0.61 | 1.01 |
+  | Code 81 at 4 mm/h: today's rain | 0.41 | 0.85 |
+  | the same, rain by its rate without the showers | 0.45 | 1.14 |
+  | the same, showers in a lull | 0.66 | 1.48 |
+  | the same, showers in a burst | 0.61 | 1.53 |
+  | the same, with the rainbow | 0.78 | 1.71 |
+  | the same, with the rainbow and without the wind or the haze | 0.70 | 1.57 |
+
+  The broken sky is the photographed sky's own broken shader, 0.3 ms more than the sky it replaces; the cumulus under
+  a code 3 or in showers are the CPU's 0.2 ms; the rainbow's sprite is 0.2 ms of GPU while there is a bow and nothing
+  while there is none. A sky of up to half the cloud wears the shader it always did and costs what it did. While a
+  layer eases to a new report the light is set each frame, 0.07 ms more of CPU for about three minutes. Building
+  the scene took 310 to 350 ms with these looks, as it does without (296 to 381 ms in the same run).
 - **Snow costs the same**, and so does the sky's and the ground's second source: one `mix` more in the sky's veil,
   one fewer in the ground's.
 - **Building the scene** took the same with the looks on as off (309 to 348 ms in this debug build either way, the
@@ -251,25 +336,46 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 - The sky's haze changes at a bake: a report with another visibility bakes the sky again at once and fades to it
   over the minute every bake takes, while the ground eases on its own 20 s.
 - Rain and snow restart their pattern once an hour, when the scene's clock wraps, as they always did.
+- `ponytail:` a shower's bursts are the whole view's at once, by the clock: every five minutes, the same six
+  strengths each half hour. A shower does not arrive from one side or cross the hills as a curtain, and the cloud
+  that "rains" is no particular cloud in the sky. Good until someone watches for half an hour; then a field of
+  showers that travels with the wind, which the rainbow's patches would follow.
+- The rainbow's angles and Alexander's band are the textbook figures (Descartes' 42° and 51°), from memory and the
+  mock-up, not read at a source; its colours are three overlapping bands, not a spectrum, and there are no
+  supernumerary bows. It is not dimmed where a cloud's shadow would cut it.
+- Showers' cloud is held to 60 to 80% of the sky and the layer's covers were measured for a dry layer's thickness,
+  not the thicker one showers wear: its share of the sky was looked at, not measured.
+- A code 3 that crosses 95% of lower cloud builds the scene again (the solid deck has no cumulus): at 94% a tenth of
+  the sky is still blue and the light still partly the Sun's, so that crossfade is a real change of look, smaller
+  than the one at 80% it replaces.
 - The figures quoted for rain (Atlas 1953's visibility in rain; Marshall and Palmer's drop sizes; Atlas and Ulbrich's
   fall speed) were not read at their sources: the first is the mock-up builder's reading of a thesis that quotes it,
   the others are the standard forms from memory. They set the direction of the tables, not their numbers.
 
 ## Still open
 - Dave has not seen any of it on the desktop: it is judged from renders only.
-- Parts 1 and 2, the mostly cloudy sky and sunshine and showers, are not built. The photographed skies they stand
-  on reached main on 2026-12-08 and are merged here (below).
+- The mostly cloudy sky after sunset is dusky rose to maroon under a layer over most of the sky, and at sunrise a
+  dusty brown-rose with the cumulus orange in front. That is the wash at 0.4 to 0.9; more of it is greyer, and
+  Dave's eye should set it.
+- The rainbow is faint on purpose (0.085 of the Sun's colour at its brightest). Real ones are often vivid; one number
+  (`showBow`) makes it so.
+- Showers in December have no rainbow at 40° N with the view facing the sunset: the geometry, not a choice. A view
+  that turned to face the bow would be another wallpaper.
+- By night the broken layer is only a shade darker than the sky between, lit by the towns' glow at 0.15 to 0.4 of a
+  deck's.
 - In rain of 8 mm/h and up the veil covers the photographed sky: an even grey, as heavy rain is, but the photograph
   is then seen only in drizzle, light rain, snow and storms.
 - Whether Settings should offer how hard it rains (a row beside the Weather menu). Not built: the brief asked for a
   sensible standard for a kind picked by hand.
-- Haze under a mostly cloudy or showery sky, when those exist.
+- Haze by the visibility is drawn under a mostly cloudy sky as under any dry one (the cumulus and the far layer fade
+  into it); showers, being rain, leave it out. Looked at in one render at 10 km only.
 - A dry code with a visibility under a kilometre (rare: under a kilometre is fog by definition) is drawn as mist under
   whatever sky the code gives.
 
 ## Checking it
 ```sh
-./test.sh WeatherLive     # the mappings, hidden while unfinished is unset, a report eases in with nothing rebuilt
+./test.sh WeatherLive     # the mappings, hidden while unfinished is unset, a report eases in with nothing rebuilt,
+                          # the layer comes from nothing and goes in place, showers burst and lull, where a rainbow stands
 ./test.sh WeatherT        # Weather's own tests
 # Pictures: a file of looks, one a line (the test's comment has the format), each rendered at a pinned moment at
 # 40° N 90° W, with looks.tsv giving each picture's SHA-256 and its cost.
@@ -277,7 +383,27 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
 ```
 - **Hidden means unchanged:** thirty looks (each Settings kind at noon, a low Sun, night and dawn, and reports by code
   with rates and visibilities) rendered with `unfinished` unset before the first change and after the last have the
-  same SHA-256, all thirty. Two runs of one build are identical, so the comparison means something.
+  same SHA-256, all thirty. Two runs of one build are identical, so the comparison means something. For the mostly
+  cloudy sky and the showers, thirty-six more were rendered on main at `002c18a` first (codes 2 and 3 from 30 to 100%
+  cover with and without low and middle cloud, showers codes 80 to 82 at noon, on summer and winter mornings, a low
+  Sun, dawn and night, snow showers, and Settings' picks): all sixty-six have main's pixels after the last change.
+- **The rest of the looks are untouched:** 132 looks rendered with `unfinished` set before these two were built
+  (rain, snow, haze, storms, fog and the Settings picks, alone and with the skies and the wind) have the same pixels
+  after. With `weather.without.cover` a code 2 at 70% and a code 3 at 85% are the skies' pictures, and at exactly
+  50% cover the mostly cloudy sky is the picture it is without the look.
+- **The layer's first appearance** was looked at at 50, 51, 52, 53, 55, 58 and 60%, and through a movie of a report
+  going from 52 to 90%: nothing at 50, a wisp at 51, and it spreads over two minutes with the cumulus where they
+  were. At 15 and at 60 fps the settled sky differs by 0.007 of 255 a pixel (5 at most), and 5, 10 and 20 s into the
+  ease by 0.008 at most.
+- **A shower** was looked at through one whole burst as a movie (200 s from a June dawn's lull, the rainbow coming up
+  as it eases off): no frame differs from the one 0.2 s before it by more than twice the median, which is the rain
+  moving. At 15 and at 60 fps, 100 s in, the pictures differ by 0.57 of 255 a pixel on average (24 at most): single
+  streaks, which are in other cells once the rate has eased along two different sets of steps; the clouds, the
+  light and the veil are the same (no difference of brightness between the two, 0.001).
+- **Where a rainbow stands** was rendered at the stand-in place in June from 05:50 to 08:00 (there from 05:50, gone
+  by 08:00), at the equinoxes at 07:45 and 08:45 (the whole arch, then its left half), in December at 08:45, 09:30
+  and noon (none), at a low evening Sun and by night (none), and in light and hard showers (fainter; with the second
+  bow).
 - **Each look alone:** with `unfinished` set and both looks left out (`weather.without.rate`, `.haze`) six of those
   looks have today's pixels again; with rain and snow by rate left out, rain, snow and a storm do (haze stays out of
   them); with haze left out, clear, partly cloudy and overcast days do; and fog has today's pixels with both on.

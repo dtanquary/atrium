@@ -39,8 +39,9 @@ enum WeatherLive {
     /// layer at all; how much shows is the photograph's, `layerCover`), its thickness and how much of a deck it is
     /// lit as. Thin and heaped while there is little of it, so its patches are white; thicker and flatter as it
     /// closes, toward the grey of the solid deck it becomes at 95%.
-    static func layerClouds(_ layer: Double) -> (cover: Float, thickness: Float, deck: Float) {
-        (Float(max(layer * 0.9, 0.01)), Float(0.5 + 0.4 * layer), Float(0.15 + 0.25 * layer))
+    /// Shower cloud (`wet`) is thicker, so greyer, with all of it there.
+    static func layerClouds(_ layer: Double, wet: Bool = false) -> (cover: Float, thickness: Float, deck: Float) {
+        (Float(max(layer * 0.9, 0.01)), Float(0.5 + (wet ? 1 : 0.4) * layer), Float(0.15 + 0.25 * layer))
     }
 
     /// A photographed sky's shader with its broken layer's edge made soft. In the photograph's structure, which is
@@ -51,6 +52,52 @@ enum WeatherLive {
         shader.replacingOccurrences(of: hardEdge, with: "smoothstep(u_photoMove[2].z + 0.35, u_photoMove[2].z - 0.2, raw)")
     }
     static let hardEdge = "smoothstep(u_photoMove[2].z + 0.08, u_photoMove[2].z - 0.04, raw)"
+
+    // MARK: Sunshine and showers
+
+    /// How hard a shower is falling `seconds` into the hour, as a share of its rate: a burst every five minutes, a
+    /// minute and a half coming on, half a minute at its hardest, a minute and three quarters easing off, then a lull
+    /// of thin rain until the next. No two running are as hard. Twelve to the hour, so the clock's wrap is no jump.
+    static func burst(_ seconds: Double) -> Double { 0.2 + 2.3 * gush(seconds) }
+
+    /// The burst alone, 0 in a lull to 1 at the hardest of the hardest.
+    static func gush(_ seconds: Double) -> Double {
+        let phase = seconds / 300 - (seconds / 300).rounded(.down), hard = [1, 0.55, 0.8, 0.45, 0.95, 0.65][Int(seconds / 300) % 6]
+        return hard * simd_smoothstep(0.12, 0.42, phase) * (1 - simd_smoothstep(0.5, 0.85, phase))
+    }
+
+    /// How bright the rainbow is `seconds` into the hour, 0…1: faint through the lull and the burst's onset, when the
+    /// cloud that rains is over the Sun too, and brightest as the burst eases off and the Sun comes back on rain
+    /// still falling.
+    static func bowShows(_ seconds: Double) -> Double {
+        let phase = seconds / 300 - (seconds / 300).rounded(.down)
+        return 0.3 + 0.7 * simd_smoothstep(0.45, 0.7, phase) * (1 - simd_smoothstep(0.85, 1, phase))
+    }
+
+    /// The rainbow, added to the picture over the sky and the far hills: the primary bow 42° round the point opposite
+    /// the Sun, red outside, with Alexander's dark band outside it and the sky a little brighter inside; in a hard
+    /// shower the secondary at 51°, its colours the other way round and under half as bright. Shown only where there
+    /// is rain to make it: nothing on ground nearer than the rain (the land's own depth), and in patches that drift
+    /// with the cloud. `u_bow` is its light (the Sun's colour times how bright it is) and the secondary's share.
+    static let bowShader = """
+    vec2 nuv(vec2 p) { return (fract(p) * 256.0 + 0.5) / 257.0; }
+    float band(float x, float c, float w) { float d = (x - c) / w; return exp(-d * d); }
+    vec3 bowColour(float x) { return vec3(band(x, 0.8, 0.24) + 0.3 * band(x, 0.02, 0.13), band(x, 0.5, 0.21), band(x, 0.2, 0.22)); }
+    void main() {
+        vec2 uv = v_tex_coord;
+        vec3 rd = normalize(u_right * ((uv.x * 2.0 - 1.0) * u_cam.x) + u_fwd + vec3(0.0, 0.0, (uv.y - u_cam.z) * 2.0 * u_cam.y));
+        float ang = acos(clamp(dot(rd, -u_sun), -1.0, 1.0)) * 57.29578;
+        vec3 light = bowColour((ang - 40.3) / 2.2) * smoothstep(39.3, 40.3, ang) * smoothstep(43.4, 42.4, ang);
+        light += u_bow.a * 0.4 * bowColour((53.7 - ang) / 3.4) * smoothstep(49.3, 50.3, ang) * smoothstep(54.8, 53.6, ang);
+        light += vec3(0.2) * smoothstep(41.4, 39.8, ang) * exp(-max(40.3 - ang, 0.0) / 13.0);
+        vec2 g = (uv - u_frame.xy) / u_frame.zw;
+        float far = g.y < 1.0 ? (pow(32.0, texture2D(u_aux, g).r) - 1.0) / 3.1 : 10.0;
+        float patch = texture2D(u_noise, nuv(uv * vec2(0.5, 0.8) + vec2(u_billow, 0.3))).r;
+        float there = (1.0 - exp(-far * 0.3)) * (0.5 + 0.8 * smoothstep(0.3, 0.7, patch));
+        light = mix(light, vec3(dot(light, vec3(0.3, 0.5, 0.2))), 0.2);
+        gl_FragColor = vec4(light * u_bow.rgb * there, 0.0);
+    }
+    """
 
     // MARK: Rain
 
