@@ -116,6 +116,9 @@ final class WindScene: SKScene, BatteryPaced {
         SKUniform(name: "u_base", vectorFloat3: base), SKUniform(name: "u_dark", float: dark ? 1 : 0),
         ground.kind, ground.opacity, ground.brightness, ground.saturation,
     ])
+    /// The map's shader at a place in Dark Mode, with the picture's pale land held down (`WindPlace.held`): a copy,
+    /// since the map's own is not to change by a bit.
+    private lazy var heldShader = SKShader(source: WindPlace.held(Self.mapSource), uniforms: mapShader.uniforms)
 
     override init(size: CGSize) {
         let stops = Self.stops(named: UserDefaults.standard.string(forKey: "wind.palette") ?? "Midnight") // empty is Random
@@ -206,7 +209,7 @@ final class WindScene: SKScene, BatteryPaced {
         mapCentre = WindField.shared.forecast(zoom: zoomShown).centre
         let detail = dark && zoomShown > 0 && [2, 4].contains(backgroundShown)
         map.texture = backgroundShown == 1 ? place.shadedRelief() : clouds() ?? place.earth(Imagery.layers(drawn), detail: detail)
-        map.shader = map.texture == nil ? nil : mapShader
+        map.shader = map.texture == nil ? nil : WindPlace.holds(drawn, place: placeShown, dark: dark) ? heldShader : mapShader
         map.color = backgroundColor
         ground.kind.floatValue = backgroundShown == 1 ? 0 : backgroundShown == 3 ? 2 : 1 // shade, an image, or lights
     }
@@ -301,7 +304,7 @@ final class WindScene: SKScene, BatteryPaced {
     /// on the paper lightened, since dark greens at a third turned the paper muddy. 2 is the night's lights, added, or
     /// in Light Mode printed as ink: tinted amber, with two and a half times the Saturation, so that the standard 0.4
     /// leaves them their own colour (at 0.4 of it they were lavender grey on the navy ground).
-    private static let mapSource = """
+    static let mapSource = """
     void main() {
         vec3 raw = texture2D(u_texture, v_tex_coord).rgb;
         vec3 t = raw * u_brightness;
