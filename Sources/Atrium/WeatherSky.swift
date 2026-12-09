@@ -159,6 +159,8 @@ struct SkyLight: Sendable {
     var exposure: Double
     /// How bright the sky is, for fading stars: its luminance near the zenith before exposure.
     var skyLuminance: Double
+    /// The haze the sky was paled by, per km more than clear air's (`WeatherLive.hazed`); 0 for the clear sky.
+    var haze = 0.0
 
     static let width = 128, height = 96
 
@@ -167,8 +169,9 @@ struct SkyLight: Sendable {
     /// thousandth of a full Moon's sky. Without it a clear night with no Moon was a black screen with stars on it.
     static func airglow(_ z: Double) -> V3 { V3(0.72, 0.96, 1.35) * 3e-8 * (1 + 1.8 * pow(1 - min(max(z, 0), 1), 3)) }
 
-    /// The sky over `camera` at `date` where you are. About 20 ms, so it's baked off the main thread each minute.
-    static func bake(camera: SkyCamera, date: Date, latitude: Double, longitude: Double) -> SkyLight {
+    /// The sky over `camera` at `date` where you are, paled by `haze` per km more than clear air's where Weather draws
+    /// the reported visibility. About 20 ms, so it's baked off the main thread each minute.
+    static func bake(camera: SkyCamera, date: Date, latitude: Double, longitude: Double, haze: Double = 0) -> SkyLight {
         let air = Atmosphere.shared, jd = Sky.julianDate(date)
         let toHorizon = Sky.horizonMatrix(jd: jd, latitude: latitude, longitude: longitude)
         let sun = normalize(toHorizon * Sky.sun(jd)), moon = normalize(toHorizon * Sky.moon(jd))
@@ -191,6 +194,11 @@ struct SkyLight: Sendable {
         let exposure = 0.7 * pow(mean, -0.88) * pow(0.05, -0.12) * (1 - 0.5 * night)
 
         let (w, h) = (width, height), bottom = camera.horizon - 0.06
+        // Haze pales each column toward its own light just over the horizon.
+        let horizon: [V3] = haze > 0 ? (0..<w).map { i in
+            let dir = camera.ray((Double(i) + 0.5) / Double(w), camera.horizon + 0.01)
+            return (air.march(h0: camera.height, dir: dir, lights: lights).light + airglow(dir.z)) * exposure
+        } : []
         var pixels = [UInt8](repeating: 255, count: w * h * 4)
         pixels.withUnsafeMutableBufferPointer { buffer in
             nonisolated(unsafe) let buffer = buffer // each row writes only its own pixels
@@ -198,7 +206,8 @@ struct SkyLight: Sendable {
                 for i in 0..<w {
                     let (u, v) = ((Double(i) + 0.5) / Double(w), bottom + (1 - bottom) * (Double(j) + 0.5) / Double(h))
                     let dir = camera.ray(u, v)
-                    let light = (air.march(h0: camera.height, dir: dir, lights: lights).light + airglow(dir.z)) * exposure
+                    var light = (air.march(h0: camera.height, dir: dir, lights: lights).light + airglow(dir.z)) * exposure
+                    if haze > 0 { light = WeatherLive.hazed(light, horizon: horizon[i], up: dir.z, by: haze) }
                     let k = (j * w + i) * 4
                     for c in 0..<3 { buffer[k + c] = UInt8(min(sqrt(max(light[c], 0) / 4), 1) * 255) }
                 }
@@ -210,7 +219,7 @@ struct SkyLight: Sendable {
                         sunColour: air.sunlight(camera.height, sun.z) * exposure,
                         sunAtCloud: air.sunlight(2, lightDir.z) * power * exposure,
                         ambient: zenith * .pi * 0.8 * exposure, moonPower: moonPower, exposure: exposure,
-                        skyLuminance: luminance(zenith))
+                        skyLuminance: luminance(zenith), haze: haze)
     }
 
     var texture: SKTexture {
