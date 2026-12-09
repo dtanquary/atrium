@@ -405,7 +405,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let underDeck: Float = conditions.kind == .fog ? 0.3 : conditions.kind == .storm ? 0.45 : clouds.cover > 0.9 ? 0.92 : clouds.deck * clouds.cover
         deck.vectorFloat4Value = SIMD4<Float>(SIMD3<Float>(underside), underDeck)
         let high = light.sun.z > -0.14 ? light.sun : light.moon, highPower = light.sun.z > -0.14 ? 1 : light.moonPower
-        cirrusSun.vectorFloat3Value = SIMD3<Float>(Atmosphere.shared.sunlight(8, high.z) * highPower * light.exposure)
+        cirrusSun.vectorFloat3Value = SIMD3<Float>(Atmosphere.shared.sunlight(8, high.z) * highPower * light.exposure * veilLight(under: light.sun))
         // The ground photo was taken under an even overcast, so it's lit here as if its colours were that light's:
         // skylight, plus the Sun (or Moon) on the slopes that face it. Facing a low Sun we see the shaded sides of
         // the hills, so it adds little there; behind us, it lights them fully. Just after it rises, only some
@@ -1528,6 +1528,17 @@ class WeatherScene: SKScene, BatteryPaced {
     /// from one lull to the next; 0.46 is the burst at its hardest, 0.75 the rainbow at its brightest) pinned for a
     /// picture or to see one without waiting.
     private var showerClock: Double { showerPin.map { $0 * 300 } ?? Double(clock.floatValue) }
+    /// The cirrus the high cloud's light was last set for.
+    private var veilLit: Float = 0
+    /// How brightly the cirrus is lit just now, of what it always was (`WeatherLive.veilLight`): all of it, unless a
+    /// mostly cloudy sky has a veil of high cloud, which is dimmer, and dimmer again while the Sun is in the view
+    /// or just out of it (within about 55° of the way the view faces, and up).
+    private func veilLight(under sun: Sky.Vector) -> Double {
+        guard conditions.brokenSky != nil else { return 1 }
+        veilLit = cirrus.floatValue
+        let ahead = dot(Sky.Vector(sun.x, sun.y, 0), viewpoint.forward)
+        return WeatherLive.veilLight(veilLit, glare: smoothstep(0.5, 0.8, ahead) * smoothstep(-0.05, 0.02, sun.z))
+    }
     private var showerPin: Double?
     /// The burst the light is set for (`WeatherLive.gush`), in fiftieths, so that the light is the clock's alone
     /// and the same at any frame rate.
@@ -1647,7 +1658,7 @@ class WeatherScene: SKScene, BatteryPaced {
     /// ease toward the report's, the wind swings up to its gusts and back, and the rain's or snow's shader is told.
     private func settle(_ dt: Double) {
         let ease = 1 - exp(-dt / 20)
-        let wanted = conditions.brokenSky?.layer ?? 0, moving = abs(wanted - layer) > 1e-4
+        let broken = conditions.brokenSky, wanted = broken?.layer ?? 0, moving = abs(wanted - layer) > 1e-4
         if layered, moving || skyLook == nil {
             layer = moving ? layer + (wanted - layer) * ease : 0
             if !moving { photoSky = nil; dressSky() } // the last of a layer has gone: the sky it was
@@ -1655,6 +1666,8 @@ class WeatherScene: SKScene, BatteryPaced {
             cloudLayer.vectorFloat4Value = SIMD4<Float>(clouds.cover, clouds.base, clouds.thickness, clouds.deck)
             if let lit { light(by: lit) }
         }
+        // A veil of high cloud is lit by how much of it is drawn, which eases: the light follows it in steps.
+        if broken != nil, abs(cirrus.floatValue - veilLit) > 0.001, let lit { light(by: lit) }
         if looks.haze, abs(air.haze - haze) > 1e-6 {
             haze += (air.haze - haze) * ease
             groundHaze.floatValue = Float(haze)
@@ -1800,9 +1813,10 @@ private extension WeatherScene.Conditions {
         let cirrus = Float(min(highCloud / 100, 1) * 0.7)
         switch kind {
         case .clear, .partlyCloudy: // the cumulus are photos; see addPhotoClouds
-            guard brokenLook != nil, let layer = brokenSky?.layer else { return (0, 1.4, 1, 0, cirrus) }
-            let behind = WeatherLive.layerClouds(layer) // and a broken layer behind them (`brokenSky`)
-            return (behind.cover, 1.4, behind.thickness, behind.deck, cirrus)
+            guard let sky = brokenSky else { return (0, 1.4, 1, 0, cirrus) }
+            // A mostly cloudy sky: a broken layer behind them, and high cloud that closes into a veil.
+            let veil = WeatherLive.veil(highCloud), behind = WeatherLive.layerClouds(sky.layer)
+            return sky.layer > 0 ? (behind.cover, 1.4, behind.thickness, behind.deck, veil) : (0, 1.4, 1, 0, veil)
         case .overcast: return (0.97, 1.0, 1.3, 0.75, 0)
         case .fog: return (1, 0.3, 0.6, 1, 0)
         case .drizzle: return (1, 0.5, 1.25, 0.95, 0)

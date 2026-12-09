@@ -44,9 +44,13 @@ shaders for rain, snow and the rainbow), one section of `Weather.swift` (`// MAR
   showing between at 90. It is the photographed stratocumulus (`docs/weather/skies.md`), open where the photograph is
   bright, and it drifts with the wind as that sky does. The hills stay sunlit under a little of it and go more
   evenly lit as it closes. A low Sun lights it gold, sunset rose and then dusky, and by night it is a shade against
-  the stars, which show in its gaps. From 95% the sky is the solid deck it was. An "overcast" that is high cloud
-  alone (8% of overcast hours over 92 days, by the review's count) is no longer a low grey ceiling: it is the cirrus
-  with blue behind it, over a few cumulus.
+  the stars, which show in its gaps. From 95% the sky is the solid deck it was.
+- **A veil of high cloud.** An "overcast" that is high cloud alone (8% of overcast hours over 92 days, by the
+  review's count) is no longer a low grey ceiling. High cloud over four fifths of the sky and up closes from the
+  cirrus' streaks into one thin sheet: at all the sky a milky white veil with fine fibres along the wind and the
+  blue faintly behind it, over whatever cumulus and broken layer the lower cloud gives. With the Sun in the view it
+  is a glow round the Sun with the fibres running out of it; at sunset the whole sheet goes gold, then rose, then a
+  dusky violet, and before sunrise it is salmon pink.
 - **Sunshine and showers.** A report of showers (codes 80 to 82) was steady rain under a solid grey deck. Now it is
   broken cloud with grey bases and the cumulus in front, a tower or two among them far off, and the Sun on the hills
   between. The rain comes in bursts and lulls, one about every five minutes and no two running as hard: a lull of
@@ -208,6 +212,27 @@ sky), so it needs the photographed skies offered too: without them (`weather.wit
   crossing 95% builds the scene again with a 4 s crossfade, as another kind of weather does: the solid deck is the
   overcast kind, with no cumulus and no stars.
 
+### High cloud as a veil (`WeatherLive.veil`, `veilLight`; `veilLight(under:)`)
+Under a mostly cloudy sky only (codes 2 and 3 with `cover` and the skies offered), so a partly cloudy sky's cirrus
+with the look hidden or left out is the cirrus it was, and a code 2, whose high cloud is under 80% by definition,
+is not changed by it at all.
+
+- **No shader of its own.** It is the sky's own cirrus, asked for more cover than its streaks ever had and lit less.
+  The cirrus draws wherever its noise is over `1 − u_high`, and a report's high cloud was only ever 0.7 of its share
+  there, so at most 0.7: bold streaks with blue between. `veil` runs it on from 0.56 at 80% high cloud to 1 at 100%,
+  where the streaks have closed into one sheet with the noise as its fibres. Lit as the streaks are, that sheet was
+  a blank white sky with blue slashes in it (rendered, and it is what a code 3 of high cloud first looked like
+  here): the streaks are lit as wisps, each far brighter than the sky round it. So `veilLight` turns the cirrus'
+  light (`u_highCol`) down by how much of it is drawn, to 0.3 by 0.78 (90% high cloud) and from there on.
+- **Round the Sun.** The cirrus is also about 30 times as bright beside the Sun as away from it, and a sheet of that
+  with the Sun in the view burnt out a third of the sky. While the Sun is up and within about 55° of the way the view
+  faces, the veil is lit a tenth as brightly again (`glare`): a glow round the Sun, the fibres across the blue. After
+  sunset that is off again, and the sheet is lit from below as the cirrus always was.
+- **It eases** with the cirrus (the 20 s every report's numbers ease by), and the light follows the cirrus as it is
+  drawn, set again for each thousandth of it: in a movie of a report going from 60% high cloud to 100% (75 s at
+  15 fps) the sky's mean brightness never steps by more than 0.52 of 255 from one frame to the next.
+- Two numbers and no uniform: the sky's shader, and the broken sky's 30, are as they were.
+
 ### Sunshine and showers (`Conditions.showery`; `WeatherLive.burst`, `gush`, `bowShows`, `bowShader`; `addBow`, `showBow`)
 Rain by a showers code, while `showers` is offered together with rain by its rate and the photographed skies; with
 either of those left out a shower is the rain it was. It is still the rain kind of weather, so the streaks, the
@@ -295,29 +320,33 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   chosen as the scene is built, so rain while hidden runs the shader it had. The rain and snow rows were measured
   again after the last change (the veil's grey, the sheets' lean), the dry rows before it; the CPU column moves by
   0.1 ms from run to run with other sessions at work.
-- **The mostly cloudy sky and the showers**, medians of three on 2026-12-09 with the skies, the wind and the other
-  looks all on, the Mac busy (a load of 5 to 9), a debug build:
+- **The mostly cloudy sky, the veil and the showers**, medians of three on 2026-12-09 with the skies, the wind, the
+  places and the other looks all on, the Mac busy (a load of 7 to 10), a debug build:
 
   | Look | CPU ms | GPU ms |
   |---|---|---|
-  | Code 2 at 70%: today's partly cloudy | 0.82 | 0.62 |
-  | the same, mostly cloudy (55% and 70% alike) | 0.80 | 0.90 |
-  | Code 3 at 90%: today's overcast | 0.43 | 0.49 |
-  | the same with the photographed deck alone | 0.47 | 0.60 |
-  | the same, mostly cloudy | 0.63 | 0.88 |
-  | the same, by night (stars in the gaps) | 0.61 | 1.01 |
-  | Code 81 at 4 mm/h: today's rain | 0.41 | 0.85 |
+  | Code 2 at 70%: today's partly cloudy | 0.54 | 0.61 |
+  | the same, mostly cloudy (55% and 70% alike) | 0.56 | 0.89 |
+  | Code 3 at 90%: today's overcast | 0.44 | 0.51 |
+  | the same with the photographed deck alone | 0.45 | 0.60 |
+  | the same, mostly cloudy | 0.57 | 0.86 |
+  | the same, by night (stars in the gaps) | 0.60 | 0.99 |
+  | Code 3, all of it high cloud: the veil | 0.56 | 0.72 |
+  | the veil over a broken layer | 0.62 | 0.90 |
+  | Code 81 at 4 mm/h: today's rain | 0.43 | 0.85 |
   | the same, rain by its rate without the showers | 0.45 | 1.14 |
-  | the same, showers in a lull | 0.66 | 1.48 |
-  | the same, showers in a burst | 0.61 | 1.53 |
-  | the same, with the rainbow | 0.78 | 1.71 |
-  | the same, with the rainbow and without the wind or the haze | 0.70 | 1.57 |
+  | the same, showers in a lull | 0.61 | 1.49 |
+  | the same, showers in a burst | 0.64 | 1.47 |
+  | the same, with the rainbow | 0.60 | 1.72 |
+  | the same, with the rainbow and without the wind or the haze | 0.60 | 1.55 |
 
   The broken sky is the photographed sky's own broken shader, 0.3 ms more than the sky it replaces; the cumulus under
-  a code 3 or in showers are the CPU's 0.2 ms; the rainbow's sprite is 0.2 ms of GPU while there is a bow and nothing
-  while there is none. A sky of up to half the cloud wears the shader it always did and costs what it did. While a
-  layer eases to a new report the light is set each frame, 0.07 ms more of CPU for about three minutes. Building
-  the scene took 310 to 350 ms with these looks, as it does without (296 to 381 ms in the same run).
+  a code 3 or in showers are 0.1 to 0.2 ms of CPU; the rainbow's sprite is 0.2 ms of GPU while there is a bow and
+  nothing while there is none. The veil is the sky's own shader with its cirrus over all of the sky, 0.1 ms more than
+  under its streaks (0.63 at 75% high cloud). A sky of up to half the cloud wears the shader it always did and costs
+  what it did. While a layer or a veil eases to a new report the light is set again as it goes, 0.07 ms more of CPU
+  a frame for about three minutes. Building the scene took 329 to 356 ms with these looks, as it does without (301
+  to 340 ms in the same run), the first frame 8 to 14 ms.
 - **Snow costs the same**, and so does the sky's and the ground's second source: one `mix` more in the sky's veil,
   one fewer in the ground's.
 - **Building the scene** took the same with the looks on as off (309 to 348 ms in this debug build either way, the
@@ -336,6 +365,10 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 - The sky's haze changes at a bake: a report with another visibility bakes the sky again at once and fades to it
   over the minute every bake takes, while the ground eases on its own 20 s.
 - Rain and snow restart their pattern once an hour, when the scene's clock wraps, as they always did.
+- `ponytail:` the veil of high cloud is the cirrus' streaks closed up and turned down, not a sheet of cirrostratus:
+  no halo round the Sun, the Sun's disc as sharp through it as in a clear sky, and from 82 to 88% high cloud it is
+  still bright streaks with blue slashes between, on the way from one to the other. A shader of its own, when
+  someone minds; the sky's has no uniform to spare for it.
 - `ponytail:` a shower's bursts are the whole view's at once, by the clock: every five minutes, the same six
   strengths each half hour. A shower does not arrive from one side or cross the hills as a curtain, and the cloud
   that "rains" is no particular cloud in the sky. Good until someone watches for half an hour; then a field of
@@ -357,6 +390,9 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 - The mostly cloudy sky after sunset is dusky rose to maroon under a layer over most of the sky, and at sunrise a
   dusty brown-rose with the cumulus orange in front. That is the wash at 0.4 to 0.9; more of it is greyer, and
   Dave's eye should set it.
+- The veil of high cloud at sunset is one flat colour over the whole sky for about ten minutes at a time (gold,
+  then rose): real, and strong. And at a low Sun under 90% cloud the broken layer is dark cores with bright rims,
+  thin white outlines round its smallest gaps beside the Sun. Both are for Dave's eye.
 - The rainbow is faint on purpose (0.085 of the Sun's colour at its brightest). Real ones are often vivid; one number
   (`showBow`) makes it so.
 - Showers in December have no rainbow at 40° N with the view facing the sunset: the geometry, not a choice. A view
@@ -395,6 +431,11 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   going from 52 to 90%: nothing at 50, a wisp at 51, and it spreads over two minutes with the cumulus where they
   were. At 15 and at 60 fps the settled sky differs by 0.007 of 255 a pixel (5 at most), and 5, 10 and 20 s into the
   ease by 0.008 at most.
+- **The veil** was rendered at 80, 85, 90, 95 and 100% high cloud at noon; at 100% through a December afternoon
+  and sunset (twelve times from 12:00 to 17:10), at dawn (07:00, 07:40, 08:30), by night, in June at 13:00, 15:00,
+  16:00, 17:00, 18:30, 19:15 and 20:00 and in March at 09:00 and 16:00; over a broken layer at noon, 13:00, 14:30,
+  16:10 and 16:35; and on the Illinois fields. At 15 and at 60 fps it is the same picture (1 of 255 at most).
+  With the look hidden, and with it left out, a code 2 with 100% high cloud has the cirrus it had (a test).
 - **A shower** was looked at through one whole burst as a movie (200 s from a June dawn's lull, the rainbow coming up
   as it eases off): no frame differs from the one 0.2 s before it by more than twice the median, which is the rain
   moving. At 15 and at 60 fps, 100 s in, the pictures differ by 0.57 of 255 a pixel on average (24 at most): single
@@ -411,8 +452,22 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   average (7 at most), at 15 and 60 by 0.027; snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of
   a pixel apart).
 
-## With the photographed skies and the wind
-`docs/weather/skies.md` and `docs/weather/wind.md`, merged from main on 2026-12-08.
+## With the photographed skies, the wind and the places
+`docs/weather/skies.md` and `docs/weather/wind.md`, merged from main on 2026-12-08, and `docs/weather/places.md`,
+merged on 2026-12-09 (main at `ca5d4fe`) for the mostly cloudy sky and the showers:
+- **Hidden:** the sixty-six looks have main's pixels after that merge too.
+- **Nothing moved:** 102 looks with `unfinished` set, and the thirteen of the cost table above, have the pixels they
+  had before the merge (the Place menu at its first pick is Fort Ord's ground from the same source).
+- **Together and alone** (each looked at): the mostly cloudy sky at 70% at noon, a low Sun, dawn and night, at 90%,
+  and showers in a lull, a burst, with the rainbow in June and September, at a low Sun and by night, with everything
+  offered and again without the wind and the places. The skies cannot be left out of these: both looks are built on
+  them, and without them (or with every look left out) a code 2 at 70% and a showers code have the pixels they have
+  with `unfinished` unset. Showers without their own look are the rain by its rate that a rain code of the same
+  rate is, to the pixel.
+- **On the Illinois fields** the mostly cloudy sky, the showers, the rainbow (its foot fading into the far field)
+  and the veil all draw; the sky is two thirds of that picture, so the layer at 90% reads heavier there.
+
+The first part, rain, snow and haze, with the skies and the wind:
 - **The sky** on a grey day is then a photograph, drawn by a shader of its own that shares the veil's line with the
   sky it replaces, so `WeatherLive.veiled` is applied to whichever shader the sky wears, after it is chosen
   (`addSky`). **The land** takes the veil's grey first and the wind's shader is written into that. The test that

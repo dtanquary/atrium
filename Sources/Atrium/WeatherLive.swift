@@ -35,6 +35,24 @@ enum WeatherLive {
                     [-1.9, -1, -0.82, -0.65, -0.5, -0.39, -0.3, -0.22, -0.12, -0.01, 0.17, 0.46, 0.95]).map { (at: $0, row: SIMD2($1, 0)) }, layer)[0]
     }
 
+    /// High cloud as the sky's cirrus is asked for it (`u_high`) under a mostly cloudy sky: the streaks it always
+    /// was up to four fifths of the sky (0.7 of the share), and from there closing into one thin sheet, whole when
+    /// the report gives all the sky: an "overcast" of high cloud alone is that sheet, not a low grey ceiling.
+    static func veil(_ high: Double) -> Float {
+        Float(high > 80 ? 0.56 + (min(high, 100) - 80) * 0.022 : min(high / 100, 1) * 0.7)
+    }
+
+    /// How brightly the cirrus is lit, by how much of it is drawn: as it always was up to 0.56, falling to 0.3 of
+    /// that by 0.78 (high cloud over nine tenths of the sky). The cirrus is lit as wisps are, each far brighter
+    /// than the sky round it, and a sheet lit so was a blank white sky with blue slashes in it (rendered,
+    /// 2026-12-09); cirrostratus is a milky veil with the blue behind it. The wisps are also 30 times as bright
+    /// beside the Sun as away from it, and a sheet of that round a Sun in the view (`glare`, 0 to 1) burnt out a
+    /// third of the sky: there it is lit a tenth as brightly again, which leaves a glow round the Sun and the
+    /// sheet's fibres across the blue.
+    static func veilLight(_ cirrus: Float, glare: Double = 0) -> Double {
+        1 - (1 - 0.3 * (1 - 0.9 * glare)) * min(max((Double(cirrus) - 0.56) / 0.22, 0), 1)
+    }
+
     /// The sky shader's numbers for that layer: its cover (only ever above 0, which is what has the shader draw a
     /// layer at all; how much shows is the photograph's, `layerCover`), its thickness and how much of a deck it is
     /// lit as. Thin and heaped while there is little of it, so its patches are white; thicker and flatter as it
