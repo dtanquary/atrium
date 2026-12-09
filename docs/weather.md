@@ -210,6 +210,8 @@ What changed from it:
   - `weather-fair.jpg`: `weather.lock=2,weather.previewTime=1,weather.previewHour=10,weather.seed=1,weather.seasonDay=50`, a fair morning with the grass gone to straw, as in mid-February.
   - `weather-fog.jpg`: `weather.lock=4,weather.previewTime=1,weather.previewHour=9,weather.seed=1`.
   - `weather-snow.jpg`: `weather.lock=7,weather.previewTime=1,weather.previewHour=12,weather.seed=1`: the hills white, the oaks capped.
+  - `weather-overcast.jpg` and `weather-storm.jpg` (new on 2026-12-09, for the photographed skies): `weather.lock=3,weather.previewTime=1,weather.previewHour=10,weather.seed=1` and `weather.lock=8,weather.previewTime=1,weather.previewHour=15,weather.seed=1`, each 5 s in.
+  - **All of them were retaken on 2026-12-09** (0.150.2) by these recipes, on Dave's word before a release ("update all the publishes images to the newer look"), with the Settings still, the loop, the menu tile, the site's card and the README's moving picture: they had shown the look of 2026-11-16, before the review of 2026-12-02 and the photographed skies. Rendered in December, the sunset's Sun is at the ridge at 16.45 where in November it stood 1.5° over it.
   - `weather.webp`, the README's moving picture, is that loop by the usual recipe, a keyframe every frame (`docs/README.md`, Screenshots).
 - `swift test --filter parsesOpenMeteo`.
 - **The stars' turn:** `weatherStarsTurnWithTheSky()` checks the matrix against the Sun and Moon's own path. To see it, render a clear night at `weather.previewHour=2` and at `2.0166667`, a minute on: every star should be about 5 pt lower and further toward the pole's side.

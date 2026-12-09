@@ -509,7 +509,9 @@ private func scratch() throws -> URL {
 /// frame over the last second, how long the scene took to build, and a hash of its pixels at full size: with
 /// `WIND_SEED` set, two renders of the same wind and map are the same to the byte, so equal hashes say a change left
 /// the picture alone. With `WIND_CACHE`, a place's reply saved beside where it keeps its forecast (`windPlacesList`)
-/// is first kept as that forecast, as the app would have kept it, on whichever grid its points make.
+/// is first kept as that forecast, as the app would have kept it, on whichever grid its points make; and so is one
+/// saved for where you are (`wind-2-3.json`, `wind-1-3.json`), which the published pictures are drawn from
+/// (docs/wind.md, Checking it).
 ///
 ///     WIND_SEED=1 WIND_SHOTS="standard:;night:wind.map=3;paper:appearance=light" SNAPSHOT_DIR=/some/dir ./test.sh --filter windShots
 @MainActor @Test func windShots() throws {
@@ -531,7 +533,7 @@ private func scratch() throws -> URL {
         LiveClouds.folder = live
     }
     if env["WIND_CACHE"] != nil {
-        for place in 1...WindPlace.all.count {
+        for place in 0...WindPlace.all.count { // 0 is where you are: its reply is `wind-2-3.json`, for the published pictures
             for zoom in [1, 2] {
                 let file = WindField(place: place).file(zoom)
                 guard let data = try? Data(contentsOf: file.deletingPathExtension().appendingPathExtension("json")),
