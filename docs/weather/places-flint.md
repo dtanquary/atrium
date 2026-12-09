@@ -69,9 +69,9 @@ ground.
 
 ## Its wind map
 
-`weather-ground-flint-wind.png`, 2048 × 1058, 1,514,359 bytes (the place is 2.59 MB with it), baked as
+`weather-ground-flint-wind.png`, 2048 × 1058, 1,514,333 bytes (the place is 2.59 MB with it), baked as
 `docs/weather/wind.md` says with the script's own distances, and named on the entry (`wind:`). SHA-256
-`7186c8aea1b042b691a3ec6d44bed0f31592e301e9d72881d2d4328d7152e19d`.
+`c99df1072297d73b18d548020efda8c08f5be4cb79dbbf250f46712ac96948e4`.
 
 ```sh
 sips -s format png Sources/Atrium/Resources/weather-ground-flint.heic --out <work>/ground.png
@@ -107,6 +107,10 @@ frame stacked down the page), and beside the same frames without the map:
 
 - `docs/weather/bake.py --balance r,g,b`: the photograph's values multiplied by these before anything else is done
   with them. It changes nothing unless given.
+- `docs/weather/windmap.py`, a fault mended: on a place with no near tree at all (this one) the step that rings
+  each tree had nothing to measure from, and marked 28 texels at the map's top left corner as a tree's edge. They
+  are in the sky here, so nothing showed; the bake no longer makes them, and Fort Ord's map still comes out pixel
+  for pixel.
 
 ## Licence
 

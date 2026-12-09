@@ -147,6 +147,8 @@ d16 = np.clip(np.round(ds / 255 * 65535), 0, 65535).astype(np.uint32)
 
 # A ring of ground round each crown moves with it, fading out, so its outline can move over the grass.
 far, (iy, ix) = ndi.distance_transform_edt(free == 0, return_indices=True)
+if not count:  # no near tree to ring: the transform has nothing to measure from then, and made a tree of the map's corner
+    far[:] = np.inf
 ring = (far > 0) & (far <= 6)
 who[ring], piece[ring], above[ring] = who[iy[ring], ix[ring]], piece[iy[ring], ix[ring]], above[iy[ring], ix[ring]]
 hold[ring] = hold[iy[ring], ix[ring]]
