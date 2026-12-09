@@ -148,9 +148,13 @@ A look is `name:key=value,…`. `hour` (12), `seconds` before the picture (4; 2.
 - The motion's far field is carried by the turn alone in the long run, so a wind blowing straight at the viewer moves the sky and never changes it.
 - The strength is written into the shader's source, so each kind compiles its own.
 
+## Dave's feedback
+
+- 2026-12-08, of overcast on his desktop (0.149.1), minutes after it was put there: "tested the new overcast, looking great". He didn't say how long he watched it, nor anything of the storm, the rain or the night. Still hidden: unhiding waits on his word.
+
 ## Still open
 
-- Dave hasn't watched it move. The treadmill (In motion) is the thing to judge.
+- Dave has seen overcast and called it great (above); whether he watched it long enough to meet the treadmill (In motion) isn't known.
 - The broken layer has only been drawn under overcast's light, by a test's subclass: no weather asks for it yet. Its look under `weather-live`'s own light is theirs to tune.
 - The README's Credits don't list the three skies (not this look's file): they belong beside the other Poly Haven credits.
 - The menu's tile, the site's loop and the README's pictures of Weather show the old grey sky, if any of them shows a grey day.
