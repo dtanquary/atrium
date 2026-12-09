@@ -53,6 +53,25 @@ import UniformTypeIdentifiers
     }
 }
 
+/// Built again for the same weather (heavier rain; the turn to face the sunrise is the same rebuild) the scene keeps
+/// the sky it had, so the picture doesn't jump. Another kind of weather wears another, and a blue day none.
+@MainActor @Test func weatherSkiesKeepTheirSkyThroughARebuild() throws {
+    try with(["unfinished": true, "weather.without.skies": nil]) {
+        func weather(_ code: Int) -> WeatherScene.Conditions { .init(code: code, cloudCover: code == 0 ? 5 : 100, wind: 15, windFrom: 250) }
+        let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: weather(61))
+        func sky() -> SKUniform? { scene.children.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_photoMove") }.first }
+        let rain = sky()
+        #expect(rain != nil)
+        scene.take(weather(65)) // heavier rain: built again
+        #expect(sky() === rain)
+        scene.take(weather(3))
+        let overcast = sky()
+        #expect(overcast != nil && overcast !== rain)
+        scene.take(weather(0))
+        #expect(sky() == nil)
+    }
+}
+
 /// Stepped 15 times a second or 120, the sky is in the same place two cycles on; and a copy of the photograph only
 /// ever starts again upwind while it weighs nothing, so no frame shows it jump, in a wind that veers as it goes.
 @MainActor @Test func weatherSkiesMoveTheSameAtAnyFrameRate() throws {

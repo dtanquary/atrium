@@ -121,6 +121,7 @@ Everything through `./test.sh`, from the worktree, one run at a time.
 ```
 
 - `weatherSkiesAreOfferedOnlyAsUnfinished`: hidden, no kind of weather wears a photograph; shown, the five grey kinds do and fog and the blue days don't; left out with `weather.without.skies`, none.
+- `weatherSkiesKeepTheirSkyThroughARebuild`: heavier rain builds the scene again and keeps the sky; another kind wears another; a blue day none.
 - `weatherSkiesDriftWithTheWind`, `weatherSkiesMoveTheSameAtAnyFrameRate` (15 and 120 steps a second land in the same place; a copy only starts again while it weighs nothing, in a veering wind), `weatherSkiesBrokenLayerClosesWithCover`, `weatherSkiesPicturesAreThereAndCredited` (prints the main thread's share of making one, and the decode).
 
 **Pictures**, any number in one queued run, each at a pinned moment so the same look matches to the byte on another day (its line ends in a hash of the pixels):
