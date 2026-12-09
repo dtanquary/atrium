@@ -171,10 +171,12 @@ def main():
     p.add_argument("--band", type=int, default=14, help="px either side of the coarse skyline, at the photo's width, matted by colour")
     p.add_argument("--solid", help="'x0,y0,x1,y1 / …': boxes that are land whatever their colour, drawn tight (a pale wall on the skyline, the colour of the sky behind it)")
     p.add_argument("--holes", help="'tol,x0,y0,x1,y1 / …': sky the cut left as land (seen through trees, in a notch of a ridge, a wisp of cloud on a far crest): within each box, pixels within tol (about 0.08) of the colour of the sky already cut there are cut too")
+    p.add_argument("--fill", type=int, help="sky the cut left inside the land is land: every patch of it up to this many px (at the photo's width) that the land encloses, not joined to the sky above (snow on a far rim, the colour of the cloud behind it; a pale stone at the photo's foot or side, where the cut's band meets the edge)")
     p.add_argument("--patch", help="'x0,y0,x1,y1,dx / …': retouch: each box is covered by the picture dx px to its side, feathered (a post, a pole)")
     p.add_argument("--trees", type=float, default=1, help="scales the tree mask's texture threshold (0 no trees, 2 twice as keen)")
     p.add_argument("--trees-above", type=float, help="a source row: the trees are whatever stands above it, and nothing below it (a far tree line is too fine for its texture to be found, and a crop's leaves have a tree's)")
     p.add_argument("--water", help="water as polygons 'x,y x,y x,y / x,y …', or 'rows:y0,y1' for a full-width band")
+    p.add_argument("--balance", help="'r,g,b': what the photo's values are multiplied by, to take a colour cast out of the land (the warm light of a low Sun: 0.9,1,1.18). The scene lights the land itself, by the sky it draws")
     p.add_argument("--sharpen", help="'radius,amount': an unsharp mask on the photo as shipped, for a soft one (2,0.7: a radius in its px, and how much)")
     p.add_argument("--width", type=int, default=4096, help="the shipped photo's width in px (its map is half as wide)")
     p.add_argument("--quality", type=int, default=80, help="the HEIC's quality")
@@ -201,6 +203,8 @@ def main():
     PH, AH = round(PW * crop.height / crop.width), round(AW * crop.height / crop.width)
     photo = crop.resize((PW, PH), Image.LANCZOS)
     rgb = np.asarray(photo, np.float32) / 255
+    if o.balance:
+        rgb = np.clip(rgb * np.array([float(v) for v in o.balance.split(",")], np.float32), 0, 1)
     lum = rgb @ np.array([0.3, 0.59, 0.11], np.float32)
     row = lambda y: (y - y0) / (y1 - y0)   # a source row as a fraction down the crop
     def box(spec):   # a box of the source as slices of the photo
@@ -225,6 +229,13 @@ def main():
     coarse[floor:] = False
     alpha, colour = cut_sky(rgb, coarse, o.band)
     alpha[floor:], colour[floor:] = 1, rgb[floor:]
+    for level in (0.5, 0.9) if o.fill else ():   # holes, then the dimples that are left: a hole's soft rim, a faint one
+        pockets, _ = ndi.label(alpha < level)
+        inside = np.bincount(pockets.ravel()) <= o.fill
+        inside[np.unique(pockets[0])] = False   # the sky itself
+        inside[0] = False                       # and the land
+        mend = ndi.binary_dilation(inside[pockets], iterations=2) if level == 0.5 else inside[pockets]
+        alpha[mend], colour[mend] = 1, rgb[mend]
     for spec in (o.solid or "").split("/"):
         if spec.strip(): alpha[box(spec.split(","))], colour[box(spec.split(","))] = 1, rgb[box(spec.split(","))]
     for spec in (o.holes or "").split("/"):   # ponytail: a colour key in a box; crowns that matter are matted against the sky's own colour by hand

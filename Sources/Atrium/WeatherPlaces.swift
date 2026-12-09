@@ -48,6 +48,10 @@ struct WeatherPlace: Sendable, Equatable {
     /// Fort Ord's hills, whose form it keeps, to 1 one flat white. A crop's leaves under snow shaded so read as
     /// frosted leaves, not a white field.
     var snowEven = 0.0
+    /// The brightness (the shader's `lum`) under which its ground stays bare however deep the snow lies: 0 for land
+    /// that deep snow covers whole, as it does Fort Ord's hills. On rock the dark faces are the steep ones, where
+    /// snow doesn't lie: left bare, a canyon under snow is red walls with white ledges, not a white model of one.
+    var snowBare = 0.0
     /// The most blue to green, in the photograph's values, that a point of its open ground can have and still be grass
     /// for the seasons to regrade: nil for no such limit, as on Fort Ord, where whatever is greener than it is blue is
     /// grass. A place with pale flowers in its grass needs one: regraded with a green that has little blue in it,
@@ -76,8 +80,9 @@ struct WeatherPlace: Sendable, Equatable {
 
     /// A soybean field in Iroquois County, Illinois, in July, to a far tree line and a farm (Nyttend, public domain).
     /// Flat: its map's distances are its ground seen from 80 m up, about 47 times its own, so weather has ground to
-    /// cross; and mist lies only on its far third, under the tree line.
-    static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", top: 0.34, level: 0.158, brightness: 1.20,
+    /// cross; and mist lies only on its far third, under the tree line. Its wind map goes by the field's own
+    /// distances, not those: its leaves tremble in tufts out to 120 m, and the tree line and the farm stay still.
+    static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", wind: "weather-ground-illinois-wind.png", top: 0.34, level: 0.158, brightness: 1.20,
                                        mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
 
     /// Saguaros and creosote scrub in Sonoran Desert National Monument, Arizona, on a cloudy January morning, to blue
@@ -94,6 +99,20 @@ struct WeatherPlace: Sendable, Equatable {
     /// the seasons, and the dawn's mist lies out on the far flat behind the butte.
     static let thunderBasin = WeatherPlace(name: "Thunder Basin", file: "weather-ground-thunder-basin", top: 0.5, level: 0.311, brightness: 1.45,
                                            mist: (0.78, 0.10), year: .none)
+
+    /// Vermilion Cliffs National Monument, Arizona, in February: red rock walls round a dry wash, the far wall about
+    /// 4 km off (Bob Wick, Bureau of Land Management, CC BY 2.0). Bare rock and desert scrub: nothing in it follows
+    /// the seasons, and it has no wind map, since nothing in it is near and leafy enough to move.
+    static let vermilion = WeatherPlace(name: "Vermilion Cliffs", file: "weather-ground-vermilion", top: 0.68, level: 0.412, brightness: 1.46,
+                                        mist: nil, year: .none, snowBare: 0.32)
+
+    /// The Flint Hills, Kansas, in July: tallgrass prairie in flower, shrubs along a draw, and low grass hills to a
+    /// ridge about 3 km off (Greg Kramos, U.S. Fish and Wildlife Service, public domain). Photographed in the warm
+    /// light of a low Sun, which the bake takes out (`--balance`): the scene lights the grass itself. Deep snow
+    /// leaves the dark between the stems bare, so the grass and the shrubs stand out of it. Its wind map moves the
+    /// near grass in tufts; it has no trees to move.
+    static let flint = WeatherPlace(name: "Flint Hills", file: "weather-ground-flint", wind: "weather-ground-flint-wind.png", top: 0.40, level: 0.151, brightness: 1.12,
+                                    mist: (0.52, 0.07), green: (rg: 0.81, bg: 0.20), year: .grass, snowEven: 0.3, snowBare: 0.25)
 
     /// Midewin National Tallgrass Prairie, Illinois, in September: goldenrod and big bluestem in flower to a far line
     /// of woods (USDA Forest Service photograph by Jamille St Hilaire, public domain). Flat: its map's distances are
@@ -113,7 +132,7 @@ struct WeatherPlace: Sendable, Equatable {
                                       mist: (0.68, 0.1), year: .none, openWater: true)
 
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois, sonoran, thunderBasin, midewin, olympic]
+    static let all = [fortOrd, illinois, sonoran, thunderBasin, vermilion, flint, midewin, olympic]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
@@ -198,6 +217,10 @@ struct WeatherPlace: Sendable, Equatable {
             let drifts = "texture2D(u_noise, nuv(vec2((screen.x * 2.0 - 1.0) * u_cam.x, 1.0) * (pow(32.0, aux.r) - 1.0) * 0.55)).r"
             let even = "0.93 + 0.3 * (1.0 - smoothstep(0.5, 0.9, aux.r)) * (\(drifts) - 0.5)"
             changes.append((shade, "mix(\(shade), \(even), \(number(snowEven)))"))
+        }
+        if snowBare != standard.snowBare { // deep snow's line stops here, where it went on down to cover everything
+            let deep = "- smoothstep(0.85, 1.0, u_snow);"
+            changes.append((deep, "- \(number(0.385 - snowBare)) * smoothstep(0.85, 1.0, u_snow);"))
         }
         return changes
     }
