@@ -18,9 +18,10 @@ final class WindScene: SKScene, BatteryPaced {
     nonisolated static let zoom = Knob(key: "wind.zoom", label: "Zoom", range: 0...2, standard: 2, section: "Map",
                                        format: .choice(["My town", "My region", "Half the continent"]))
     // a new key: the old one (None, Coastline, Shaded relief) would land on the wrong choices
-    nonisolated static let background = Knob(key: "wind.map", label: "Background", range: 0...5, standard: 2, section: "Map",
+    nonisolated static let background = Knob(key: "wind.map", label: "Background", range: 0...6, standard: 2, section: "Map",
                                              format: .choice(["None", "Shaded relief", "Earth by day", "Earth at night",
-                                                              "Terrain and sea floor", "Satellite, yesterday"]))
+                                                              "Terrain and sea floor", "Satellite, yesterday", "Satellite, live"]),
+                                             order: backgrounds(live: offers(.satellite)))
     nonisolated static let opacity = Knob(key: "wind.mapOpacity", label: "Opacity", range: 0...1, standard: 0.35, section: "Map",
                                           shownWhen: background.key)
     nonisolated static let brightness = Knob(key: "wind.mapBrightness", label: "Brightness", range: 0.3...2, standard: 1, section: "Map",
@@ -143,6 +144,7 @@ final class WindScene: SKScene, BatteryPaced {
         applyKnobs()
         NotificationCenter.default.addObserver(self, selector: #selector(applyKnobs), name: UserDefaults.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(forecastLanded), name: WindField.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cloudsLanded), name: LiveClouds.changed, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -168,7 +170,7 @@ final class WindScene: SKScene, BatteryPaced {
         ground.opacity.floatValue = Float(Self.opacity.value)
         ground.brightness.floatValue = Float(Self.brightness.value)
         ground.saturation.floatValue = Float(Self.saturation.value)
-        let wanted = (zoom: Int(Self.zoom.value), background: Int(Self.background.value))
+        let wanted = (zoom: Int(Self.zoom.value), background: Self.picked)
         let height = Self.offers(.height) ? Int(Self.height.value) : 0, lined = Self.offers(.isobars) && Self.isobars.value > 0.5
         let climbed = height != heightShown || lined != linesWanted
         (heightShown, linesWanted) = (height, lined)
@@ -200,9 +202,10 @@ final class WindScene: SKScene, BatteryPaced {
     /// or as terrain, is sharpened in Dark Mode at the region and continent zooms, where it's drawn at about its own
     /// resolution: laid at a third over a ground about as dark, it read as flat charcoal with only the lakes showing.
     private func drawMap() {
+        childNode(withName: "veil")?.removeFromParent() // a live picture still fading out (Satellite, live, below)
         mapCentre = WindField.shared.forecast(zoom: zoomShown).centre
         let detail = dark && zoomShown > 0 && [2, 4].contains(backgroundShown)
-        map.texture = backgroundShown == 1 ? place.shadedRelief() : place.earth(Imagery.layers(backgroundShown), detail: detail)
+        map.texture = backgroundShown == 1 ? place.shadedRelief() : clouds() ?? place.earth(Imagery.layers(drawn), detail: detail)
         map.shader = map.texture == nil ? nil : mapShader
         map.color = backgroundColor
         ground.kind.floatValue = backgroundShown == 1 ? 0 : backgroundShown == 3 ? 2 : 1 // shade, an image, or lights
@@ -211,11 +214,86 @@ final class WindScene: SKScene, BatteryPaced {
     /// Downloads the Earth tiles the view is missing, while on screen, then draws them.
     private func fetchEarth() {
         guard view != nil else { return }
-        if backgroundShown == 5 { Imagery.forgetOtherDays() }
-        let missing = place.earthTiles(Imagery.layers(backgroundShown)).filter { !FileManager.default.fileExists(atPath: $0.file.path) }
+        if case .picture(let wanted)? = live {
+            LiveClouds.fetch(wanted, for: place)
+            if cloudsFetched != nil { return } // one picture and no tiles; until a first one is up, yesterday's stand in
+        }
+        if drawn == 5 { Imagery.forgetOtherDays() }
+        let missing = place.earthTiles(Imagery.layers(drawn)).filter { !FileManager.default.fileExists(atPath: $0.file.path) }
         guard !missing.isEmpty else { return }
-        EarthTiles.shared.fetch(missing.map { ($0.remote, $0.file) }) { [weak self] in self?.drawMap() }
+        EarthTiles.shared.fetch(missing.map { ($0.remote, $0.file) }) { [weak self] in
+            if self?.cloudsFetched == nil { self?.drawMap() } // not over a live picture that landed first, or its fade is cut
+        }
     }
+
+    // MARK: - Satellite, live
+
+    /// The Background menu's picks as Settings lists them: the live satellite only while it is offered.
+    nonisolated static func backgrounds(live: Bool) -> [Int]? { live ? nil : Array(0...5) }
+    /// The Background picked. The live satellite, stored while it was offered and not offered now, is yesterday's.
+    nonisolated static var picked: Int {
+        let pick = Int(background.value)
+        return pick == 6 && !offers(.satellite) ? 5 : pick
+    }
+    /// The line under the Background menu while the live satellite is picked (`LiveClouds.status`), kept by the
+    /// scene under this key.
+    nonisolated static let statusKey = "wind.status"
+    nonisolated static var status: (key: String, below: String)? { offers(.satellite) ? (statusKey, background.key) : nil }
+
+    /// What the live satellite has for the view on screen; nil with any other background.
+    private var live: LiveClouds? { backgroundShown == 6 ? LiveClouds(place) : nil }
+
+    /// The Background whose tiles are drawn and fetched: the one picked, or the one that stands in for the live
+    /// satellite where it has no picture: Earth by day in a town, and yesterday's satellite out of the satellites'
+    /// sight, and until a first picture lands (at once, or never on a hotspot).
+    private var drawn: Int { live.map { $0 == .tooClose ? 2 : 5 } ?? backgroundShown }
+
+    /// When the live picture on the map was fetched; nil while there is none on it.
+    private var cloudsFetched: Date?
+
+    /// The live picture for the view on screen, from the newest on disk that covers it; nil with another background
+    /// or without one. It also keeps the line that says so under the Background menu.
+    private func clouds() -> SKTexture? {
+        cloudsFetched = nil
+        guard let live else { return nil }
+        let newest = LiveClouds.newest(serving: place)
+        UserDefaults.standard.setIfChanged(live.status(fetched: newest?.fetched), forKey: Self.statusKey)
+        guard case .picture = live, let newest, let texture = place.clouds(newest.picture, in: LiveClouds.folder, dark: dark) else { return nil }
+        cloudsFetched = newest.fetched
+        return texture
+    }
+
+    /// A new picture has been kept. The map takes it, and what was showing (the last picture, or the plain ground
+    /// before a first one) fades out over it in eight seconds: cloud moves 10 to 50 points in the half hour between
+    /// two pictures, and a slow fade never snaps.
+    @objc private func cloudsLanded() {
+        guard let live, case .picture = live else { return }
+        guard let newest = LiveClouds.newest(serving: place), newest.fetched != cloudsFetched else {
+            // nothing new for this display (another's picture, or a try a hotspot turned away): only the line under the menu
+            return UserDefaults.standard.setIfChanged(live.status(fetched: cloudsFetched), forKey: Self.statusKey)
+        }
+        let before = map.texture
+        drawMap()
+        guard map.texture != nil else { return }
+        // a view held on its frame (Low Power Mode, the menu's Pause) draws the new picture and is held again: a fade would never play
+        if let view = view as? WallpaperView, view.frozen { return view.wake(for: 0.5) }
+        let veil = before.map { SKSpriteNode(texture: $0, size: size) } ?? SKSpriteNode(color: backgroundColor, size: size)
+        let fade = SKUniform(name: "u_fade", float: 1)
+        veil.name = "veil"
+        veil.anchorPoint = .zero
+        // the map's own shader, in a copy that fades: a copy, since the map's is not to change by a bit
+        if before != nil {
+            veil.shader = SKShader(source: Self.mapSource.replacingOccurrences(of: "vec4(c, 1.0)", with: "vec4(c, 1.0) * u_fade"), uniforms: mapShader.uniforms + [fade])
+        }
+        insertChild(veil, at: (children.firstIndex(of: map) ?? 0) + 1)
+        veil.run(.sequence([.customAction(withDuration: 8) { node, elapsed in
+            let t = Float(elapsed / 8)
+            fade.floatValue = 1 - t * t * (3 - 2 * t)
+            if before == nil { node.alpha = CGFloat(fade.floatValue) } // the plain ground has no shader to fade it
+        }, .removeFromParent()]))
+    }
+
+    // MARK: -
 
     /// The background under the streaks, with Brightness and Saturation applied to the image. `u_kind` 0 is relief:
     /// light and shade on the background colour (grey 205 is level ground or water), Opacity its strength. 1 is an

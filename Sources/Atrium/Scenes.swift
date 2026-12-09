@@ -158,7 +158,9 @@ struct Refresh {
               palettes: PaletteChoice(key: "schlieren.palette", options: Schlieren.paletteOptions)),
     Wallpaper(name: "Wind", icon: "wind", tint: .cyan, blurb: "The live wind around you, streaming across the map.",
               make: wind, knobs: WindScene.knobs,
-              palettes: PaletteChoice(key: "wind.palette", options: WindScene.paletteOptions, standard: "Midnight"), refresh: .wind,
+              palettes: PaletteChoice(key: "wind.palette", options: WindScene.paletteOptions, standard: "Midnight"),
+              status: WindScene.status, statusAt: 6, // under Background, while it is the live satellite
+              refresh: .wind,
               batteryRate: 20),
     Wallpaper(name: "Canopy", icon: "tree.fill", tint: .green,
               blurb: "Lying on the forest floor, looking up through summer leaves at the real sky.",
