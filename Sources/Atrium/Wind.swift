@@ -235,9 +235,11 @@ final class WindScene: SKScene, BatteryPaced {
         }
     }
 
-    /// Four random bytes for each cell of the shader's lattice, 256² cells, read unfiltered.
+    /// Four random bytes for each cell of the shader's lattice, 256² cells, read unfiltered. `WIND_SEED` fixes them, so
+    /// that two renders of the same wind can be compared byte for byte.
     private static let noise: SKTexture = {
-        let texture = SKTexture(data: Data((0..<256 * 256 * 4).map { _ in UInt8.random(in: 0...255) }), size: CGSize(width: 256, height: 256))
+        var roll = SplitMix(state: UInt64(ProcessInfo.processInfo.environment["WIND_SEED"] ?? "") ?? .random(in: 0...UInt64.max))
+        let texture = SKTexture(data: Data((0..<256 * 256 * 4).map { _ in UInt8.random(in: 0...255, using: &roll) }), size: CGSize(width: 256, height: 256))
         texture.filteringMode = .nearest
         return texture
     }()
