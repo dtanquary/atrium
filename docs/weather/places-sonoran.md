@@ -5,7 +5,7 @@ range of blue mountains: one saguaro stands half the sky high, a dozen more acro
 recipe in [places.md](places.md), "Adding a place", on 2026-12-09. Place 2 in `WeatherPlace.all` on its branch (after
 Fort Ord and Illinois); a place's number is its place in that list, so it may move at a merge.
 
-`weather-ground-sonoran.heic` 4096 × 1896 (828,304 bytes) and its map `weather-ground-sonoran-aux.png` 2048 × 948
+`weather-ground-sonoran.heic` 4096 × 1896 (827,774 bytes) and its map `weather-ground-sonoran-aux.png` 2048 × 948
 (474,091 bytes): 1.30 MB together, 39 MB as textures (Fort Ord's 30). No wind map (below).
 
 ```sh
@@ -20,6 +20,12 @@ Run twice, it gave the same map byte for byte and the same photograph pixel for 
 of the land; on the 14-inch MacBook the skyline from 0.363 to 0.744 of the height and the horizon at 0.347, 9% of the
 photograph off the sides; log distance over the land at 5/25/50/75/95%: 0.02 0.11 0.25 0.43 1.00 (Fort Ord's 0.06 0.19
 0.33 0.63 0.88); open ground's median 0.265 (Fort Ord's 0.448).
+
+Baked a second time on 2026-12-09, after main's bake stopped cutting holes along a photograph's foot and sides, and
+that is the photograph shipped: the map is the same byte for byte, and the photograph differs at about a hundred
+pixels, a dozen specks of sky that the first bake had cut into pale gravel in its last seven rows, now solid. It
+prints 5 holes left in the land, the largest 41 px at 395,1678 of the source: sky between twigs on the skyline,
+which is right.
 
 `top: 0.78, level: 0.555, brightness: 1.69, mist: nil, year: .none`
 
@@ -104,7 +110,7 @@ The two agree. The original, fetched once from
 5616 × 3744, 6,399,069 bytes, SHA-1 `d02b1d9ea6443533de59b4a77567cf0c3ec37176` (the one in places.md),
 SHA-256 `fd9b79cf977c6dfb29d3ed55c90d5a49a869373f83210969afc17e288c2302ca`.
 
-The shipped files' SHA-256: the photograph `e04ac6333fe8088e41b1d517881d36e5f0718d24acdc571eb5930274b204432d`,
+The shipped files' SHA-256: the photograph `4f643ae5c3d0fcc565016c7087fc4e7a075d707cc3efec202e560f02ff95e9ac`,
 the map `77e1c15893b37c862356c4732024dc12413b2e177fcca5db94763ed2d82444c5`.
 
 ## Cost

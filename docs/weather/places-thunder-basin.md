@@ -6,7 +6,7 @@ horizon either side. Built by the recipe in [places.md](places.md), "Adding a pl
 `WeatherPlace.all` on its branch (after Fort Ord, Illinois and the Sonoran Desert); a place's number is its place in
 that list, so it may move at a merge.
 
-`weather-ground-thunder-basin.heic` 4096 × 1290 (1,104,063 bytes) and its map `weather-ground-thunder-basin-aux.png`
+`weather-ground-thunder-basin.heic` 4096 × 1290 (1,103,818 bytes) and its map `weather-ground-thunder-basin-aux.png`
 2048 × 645 (262,234 bytes): 1.37 MB together, 26 MB as textures (Fort Ord's 30). No wind map (below).
 
 ```sh
@@ -22,6 +22,11 @@ the skyline's lowest source row in each sixteenth 1932 1932 1931 1929 1929 1928 
 1909 1906 1906 (level across the left half, so no `--roll`; the four high ones are the butte, and the right is a
 nearer rise of ground); log distance over the land at 5/25/50/75/95%: 0.20 0.23 0.31 0.44 0.70 (Fort Ord's 0.06 0.19
 0.33 0.63 0.88); open ground's median 0.310 (Fort Ord's 0.448); green 1% of the open ground.
+
+Baked once more after main's bake stopped cutting holes along a photograph's foot and sides, and that is the
+photograph shipped: the same map byte for byte, the photograph differing at 13 pixels of the cut's edge at its two
+sides, by a few levels. It prints 37 holes in the land, the largest 4 px, all along the butte's top edge: sky between
+grass stems, which is right.
 
 `top: 0.5, level: 0.311, brightness: 1.45, mist: (0.78, 0.10), year: .none`
 
@@ -111,7 +116,7 @@ The two agree. The original, fetched once from
 6000 × 4000, 8,740,022 bytes, SHA-1 `47db861a79e84862b4dce710e72206ac2917d1a6` (the one in places.md),
 SHA-256 `7feff64122599482950d3194968f4479c968bc06e5752223b072b8a06dcbf764`.
 
-The shipped files' SHA-256: the photograph `7669cca0d8268ad0577eae95fd6b2e40883823161bfbbb812950728bcd7c4b86`,
+The shipped files' SHA-256: the photograph `f1fc962576a467e62bac51aca12d337ec3d28fd312ccbba0afbc6760e0c108f9`,
 the map `844bf51cbf08c5ea8967006234cc6f48f8615a61827a0950f2a63deeee8daed8`.
 
 ## Cost
