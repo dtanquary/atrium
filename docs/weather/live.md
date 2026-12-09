@@ -374,7 +374,9 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   someone minds; the sky's has no uniform to spare for it.
 - `ponytail:` a shower's bursts are the whole view's at once, by the clock: every five minutes, the same six
   strengths each half hour. A shower does not arrive from one side or cross the hills as a curtain, and the cloud
-  that "rains" is no particular cloud in the sky. Good until someone watches for half an hour; then a field of
+  that "rains" is no particular cloud in the sky. The clock is each scene's own, counted from when it was made, so
+  two displays, or the desktop and Settings' live copy, can be at different moments of a shower (not tried on two
+  displays). Good until someone watches for half an hour; then a field of
   showers that travels with the wind, which the rainbow's patches would follow.
 - The rainbow's angles and Alexander's band are the textbook figures (Descartes' 42° and 51°), from memory and the
   mock-up, not read at a source; its colours are three overlapping bands, not a spectrum, and there are no
