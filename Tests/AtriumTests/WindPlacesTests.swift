@@ -408,6 +408,62 @@ private func scratch() throws -> URL {
     }
 }
 
+/// At a place in Dark Mode the map's pale land is held down (ice, snow, sand), by a second copy of the map's shader
+/// source that differs from the first in one expression: Dark Mode's half of an image's line. Where you are wears
+/// the first, as it did before there were places, and so do Light Mode, the backgrounds that are no picture of the
+/// ground, and the satellites', whose pale is cloud. And the bend as the GPU draws it: what is darker than its start
+/// is left alone, nothing is brightened or turned over, there is no step in it, and white comes down to a grey.
+@MainActor @Test func windPlacesHoldPaleLandDown() throws {
+    let plain = WindScene.mapSource, held = WindPlace.held(plain), line = "mix(u_base, t, u_opacity)"
+    #expect(plain.components(separatedBy: line).count == 2 && plain.contains("u_dark > 0.5 ? \(line) :"))
+    let body = String(held[try #require(held.range(of: "void main()")).lowerBound...])
+    #expect(held.hasPrefix("float held(float y)") && body != plain)
+    #expect(body.replacingOccurrences(of: "t * held(dot(t, vec3(0.2126, 0.7152, 0.0722)))", with: "t") == plain)
+
+    #expect(WindPlace.holds(2, place: 7, dark: true) && WindPlace.holds(4, place: 1, dark: true))
+    #expect(!WindPlace.holds(2, place: 0, dark: true) && !WindPlace.holds(4, place: 0, dark: true)) // where you are
+    #expect(!WindPlace.holds(2, place: 7, dark: false) && !WindPlace.holds(4, place: 7, dark: false)) // Light Mode
+    #expect([0, 1, 3, 5, 6].allSatisfy { !WindPlace.holds($0, place: 7, dark: true) }) // no map, relief, the night's lights, the satellites
+
+    /// A ramp of the 256 greys drawn through a source as an image in Dark Mode, at full Opacity over black: the greys that come out.
+    func drawn(_ source: String) throws -> [Int] {
+        let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
+        let ramp = SKTexture(data: Data((0..<256).flatMap { [UInt8($0), UInt8($0), UInt8($0), 255] }), size: CGSize(width: 256, height: 1))
+        ramp.filteringMode = .nearest
+        let scene = SKScene(size: CGSize(width: 256, height: 2)), sprite = SKSpriteNode(texture: ramp, size: scene.size)
+        sprite.anchorPoint = .zero
+        sprite.shader = SKShader(source: source, uniforms: [
+            SKUniform(name: "u_base", vectorFloat3: .zero), SKUniform(name: "u_dark", float: 1), SKUniform(name: "u_kind", float: 1),
+            SKUniform(name: "u_opacity", float: 1), SKUniform(name: "u_brightness", float: 1), SKUniform(name: "u_saturation", float: 1),
+        ])
+        scene.addChild(sprite)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 2, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .shared
+        let texture = try #require(device.makeTexture(descriptor: descriptor)), pass = MTLRenderPassDescriptor(), renderer = SKRenderer(device: device)
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        renderer.scene = scene
+        renderer.update(atTime: ProcessInfo.processInfo.systemUptime + 1)
+        let buffer = try #require(queue.makeCommandBuffer())
+        renderer.render(withViewport: CGRect(x: 0, y: 0, width: 256, height: 2), commandBuffer: buffer, renderPassDescriptor: pass)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        var pixels = [UInt8](repeating: 0, count: 256 * 2 * 4)
+        texture.getBytes(&pixels, bytesPerRow: 256 * 4, from: MTLRegionMake2D(0, 0, 256, 2), mipmapLevel: 0)
+        return (0..<256).map { Int(pixels[$0 * 4 + 1]) }
+    }
+    let before = try drawn(plain), after = try drawn(held), knee = WindPlace.knee
+    #expect(before.enumerated().allSatisfy { abs($1 - $0) <= 1 }, "the map's own source should draw the ramp as it is: \(before)")
+    #expect(after.enumerated().allSatisfy { grey, out in out <= grey + 1 && (Double(grey) > knee.from * 255 || abs(out - grey) <= 1) })
+    #expect(zip(after, after.dropFirst()).allSatisfy { (0...1).contains($1 - $0) }, "\(after)")
+    // above the bend a line through its middle, a fifth as steep: white to 122 of 255
+    let white = (knee.from + knee.to) / 2 + knee.slope * (1 - (knee.from + knee.to) / 2)
+    #expect(abs(Double(after[255]) - white * 255) <= 1.5 && after[255] < 128, "white is drawn as \(after[255])")
+    print("windPlaces: held down, the greys 64, 128, 192 and 255 are drawn as \(after[64]), \(after[128]), \(after[192]) and \(after[255])")
+}
+
 /// With `WIND_PLACES_LIST` naming a file, writes what a look at every place needs fetched, a line each: the map's
 /// tiles (`tile`, its address, where the app keeps it) for Earth by day on a 14-inch display, the live satellite's
 /// picture of the view where the GOES satellites see it (`live`, likewise), and a trial request for
@@ -415,16 +471,18 @@ private func scratch() throws -> URL {
 /// its forecast, as `.json`) on the first look's grid, or the one `WIND_PLACES_GRID` gives (`24x16`). The request is
 /// this test's, for trials outside the app: the nine variables Wind's heights and isobars ask for, 48 hours, GFS.
 /// With `WIND_CACHE` naming a folder too, the files are in it and not in the app's caches (docs/wind/places.md).
+/// `WIND_PLACE` lists one place alone, by its number in the menu, and `WIND_PLACES_BACKGROUND` another background's
+/// tiles than Earth by day's (4 the terrain, 5 yesterday's satellite).
 @MainActor @Test func windPlacesList() throws {
     let env = ProcessInfo.processInfo.environment
     guard let list = env["WIND_PLACES_LIST"] else { return }
     let size = (env["WIND_PLACES_GRID"] ?? "").split(separator: "x").compactMap { Int($0) }
     let grid = size.count == 2 ? (cols: size[0], rows: size[1]) : WindPlace.first
     var lines: [String] = []
-    for (index, place) in WindPlace.all.enumerated() {
+    for (index, place) in WindPlace.all.enumerated() where env["WIND_PLACE"].map({ Int($0) == index + 1 }) ?? true {
         for (zoom, centre) in [(2, place.wide), (1, place.close)] {
             let map = WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: CGSize(width: 1512, height: 982), pixels: 2)
-            lines += map.earthTiles(Imagery.layers(2)).map { "tile\t\($0.remote.absoluteString)\t\($0.file.path)" }
+            lines += map.earthTiles(Imagery.layers(Int(env["WIND_PLACES_BACKGROUND"] ?? "") ?? 2)).map { "tile\t\($0.remote.absoluteString)\t\($0.file.path)" }
             // and the live satellite's picture of the view, where the GOES satellites see it (docs/wind/satellite.md)
             if case .picture(let picture) = LiveClouds(map) {
                 lines.append("live\t\(picture.address.absoluteString)\t\(WindField.folder.appending(path: "wind-live/\(picture.name)").path)")

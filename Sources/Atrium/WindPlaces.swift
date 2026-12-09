@@ -142,6 +142,36 @@ struct WindPlace {
     }
 }
 
+extension WindPlace {
+    /// Where a place's map is held down in Dark Mode, of 1 for white: a picture's brightness is left alone up to
+    /// `from`, bends over to `to`, and above that keeps `slope` of each step brighter. Greenland's ice sheet was a
+    /// pale slab a sixth of the picture across, the Sahara a light band and the Andes' and the Alps' snow white
+    /// spots, in a wallpaper that is dark: they settle to a grey a little lighter than the land round them, with
+    /// their coasts and a fifth of their own shading, and forest, farmland and sea are below the bend and as they
+    /// were (docs/wind/places.md has the strengths tried).
+    static let knee = (from: 0.25, to: 0.45, slope: 0.2)
+
+    /// Whether a map is drawn with its pale land held down: at a place, in Dark Mode, over a picture of the ground
+    /// itself (Earth by day, or terrain and sea floor). Not where you are, which is to draw as it did before there
+    /// were places; not in Light Mode, where pale is the paper; and not over a satellite's picture, whose pale is
+    /// cloud, the subject, which a bend flattens to a grey deck (the live one is dimmed as a whole, `LiveClouds.dim`).
+    static func holds(_ background: Int, place: Int, dark: Bool) -> Bool { dark && place != 0 && [2, 4].contains(background) }
+
+    /// The map's shader source with the picture's brightness bent at the `knee` before it is laid over the ground,
+    /// in Dark Mode's half of an image's line alone. A second source, not a switch in the first: a branch on a
+    /// uniform can move a pixel where it never runs (Sources/CLAUDE.md), and where you are is not to change by a bit.
+    static func held(_ source: String) -> String {
+        let bend = knee.to - knee.from
+        return """
+        float held(float y) {
+            float x = clamp(y - \(knee.from), 0.0, \(bend));
+            return y > \(knee.from) ? (y - \(1 - knee.slope) * (x * x / \(2 * bend) + max(y - \(knee.to), 0.0))) / y : 1.0;
+        }
+
+        """ + source.replacingOccurrences(of: "mix(u_base, t, u_opacity)", with: "mix(u_base, t * held(dot(t, vec3(0.2126, 0.7152, 0.0722))), u_opacity)")
+    }
+}
+
 extension WindScene {
     /// The zoom picked, as `WindField.spans` counts them: the Zoom menu's where you are, and at a place its own menu's,
     /// which has no town.
