@@ -108,6 +108,17 @@ struct WindPlace {
         }
     }
 
+    /// What counts as strong at a place, for the streaks' colour and brightness: the speed that all but a hundredth of
+    /// its forecast stays under, every point and hour. Where you are takes the very strongest; at a place that was one
+    /// cell of a squall on the grid's edge, off the screen (27 m/s south of Sri Lanka in the forecast of 2026-12-08),
+    /// which left the monsoon's 8 m/s across the whole Bay of Bengal drawn dim under it.
+    /// `ponytail:` sorts the forecast's speeds each time the field is shown, every 5 s: one for each point and hour,
+    /// 9,600 for 24 × 16 points over 25 hours. Kept with the forecast, or a histogram, if a finer grid makes that show.
+    static func strong(_ forecast: WindField.Forecast) -> Float {
+        let speeds = zip(forecast.u, forecast.v).flatMap { zip($0, $1).map { hypot($0, $1) } }.sorted()
+        return speeds.isEmpty ? 0 : speeds[speeds.count * 99 / 100]
+    }
+
     /// The made-up breeze for a place south of the equator, mirrored north to south: its low turns clockwise, as
     /// lows do there.
     static func southern(_ breeze: WindField.Forecast) -> WindField.Forecast {

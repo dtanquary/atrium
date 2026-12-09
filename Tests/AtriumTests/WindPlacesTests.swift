@@ -230,6 +230,16 @@ private func scratch() throws -> URL {
     #expect(WindPlace.southern(south).u == [[3, 4, 1, 2]] && WindPlace.southern(south).v == [[-7, -8, -5, -6]])
 }
 
+/// One cell of a squall doesn't set a place's scale: what counts as strong there is the speed all but a hundredth of
+/// the forecast stays under, where the field's own encoding still runs to the very strongest.
+@MainActor @Test func windPlacesScaleToTheirWindNotOneSquall() {
+    let steady = [[Float]](repeating: [Float](repeating: 8, count: 216), count: 2), none = [[Float]](repeating: [Float](repeating: 0, count: 216), count: 2)
+    var forecast = WindField.Forecast(centre: WindPlace.all[8].wide, cols: 18, rows: 12, times: [0, 3600], u: steady, v: none)
+    forecast.u[0][5] = 27
+    #expect(WindPlace.strong(forecast) == 8 && WindField.texels(forecast, at: Date(timeIntervalSince1970: 0)).vmax == 27)
+    #expect(WindPlace.strong(WindField.Forecast(centre: forecast.centre, cols: 0, rows: 0)) == 0)
+}
+
 /// A map across the date line has every column of tiles: those past the last come from the map's other edge, each
 /// keeping its own number to be drawn by, where there was a bare strip. None of the places needs it.
 @MainActor @Test func windMapCrossesTheDateLine() {

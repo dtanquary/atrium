@@ -218,8 +218,10 @@ final class WindScene: SKScene, BatteryPaced {
         uniforms.vmax.floatValue = vmax
         // what counts as strong: the forecast's strongest wind, or a fresh breeze if it has none. A town's wind is
         // much the same across the screen, so there it takes a strong breeze: a gentle day is drawn gentle, where
-        // against its own modest best every day was drawn at full brightness.
-        uniforms.ref.floatValue = max(vmax, zoomShown == 0 ? 12 : 8)
+        // against its own modest best every day was drawn at full brightness. At a place it is what all but a hundredth
+        // of the forecast stays under, not its one strongest cell (`WindPlace.strong`).
+        let strong = placeShown == 0 ? vmax : WindPlace.strong(WindField.shared.forecast(zoom: zoomShown))
+        uniforms.ref.floatValue = max(strong, zoomShown == 0 ? 12 : 8)
         field.modifyPixelData { data, length in bytes.withUnsafeBytes { data?.copyMemory(from: $0.baseAddress!, byteCount: min(length, $0.count)) } }
     }
 
