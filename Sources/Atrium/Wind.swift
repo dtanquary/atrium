@@ -548,7 +548,7 @@ final class WindScene: SKScene, BatteryPaced {
     }
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
-    private var calls: WindCalls
+    private let calls: WindCalls
     /// What a fetch that failed part of the way had landed, and when its first reply came: the next fetch for the
     /// same points goes on from there, since those calls are spent (1,100 of them by half the continent's fourth
     /// request).
