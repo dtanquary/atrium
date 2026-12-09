@@ -17,20 +17,21 @@ import UniformTypeIdentifiers
 }
 
 /// Until places are offered nothing of them shows: Settings lists the rows it always did, and a place stored by a
-/// build that offered them is not gone to. Offered, the menu is the last row, with Fort Ord stored as 0 and the
-/// standard pick.
-@MainActor @Test func weatherPlacesAreHiddenUntilOffered() {
+/// build that offered them is not gone to. Offered, the menu is the last row, after whatever other unfinished looks
+/// add, with Fort Ord stored as 0 and the standard pick.
+@MainActor @Test func weatherPlacesAreHiddenUntilOffered() throws {
     let rows = ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour", "weather.seasons", "weather.sunrise"]
-    with("weather.place", 1.0) {
+    try with("weather.place", 1.0) {
         with("unfinished", nil) {
             #expect(WeatherScene.settings("weather").map(\.key) == rows)
             #expect(WeatherPlace.chosen(among: WeatherScene.settings("weather")) == .fortOrd)
         }
-        with("unfinished", true) {
-            with("weather.without.places", true) { #expect(WeatherScene.settings("weather").map(\.key) == rows) }
-            let menu = WeatherScene.settings("weather").filter { !rows.contains($0.key) }
-            #expect(menu.map(\.key) == ["weather.place"] && menu.first?.standard == 0)
-            #expect(menu.first?.format == .choice(WeatherPlace.all.map(\.name)))
+        try with("unfinished", true) {
+            let without = WeatherScene.settings("weather").map(\.key).filter { $0 != "weather.place" }
+            with("weather.without.places", true) { #expect(WeatherScene.settings("weather").map(\.key) == without) }
+            let menu = try #require(WeatherScene.settings("weather").last)
+            #expect(menu.key == "weather.place" && menu.standard == 0 && menu.label == "Place")
+            #expect(menu.format == .choice(WeatherPlace.all.map(\.name)))
             #expect(WeatherPlace.chosen(among: WeatherScene.settings("weather")) == WeatherPlace.all[min(1, WeatherPlace.all.count - 1)])
         }
     }
@@ -61,6 +62,9 @@ import UniformTypeIdentifiers
         }
     }
     #expect(WeatherGround.fortOrd.horizon(on: CGSize(width: 2560, height: 1080)) == 0.45)
+    // Fort Ord picked in the menu is the ground the scene always had, its wind map with it.
+    let picked = WeatherGround(.fortOrd), own = WeatherGround.fortOrd
+    #expect(picked.photo === own.photo && picked.aux === own.aux && picked.top == own.top && picked.horizon == own.horizon && picked.wind == own.wind)
 }
 
 /// Fort Ord's ground is drawn from the ground shader as it stands, and each line another place writes its own

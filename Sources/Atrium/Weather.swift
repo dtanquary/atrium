@@ -12,11 +12,16 @@ import SpriteKit
     let top: CGFloat, horizon: Double
     /// The place it is, with the numbers the ground is drawn by (WeatherPlaces.swift): Fort Ord's unless given.
     var place = WeatherPlace.fortOrd
+    /// Its wind map, if it has one: the picture in Resources that says which tree, spray or tuft each point of the
+    /// land is, for the wind to move it by (`WeatherWind`; docs/weather/wind.md says how one is baked). Without one
+    /// the wind shows as gusts crossing the grass alone.
+    var wind: String?
 
     /// Fort Ord's green hills and oak woodland (BLM, public domain). Its distances were estimated offline with Apple's
     /// Core ML Depth Anything V2.
     static var fortOrd: WeatherGround {
-        WeatherGround(photo: sharedTexture("weather-ground.heic"), aux: sharedTexture("weather-ground-aux.png"), top: 0.56, horizon: 0.45)
+        WeatherGround(photo: sharedTexture("weather-ground.heic"), aux: sharedTexture("weather-ground-aux.png"), top: 0.56, horizon: 0.45,
+                      wind: "weather-ground-wind.png")
     }
 }
 
@@ -54,7 +59,7 @@ class WeatherScene: SKScene, BatteryPaced {
             // to April at 42°N).
             Knob(key: "\(prefix).seasons", label: "Follow my local seasons", range: 0...1, standard: 0, section: "Hills", format: .toggle),
             Knob(key: "\(prefix).sunrise", label: "Face the sunrise at dawn", range: 0...1, standard: 1, section: "Hills", format: .toggle),
-        ] + WeatherPlace.knobs(prefix)
+        ] + (offers(.wind) ? [WeatherWind.knob(prefix)] : []) + WeatherPlace.knobs(prefix)
     }
 
     typealias Conditions = LiveWeather.Conditions
@@ -139,9 +144,11 @@ class WeatherScene: SKScene, BatteryPaced {
         let ground = ground ?? WeatherGround(WeatherPlace.chosen(among: knobs))
         self.ground = ground
         cloudSpeed = knobs[1].value
+        windKnob = WeatherWind.knob(prefix)
         viewpoint = SkyCamera(aspect: size.width / size.height, horizon: ground.horizon(on: size), facing: 1.5 * .pi)
         super.init(size: size)
         east = dawn
+        keepGusts()
         self.conditions = wanted
         build()
         if live {
@@ -160,8 +167,15 @@ class WeatherScene: SKScene, BatteryPaced {
             withKey: "poll")
     }
 
-    /// The live weather, or the kind it's locked to in Settings.
+    /// The weather to show: the live weather or the kind it's locked to, and with the wind offered, in the wind
+    /// Settings hold if they hold one (`WeatherWind.held`), which the clouds' drift and the rain's lean follow too.
     private var wanted: Conditions {
+        guard live, Self.offers(.wind) else { return asked }
+        return WeatherWind.held(asked, pick: Int(windKnob.value), pin: UserDefaults.standard.object(forKey: WeatherWind.pin) as? Double)
+    }
+
+    /// The live weather, or the kind it's locked to in Settings.
+    private var asked: Conditions {
         guard live, knobs[0].value > 0.5 else { return report }
         let kind = min(max(Int(knobs[0].value) - 1, 0), 7)
         // Across the view from left to right and a little away, so the clouds visibly travel; toward the viewer
@@ -189,6 +203,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let another = next.kind != conditions.kind || next.intensity != conditions.intensity || (next.code == 95) != (conditions.code == 95)
         if another { return rebuild(next, fade: 4) }
         conditions = next
+        photoSky?.cover = skyLook?.cover ?? 1
         settleClouds()
         lean()
         if let lit { light(by: lit) } // how even the light is goes by the cloud
@@ -239,6 +254,7 @@ class WeatherScene: SKScene, BatteryPaced {
     @objc private func weatherChanged() {
         guard let latest = LiveWeather.shared.latest else { return }
         report = Self.drawn(latest)
+        keepGusts()
         redraw()
     }
 
@@ -255,6 +271,7 @@ class WeatherScene: SKScene, BatteryPaced {
         (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
         removeAllChildren()
         removeAction(forKey: "lightning")
+        wearSky()
         addSky()
         addPhotoClouds()
         addGround()
@@ -298,6 +315,7 @@ class WeatherScene: SKScene, BatteryPaced {
             moonColour, starsUniform, starTurn, SKUniform(name: "u_moonTex", texture: Self.moonTexture),
             SKUniform(name: "u_noise", texture: CloudNoise.texture), cloudLayer, cloudDrift, cirrusShift, cloudSun, cloudAmbient, cirrus, cirrusSun, fog, deck, flashAmount, flashPlace, nightUniform, WallpaperTime.now,
         ])
+        if let photoSky { sky.shader = photoSky.shader(bottom: Double(bottom), uniforms: sky.shader?.uniforms ?? []) }
         fog.floatValue = conditions.fog
         let clouds = conditions.clouds
         cloudLayer.vectorFloat4Value = SIMD4<Float>(clouds.cover, clouds.base, clouds.thickness, clouds.deck)
@@ -488,7 +506,11 @@ class WeatherScene: SKScene, BatteryPaced {
 
     /// The sky from its baked texture, crossfading into each new bake, with stars, the Sun and the Moon on top.
     /// Light is linear until the end, then tone-mapped like film.
-    private static let skyShader = """
+    private static let skyShader = skySource.start + skySource.density + skySource.light + skySource.lumps + skySource.end
+    /// `skyShader` in parts, so that a photographed sky (`PhotoSky`, WeatherSkies.swift) can give the cloud layer its
+    /// own `density` and `lumps` in place of the noise's and share every other line: the layer's light, the
+    /// lightning, the fog and the night. Joined as they stand they are the shader as it always was.
+    static let skySource = (start: """
     vec3 decode(vec3 c) { return c * c * 4.0; }
 
     // Where to sample the baked tileable noise (CloudNoise) for point p. SKShader can't pass a sampler to a function,
@@ -576,6 +598,8 @@ class WeatherScene: SKScene, BatteryPaced {
         haze = mix(min(haze, vec3(mix(40.0, 1.5, u_deck.a))), under, u_deck.a); // as it looks under the deck
         if (rd.z > 0.0 && u_cloud.x > 0.0) {
             float tBase = u_cloud.y / rd.z;
+
+    """, density: """
             float lod = clamp(log2(tBase / 6.0) * 0.4, 0.0, 1.0);
             vec2 P = rd.xy * tBase + u_drift;
             vec2 toSun = u_sun.xy / max(length(u_sun.xy), 0.0001);
@@ -590,6 +614,8 @@ class WeatherScene: SKScene, BatteryPaced {
             vec4 na3 = texture2D(u_noise, nuv(Ps * 0.045));
             vec4 nb3 = texture2D(u_noise, nuv(Ps * 0.19 + na3.a * 0.3 + u_now * 0.00002));
             float ds = cloudShape(na3, nb3, u_cloud.x, u_cloud.w, lod);
+
+    """, light: """
             // A deck is opaque, or the Sun's glow behind it shows through; heaped cloud has soft, thin edges.
             float a = (1.0 - exp(-d * mix(6.0, 14.0, u_cloud.w) * u_cloud.z)) * smoothstep(0.0, 0.03, rd.z);
             float thin = exp(-d * 3.0 * u_cloud.z);                      // light getting through
@@ -602,11 +628,15 @@ class WeatherScene: SKScene, BatteryPaced {
             vec3 base = u_sunCol * max(u_sun.z, 0.0) * mix(mix(0.04, 0.12, u_cloud.w), 0.16, thin) + u_amb * 0.22;
             // An overcast sky is brighter overhead than at the horizon (the CIE overcast sky), and faintly blue.
             base *= mix(vec3(1.0), vec3(0.92, 0.97, 1.08) * (0.75 + 1.2 * rd.z), u_cloud.w);
+
+    """, lumps: """
             // A deck's underside is lumpy: rolls of thicker, darker cloud between thinner, brighter gaps. Thicker
             // decks are darker overall, down to a storm's slate.
             float lumps = na1.r * 0.55 + nb1.b * 0.3 + na1.g * 0.15;
             flashTex = 0.15 + 1.7 * smoothstep(0.3, 0.8, na1.g * 0.5 + nb1.r * 0.5);
             base *= mix(1.0, 0.55 + 0.9 * lumps, u_cloud.w) * exp(-0.6 * (u_cloud.z - 1.0));
+
+    """, end: """
             vec3 lit = u_sunCol * 0.3 * shadow;
             // A low Sun lights the sides of heaped cloud, but not the underside of a deck: lit so, an overcast sky
             // away from the Sun took its colour whole, rust-brown at sunrise, and before it rose went near black.
@@ -658,7 +688,29 @@ class WeatherScene: SKScene, BatteryPaced {
         col = sqrt(1.0 - exp(-col)); // film-like roll-off, then roughly sRGB
         gl_FragColor = vec4(col + (hash21(pts * 2.0) - 0.5) / 128.0, 1.0);
     }
-    """
+    """)
+
+    // MARK: - Skies
+
+    /// The photographed sky a grey day wears in place of the layer of noise (`PhotoSky`), or nil. Kept while the
+    /// scene is built again for the same weather, so the view that turns at dawn sees the other side of the same sky.
+    private var photoSky: PhotoSky?
+
+    /// The photographed sky this weather should wear, if any. Hidden as unfinished until Dave says.
+    var skyLook: PhotoSky.Look? { Self.offers(.skies) ? conditions.photoSky : nil }
+
+    /// Keeps the photographed sky for the weather being built, or takes another: a new part of a photograph each time.
+    private func wearSky() {
+        guard let look = skyLook else { return photoSky = nil }
+        if photoSky?.wears(look) != true { photoSky = PhotoSky(look, toward: conditions.windToward) }
+        photoSky?.cover = look.cover
+    }
+
+    /// Moves the photographed sky with the wind, at the speed the layer of noise had.
+    private func driftSky(_ dt: Double) {
+        photoSky?.drift(toward: conditions.windToward, rate: conditions.wind / 3600 * 0.6 * cloudSpeed / Double(conditions.clouds.base),
+                        across: simd_dot(conditions.windToward, SIMD2(viewpoint.right.x, viewpoint.right.y)), dt: dt)
+    }
 
     // MARK: - Photo clouds
 
@@ -1042,6 +1094,7 @@ class WeatherScene: SKScene, BatteryPaced {
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
         ] + shadows)
         addChild(land)
+        dressInWind(land)
     }
 
     /// Lights the photo's colours as linear light, fades them toward grey-blue in dim light, then hazes each point
@@ -1163,6 +1216,46 @@ class WeatherScene: SKScene, BatteryPaced {
         ground = WeatherGround(place)
         viewpoint.horizon = ground.horizon(on: size)
         rebuild(wanted, fade: 4)
+    }
+
+    // MARK: - Wind
+
+    /// Wind you can see on the land (WeatherWind.swift, docs/weather/wind.md): gusts crossing the grass, the nearer
+    /// trees stirring and the nearest grass trembling, by the wind of the weather shown. Offered as unfinished
+    /// (`offers(.wind)`); without it the land wears the ground's own shader and nothing here runs.
+    private let landWind = WeatherWind()
+    /// Settings' Wind (`WeatherWind.knob`), read only while the wind is offered.
+    private let windKnob: Knob
+
+    /// A live report's gusts, which the wind on the land shows and `drawn` leaves out: kept only while the wind is
+    /// offered, so that without it a report that differs in its gusts alone is still no change at all.
+    private func keepGusts() {
+        guard live, Self.offers(.wind), let latest = LiveWeather.shared.latest else { return }
+        report.gusts = latest.gusts
+    }
+
+    /// The wind of the weather shown, for the land: its mean and gusts (km/h), and the way it blows across the view
+    /// and away from it, as the clouds drift and the rain leans.
+    private var windOnLand: (mean: Double, gusts: Double, across: Double, away: Double) {
+        let toward = conditions.windToward
+        return (conditions.wind, conditions.gusts, simd_dot(toward, SIMD2(viewpoint.right.x, viewpoint.right.y)),
+                simd_dot(toward, SIMD2(viewpoint.forward.x, viewpoint.forward.y)))
+    }
+
+    /// Gives the land the wind's shader, if the wind is offered.
+    private func dressInWind(_ land: SKSpriteNode) {
+        let wind = windOnLand
+        landWind.dress(Self.offers(.wind) ? land : nil, map: ground.wind, mean: wind.mean, gusts: wind.gusts, across: wind.across, away: wind.away)
+    }
+
+    /// Moves the wind on the land on by `dt` seconds, and under calm skies sets the battery's rate by it: 15 fps
+    /// as before up to a fresh breeze, 20 or 30 where the sprays move faster than that shows.
+    private func blow(_ dt: Double) {
+        let wind = windOnLand
+        landWind.blow(dt, mean: wind.mean, gusts: wind.gusts, across: wind.across, away: wind.away)
+        guard mainsRate != nil, let calm = Self.calmRate else { return }
+        let rate = max(calm, landWind.batteryRate)
+        if batteryRate != rate { batteryRate = rate }
     }
 
     // MARK: - Rain and snow
@@ -1359,6 +1452,8 @@ class WeatherScene: SKScene, BatteryPaced {
         cirrusShift.vectorFloat2Value = SIMD2<Float>(cirrusDrift)
         billow.floatValue = (billow.floatValue + Float(Double(dt) * cloudSpeed / 200)).truncatingRemainder(dividingBy: 1)
         driftClouds(Double(dt))
+        if landWind.dressed { blow(Double(dt)) }
+        driftSky(Double(dt))
         if let (start, strokes, bolt) = flash {
             let brightness = flashBrightness(currentTime - start, strokes)
             flashAmount.floatValue = Float(brightness)
@@ -1477,6 +1572,24 @@ private extension WeatherScene.Conditions {
     /// How hard it's coming down, 0…1, from the code's light, moderate and heavy variants.
     var intensity: CGFloat {
         [51, 56, 61, 66, 71, 77, 80, 85].contains(code) ? 0.35 : [53, 63, 73, 81].contains(code) ? 0.65 : 1
+    }
+}
+
+// MARK: - Skies
+
+private extension WeatherScene.Conditions {
+    /// The photographed sky a grey kind of weather wears, and how strongly its structure is drawn: lumpy
+    /// stratocumulus when overcast; nimbostratus for drizzle (stratus, all but featureless), rain and snow; a heavy
+    /// dark base in a storm. Fog keeps the layer of noise: it is in the cloud, with nothing to see.
+    var photoSky: PhotoSky.Look? {
+        switch kind {
+        case .overcast: .init(photo: .stratocumulus, strength: 1.2)
+        case .drizzle: .init(photo: .nimbostratus, strength: 0.7)
+        case .rain: .init(photo: .nimbostratus, strength: 1.6)
+        case .snow: .init(photo: .nimbostratus, strength: 1.1)
+        case .storm: .init(photo: .base, strength: 3)
+        default: nil
+        }
     }
 }
 

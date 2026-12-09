@@ -18,6 +18,9 @@ struct WeatherPlace: Sendable, Equatable {
     /// higher up. Blue is kept for water, 0 everywhere so far: nothing reads it, and nothing is promised of it (a
     /// trial of the sea as a mirror of the sky failed, 2026-12-03).
     var file: String
+    /// Its wind map in Resources, if one has been baked for it (`WeatherGround.wind`, docs/weather/wind.md): without
+    /// one the wind crosses its ground as gusts and moves nothing.
+    var wind: String?
     /// Where the photograph's top edge sits, as a fraction of the screen's height.
     var top = 0.56
     /// Where the sky's horizon is, just under the land's lowest skyline: as a fraction of the screen's height on every
@@ -61,7 +64,7 @@ struct WeatherPlace: Sendable, Equatable {
 
     /// Fort Ord's green hills and oak woodland (BLM, public domain), Weather's own since it had a photograph: stored
     /// as 0, and what anyone sees who has never opened the menu.
-    static let fortOrd = WeatherPlace(name: "Fort Ord hills", file: "weather-ground")
+    static let fortOrd = WeatherPlace(name: "Fort Ord hills", file: "weather-ground", wind: "weather-ground-wind.png")
 
     /// A soybean field in Iroquois County, Illinois, in July, to a far tree line and a farm (Nyttend, public domain).
     /// Flat: its map's distances are its ground seen from 80 m up, about 47 times its own, so weather has ground to
@@ -160,7 +163,7 @@ extension WeatherGround {
     /// one showing them, so only the place on show is ever in memory.
     init(_ place: WeatherPlace) {
         self.init(photo: sharedTexture("\(place.file).heic"), aux: sharedTexture("\(place.file)-aux.png"), top: place.top, horizon: place.horizon,
-                  place: place)
+                  place: place, wind: place.wind)
     }
 
     /// Where the sky's horizon is on a screen of `size`, as a fraction of its height (`WeatherPlace.level`).

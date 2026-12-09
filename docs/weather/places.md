@@ -30,6 +30,10 @@ What Weather's other settings do on a place:
   season it was photographed in.
 - **Face the sunrise at dawn** turns the view east from first light until the Sun is 10° up, as on Fort Ord, and
   draws the same land under it: the Sun rises over the skyline it sets over.
+- **Wind** (unfinished, `docs/weather/wind.md`): gusts cross a place's open ground by its distances. Trees and
+  grass move only where a place has a wind map of its own, as Fort Ord has; Illinois has none yet.
+- **The photographed grey skies** (unfinished, `docs/weather/skies.md`) are the sky's alone, the same over every
+  place.
 - **The light on the land** is not a setting: the whole of a place is lit by the sky's light for the moment, dims
   with distance against a low Sun to silhouettes, and has the clouds' shadows move over it by its distances. The
   photograph's own light stays in it (the shine on Illinois's leaves at midday), so a place wants a photograph taken
@@ -71,6 +75,7 @@ A place's numbers (`WeatherPlace`), with how each is found under Adding a place:
 | `year` | grass | What the open ground does with Follow my local seasons: grass, crop or none. |
 | `deciduous` | no | Whether the trees go bare in winter. |
 | `snowEven` | 0 | How far lying snow is evened out, from shaded by the photograph (hills keep their form) to one white. |
+| `wind` | `weather-ground-wind.png` | Its wind map, for the wind to move its trees and grass by (`docs/weather/wind.md`, unfinished too); nil for none. |
 
 ## The places
 
@@ -126,6 +131,9 @@ deciduous: true, snowEven: 0.93`
   and all, not stubble or bare soil; and the trees have no autumn colour between green and bare.
 - **Mist** lies on the far third of the field under the tree line at dawn (ground fog on a still morning), never
   across the near field.
+- **With the other unfinished looks on** (checked on 2026-12-08 against main with the photographed skies and the
+  wind on it): the grey skies sit over it as over Fort Ord, and the wind's gusts cross the field in soft bands by
+  the plane's distances, with no grain from the map's dither. Nothing in it moves: it has no wind map.
 
 ## Adding a place
 
@@ -272,6 +280,9 @@ comment saying what and where it is and whose photograph. Then the numbers that 
 - **`snowEven`**: 0 for land with form, which the photograph's own shading keeps under snow. Raise it (Illinois
   0.93) where `noon-7-snow` and `hd-7-snow` read as frost on the photograph's texture (leaves, tussocks, stones) and
   not as a snowfield: the higher it is, the more of that texture gives way to drifts.
+
+A wind map (`wind:`) is a bake of its own, `docs/weather/wind.md`; a place without one still shows the wind as gusts
+on its ground.
 
 If a place needs a number the shader has no line for, add a field to `WeatherPlace` whose default is Fort Ord's own
 value, and its line to `changes`: the test then checks the line is there once, and Fort Ord is untouched as long as
@@ -448,6 +459,7 @@ Marked `ponytail:` in the code, with where each stops being good enough:
 - **Illinois**: soft in the nearest quarter at 1:1; out of season it is the standing crop gone tan, not stubble; no
   autumn colour in the tree line; the crop's dates are not looked up.
 - **Water** is marked in the map and drawn as land.
+- **No wind map for Illinois**: the wind's gusts cross the field but its leaves and tree line do not move.
 - **The Place menu sits last in the section called Hills**, which is Fort Ord's word. It wants a name of its own
   when places are unhidden.
 - **Six places to build** by this recipe: Sonoran Desert, Thunder Basin, Olympic coast, Vermilion Cliffs, Flint

@@ -480,6 +480,10 @@ struct AboutPage: View {
                        "https://www.swpc.noaa.gov/products/goes-x-ray-flux")
                 credit("Wind's maps", "NASA's Blue Marble, Black Marble, Landsat and VIIRS via GIBS, and Natural Earth's relief (public domain)",
                        "https://nasa-gibs.github.io/gibs-api-docs/")
+                if WindScene.offers(.satellite) {
+                    credit("Wind's live clouds", "GeoColor imagery from the GOES satellites: NOAA / NESDIS Center for Satellite Applications and Research. We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS)",
+                           "https://nasa-gibs.github.io/gibs-api-docs/")
+                }
             }
             Section("Sky, Earth and Moon") {
                 credit("Stars", "Yale Bright Star Catalogue, 5th edition (public domain)")
