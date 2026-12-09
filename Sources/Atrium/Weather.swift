@@ -10,6 +10,8 @@ import SpriteKit
 @MainActor struct WeatherGround {
     let photo: SKTexture, aux: SKTexture
     let top: CGFloat, horizon: Double
+    /// The place it is, with the numbers the ground is drawn by (WeatherPlaces.swift): Fort Ord's unless given.
+    var place = WeatherPlace.fortOrd
     /// Its wind map, if it has one: the picture in Resources that says which tree, spray or tuft each point of the
     /// land is, for the wind to move it by (`WeatherWind`; docs/weather/wind.md says how one is baked). Without one
     /// the wind shows as gusts crossing the grass alone.
@@ -57,7 +59,7 @@ class WeatherScene: SKScene, BatteryPaced {
             // to April at 42°N).
             Knob(key: "\(prefix).seasons", label: "Follow my local seasons", range: 0...1, standard: 0, section: "Hills", format: .toggle),
             Knob(key: "\(prefix).sunrise", label: "Face the sunrise at dawn", range: 0...1, standard: 1, section: "Hills", format: .toggle),
-        ] + (offers(.wind) ? [WeatherWind.knob(prefix)] : [])
+        ] + (offers(.wind) ? [WeatherWind.knob(prefix)] : []) + WeatherPlace.knobs(prefix)
     }
 
     typealias Conditions = LiveWeather.Conditions
@@ -65,7 +67,10 @@ class WeatherScene: SKScene, BatteryPaced {
     private var report: Conditions     // the latest live weather, or the pinned test state
     private(set) var conditions: Conditions // what's on screen: `report`, or the Settings preview
     let live: Bool
-    private let knobs: [Knob], ground: WeatherGround
+    private let knobs: [Knob]
+    /// The land it stands on: one of its own, given when it was made, or the Place menu's pick (`followsPlace`).
+    private var ground: WeatherGround
+    private let followsPlace: Bool
     private var lastUpdate: TimeInterval?
     private(set) var viewpoint: SkyCamera
     private var sinceTrack = 0.0, baking = false, skyDate = Date.distantPast
@@ -127,16 +132,20 @@ class WeatherScene: SKScene, BatteryPaced {
     private let rainColour = SKUniform(name: "u_rainCol", vectorFloat3: .zero), snowColour = SKUniform(name: "u_snowCol", vectorFloat3: .zero)
     private static let moonTexture = SKTexture(imageNamed: resource("weather-moon.png").path)
 
-    /// Pass `conditions` to pin the scene to one state (snapshots); leave it nil to follow the live weather.
-    init(size: CGSize, conditions: Conditions? = nil, ground: WeatherGround = .fortOrd, settings prefix: String = "weather") {
+    /// Pass `conditions` to pin the scene to one state (snapshots); leave it nil to follow the live weather. Pass a
+    /// `ground` to stand on it whatever Settings say; left nil, it is the Place menu's pick (Fort Ord's, until places
+    /// are offered).
+    init(size: CGSize, conditions: Conditions? = nil, ground: WeatherGround? = nil, settings prefix: String = "weather") {
         report = conditions ?? Self.drawn(LiveWeather.shared.latest ?? Conditions())
         self.conditions = report
         live = conditions == nil
         knobs = Self.settings(prefix)
+        followsPlace = ground == nil
+        let ground = ground ?? WeatherGround(WeatherPlace.chosen(among: knobs))
         self.ground = ground
         cloudSpeed = knobs[1].value
         windKnob = WeatherWind.knob(prefix)
-        viewpoint = SkyCamera(aspect: size.width / size.height, horizon: ground.horizon, facing: 1.5 * .pi)
+        viewpoint = SkyCamera(aspect: size.width / size.height, horizon: ground.horizon(on: size), facing: 1.5 * .pi)
         super.init(size: size)
         east = dawn
         keepGusts()
@@ -184,6 +193,7 @@ class WeatherScene: SKScene, BatteryPaced {
     /// rebuild rolled a new set of clouds. A preview's new time of day is baked within the second by `update`.
     @objc private func redraw() {
         cloudSpeed = knobs[1].value
+        movePlace()
         if let lit { grassSeason.vectorFloat4Value = season(lit.date) }
         if looks != (Self.offers(.rate), Self.offers(.haze)) { return rebuild(wanted, fade: 4) } // a live look switched
         take(wanted)
@@ -435,6 +445,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let dawnMist = still ? smoothstep(-0.1, 0.02, light.sun.z) * (morning ? smoothstep(0.3, 0.1, light.sun.z) : 0) : 0
         let damp: Double = switch conditions.kind { case .fog: 0.7; case .drizzle, .rain: 0.3; default: 0 }
         mist.floatValue = Float(max(dawnMist * 0.8, damp))
+        if ground.place.mist == nil { mist.floatValue = 0 }
         let ahead = max(dot(Sky.Vector(light.sun.x, light.sun.y, 0), viewpoint.forward), 0)
         backlit.floatValue = Float(smoothstep(0.3, 0.02, light.sun.z) * smoothstep(-0.25, -0.1, light.sun.z) * ahead * (1 - overcast))
         let moonNight = smoothstep(0.05, -0.1, light.sun.z)
@@ -457,6 +468,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let latitude = Location.shared.coordinate.latitude, pinned = UserDefaults.standard.double(forKey: "weather.seasonDay")
         guard pinned > 0 || knobs[4].value > 0.5 else { return SIMD4<Float>(1, 1, 1, 0) }
         let day = pinned > 0 ? pinned : Phenology.day(date, latitude: latitude)
+        if ground.place != .fortOrd { return ground.place.season(day: day, latitude: latitude) }
         let greenness = Phenology.greenness(day: day, .whiteOak.moved(latitude: latitude, warmer: 0))
         return SIMD4<Float>(Self.grass(greenness: greenness), Float(1 - greenness))
     }
@@ -1092,7 +1104,8 @@ class WeatherScene: SKScene, BatteryPaced {
         land.zPosition = 5
         let frame = SIMD4<Float>(Float((size.width - width) / 2 / size.width), Float((size.height * top - height) / size.height),
                                  Float(width / size.width), Float(height / size.height))
-        land.shader = SKShader(source: fall == nil ? Self.groundShader : WeatherLive.veiled(Self.groundShader), uniforms: [
+        let source = ground.place.shader(Self.groundShader) // the place's own numbers, then whatever the weather writes in
+        land.shader = SKShader(source: fall == nil ? source : WeatherLive.veiled(source), uniforms: [
             SKUniform(name: "u_aux", texture: ground.aux), SKUniform(name: "u_frame", vectorFloat4: frame),
             skyBefore, skyAfter, skyBlend, cameraUniforms.lens, groundLight, groundHaze, groundColour, groundHazeLit, fog, deck, flashAmount, snowCover, backlit, mist, clock, shadowLife, shadowShade, billow, grassSeason, nightUniform,
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
@@ -1103,7 +1116,9 @@ class WeatherScene: SKScene, BatteryPaced {
 
     /// Lights the photo's colours as linear light, fades them toward grey-blue in dim light, then hazes each point
     /// toward the sky just above the horizon over it, more with distance. Premultiplied, like SpriteKit's textures.
-    private static let groundShader = """
+    /// Fort Ord's ground is drawn from it as it stands, another place's from a copy with its own numbers written in
+    /// over these (`WeatherPlace.changes`): a line named there has to stay as it is here, which a test checks.
+    static let groundShader = """
     vec3 decode(vec3 c) { return c * c * 4.0; }
     vec2 nuv(vec2 p) { return (fract(p) * 256.0 + 0.5) / 257.0; }
 
@@ -1204,6 +1219,21 @@ class WeatherScene: SKScene, BatteryPaced {
         gl_FragColor = vec4(sqrt(1.0 - exp(-land)), 1.0) * photo.a;
     }
     """
+
+    // MARK: - Places
+
+    /// The place it stands on.
+    var place: WeatherPlace { ground.place }
+
+    /// Moves to the place picked in Settings, where the scene stands on the Place menu's pick and not on a ground of
+    /// its own: built again there, crossfading from the place it was.
+    private func movePlace() {
+        let place = WeatherPlace.chosen(among: knobs)
+        guard followsPlace, place != ground.place else { return }
+        ground = WeatherGround(place)
+        viewpoint.horizon = ground.horizon(on: size)
+        rebuild(wanted, fade: 4)
+    }
 
     // MARK: - Wind
 
