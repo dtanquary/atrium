@@ -1,5 +1,5 @@
 # Bakes a Weather ground's wind map (docs/weather/wind.md) from its photo and its aux map:
-#   python3 docs/weather/windmap.py <aux.png> <photo.png> <out.png> [preview.jpg]
+#   python3 docs/weather/windmap.py <aux.png> <photo.png> <out.png> [preview.jpg [TREES,TUFTS[0],TUFTS[1][,TIMES]]]
 # The photo as a PNG with its alpha (sips -s format png weather-ground.heic --out ground.png). Needs numpy, scipy
 # and Pillow; a few seconds for Fort Ord.
 # Out: as wide as the aux map and twice as high, two maps one over the other.
@@ -18,6 +18,10 @@ from scipy import ndimage as ndi
 TREES, TUFTS = 120, (46, 24)
 
 aux_path, photo_path, out = sys.argv[1:4]
+TIMES = 1  # how many times its own the aux map's distances are: a flat place's (bake.py --flat), Illinois's 47
+if len(sys.argv) > 5:  # a place whose distances aren't Fort Ord's: "TREES,TUFTS[0],TUFTS[1]" and its TIMES if it has one
+    TREES, near, whole, *times = (float(v) for v in sys.argv[5].split(","))
+    TUFTS, TIMES = (near, whole), (times or [1])[0]
 rng = np.random.default_rng(7)
 aux = np.asarray(Image.open(aux_path).convert("RGB")).astype(np.float32)
 d8, tree = aux[..., 0], aux[..., 1] / 255
@@ -49,6 +53,8 @@ wood = np.asarray(Image.fromarray(((line / spread > 0.95) * 255).astype(np.uint8
 ds = d8.copy()
 for _ in range(30):
     ds = np.clip(ndi.gaussian_filter(ds, 3.0), d8 - 0.5, d8 + 0.5)
+if TIMES != 1:  # the wind goes by the ground's own distances, TREES and TUFTS with it: a gust is as long on a field as on a hill
+    ds, d8 = (np.log1p((32 ** (d / 255) - 1) / TIMES) / np.log(32) * 255 for d in (ds, d8))
 
 
 def pieces(mask, size, contrast):
@@ -147,6 +153,8 @@ d16 = np.clip(np.round(ds / 255 * 65535), 0, 65535).astype(np.uint32)
 
 # A ring of ground round each crown moves with it, fading out, so its outline can move over the grass.
 far, (iy, ix) = ndi.distance_transform_edt(free == 0, return_indices=True)
+if not count:  # no near tree to ring: the transform has nothing to measure from then, and made a tree of the map's corner
+    far[:] = np.inf
 ring = (far > 0) & (far <= 6)
 who[ring], piece[ring], above[ring] = who[iy[ring], ix[ring]], piece[iy[ring], ix[ring]], above[iy[ring], ix[ring]]
 hold[ring] = hold[iy[ring], ix[ring]]
