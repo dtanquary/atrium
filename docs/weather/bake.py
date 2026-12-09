@@ -173,6 +173,7 @@ def main():
     p.add_argument("--trees", type=float, default=1, help="scales the tree mask's texture threshold (0 no trees, 2 twice as keen)")
     p.add_argument("--trees-above", type=float, help="a source row: the trees are whatever stands above it, and nothing below it (a far tree line is too fine for its texture to be found, and a crop's leaves have a tree's)")
     p.add_argument("--water", help="water as polygons 'x,y x,y x,y / x,y …', or 'rows:y0,y1' for a full-width band")
+    p.add_argument("--balance", help="'r,g,b': what the photo's values are multiplied by, to take a colour cast out of the land (the warm light of a low Sun: 0.9,1,1.18). The scene lights the land itself, by the sky it draws")
     p.add_argument("--sharpen", help="'radius,amount': an unsharp mask on the photo as shipped, for a soft one (2,0.7: a radius in its px, and how much)")
     p.add_argument("--width", type=int, default=4096, help="the shipped photo's width in px (its map is half as wide)")
     p.add_argument("--quality", type=int, default=80, help="the HEIC's quality")
@@ -199,6 +200,8 @@ def main():
     PH, AH = round(PW * crop.height / crop.width), round(AW * crop.height / crop.width)
     photo = crop.resize((PW, PH), Image.LANCZOS)
     rgb = np.asarray(photo, np.float32) / 255
+    if o.balance:
+        rgb = np.clip(rgb * np.array([float(v) for v in o.balance.split(",")], np.float32), 0, 1)
     lum = rgb @ np.array([0.3, 0.59, 0.11], np.float32)
     row = lambda y: (y - y0) / (y1 - y0)   # a source row as a fraction down the crop
     def box(spec):   # a box of the source as slices of the photo

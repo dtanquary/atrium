@@ -82,8 +82,15 @@ struct WeatherPlace: Sendable, Equatable {
     static let vermilion = WeatherPlace(name: "Vermilion Cliffs", file: "weather-ground-vermilion", top: 0.68, level: 0.412, brightness: 1.46,
                                         mist: nil, year: .none, snowBare: 0.32)
 
+    /// The Flint Hills, Kansas, in July: tallgrass prairie in flower, shrubs along a draw, and low grass hills to a
+    /// ridge about 3 km off (Greg Kramos, U.S. Fish and Wildlife Service, public domain). Photographed in the warm
+    /// light of a low Sun, which the bake takes out (`--balance`): the scene lights the grass itself. Deep snow
+    /// leaves the dark between the stems bare, so the grass and the shrubs stand out of it.
+    static let flint = WeatherPlace(name: "Flint Hills", file: "weather-ground-flint", top: 0.40, level: 0.151, brightness: 1.12,
+                                    mist: (0.52, 0.07), green: (rg: 0.81, bg: 0.20), year: .grass, snowEven: 0.3, snowBare: 0.25)
+
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois, vermilion]
+    static let all = [fortOrd, illinois, vermilion, flint]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
