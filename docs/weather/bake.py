@@ -163,6 +163,8 @@ def main():
     p.add_argument("--roll", type=float, default=0, help="degrees to turn the source anticlockwise first, to level a horizon that drops to the right; the other coordinates are then the turned picture's")
     p.add_argument("--flat", type=float, help="for flat ground or sea, with --horizon-row: the height in metres the scene's camera would see it from. Its distances are then a plane's meeting the horizon row, all of it under that row is land, and what stands over the row is as far as --far")
     p.add_argument("--standing", type=float, default=0, help="with --flat: what the model reads as nearer than this fraction of the plane's distance stands up from the ground and takes the model's distance (a butte, a sea stack: 0.5; default 0, nothing does)")
+    p.add_argument("--downhill", action="store_true", help="with --flat and --standing: down each column of the map, no land is further than the land above it, and from the top of what stands the distance comes down to the ground without a corner. A butte's slope runs down to the plain in front of it; the plane's distances alone put the plain at the horizon behind the butte's foot, which drew a band of haze across the slope")
+    p.add_argument("--backdrop", help="'tol[,gain]': for far land seen through a lot of air with near things standing against it (saguaros before blue mountains): land within tol (about 0.16) of the far skyline's own colour, and joined to it, is as far as --far, and what stands against it takes the distance of its own middle, and none further than what it stands on. The model blurs the two together, which drew a halo round each saguaro in haze and fog. With gain, the backdrop's values in the photo are multiplied by it: a far range is pale with the photograph's own haze, which the scene adds again")
     p.add_argument("--sky", type=float, default=0.006, help="inverse depth (0..1 over the picture) under which a pixel is coarsely sky")
     p.add_argument("--sky-bright", type=float, help="also require sky to be at least this bright (0..1): holds pale far ridges the depth loses")
     p.add_argument("--sky-key", type=float, help="for a plain sky, clear or overcast: the coarse sky is instead whatever is within this (about 0.06) of the sky's own colour at that height, followed down from the top row, and joined to the top. Finds a far tree line and pale roofs, which the model reads as sky; clouds in the sky would be kept as land")
@@ -272,6 +274,26 @@ def main():
             meds = np.maximum.accumulate(np.array(meds)[::-1])[::-1]   # further as the inverse depth falls
             model = np.exp(np.interp(inv, mids, meds))
             km = np.where(below > 0.5, plane + (model - plane) * smoothstep(1.5 * o.standing, o.standing, model / plane), np.minimum(model, o.far))
+            if o.downhill:
+                km = np.where(land, np.minimum.accumulate(np.where(land, km, np.inf), axis=0), km)
+                # And from the top of what stands in a column, the distance comes down to the ground as a string
+                # pulled tight under it would (the lower convex hull of log distance): the model reads a butte as one
+                # distance from its top to where the plane's own comes nearer, then falling fast, and that corner
+                # showed in fog and against a low Sun as a second hill in front of the butte. Each column's string
+                # hangs from its own top, so what it changes is blurred sideways: a cliff's end drew a seam down the slope.
+                # ponytail: one string a column, from the highest thing standing in it. Good while nothing that stands
+                # is seen in front of something else that stands; a tree before a butte wants a string for each.
+                stands, loose = land & (km < o.standing * plane), km.copy()
+                for x in np.flatnonzero(stands.any(axis=0)):
+                    ys = np.flatnonzero(land[:, x])
+                    ys = ys[ys >= np.argmax(stands[:, x])]
+                    hull = []
+                    for q in zip(ys, np.log(km[ys, x])):
+                        while len(hull) > 1 and (hull[-1][1] - hull[-2][1]) * (q[0] - hull[-2][0]) >= (q[1] - hull[-2][1]) * (hull[-1][0] - hull[-2][0]):
+                            hull.pop()
+                        hull.append(q)
+                    km[ys, x] = np.exp(np.interp(ys, *zip(*hull)))
+                km = loose * np.exp(ndi.gaussian_filter1d(np.log(km / loose), 12, axis=1))
     else:
         near = np.percentile(inv[land], 99)
         edge = land & ~ndi.binary_erosion(land, iterations=6)
@@ -279,6 +301,28 @@ def main():
         k = (near - far) / (1 / (o.near + BACK) - 1 / (o.far + BACK))
         s = far - k / (o.far + BACK)
         km = np.maximum(k / np.maximum(inv - s, k / 40) - BACK, 0)
+    if o.backdrop:
+        # ponytail: a colour key. Good while the far land is one family of colour (blue with air) that nothing
+        # standing in front of it shares; rock of many colours wants a mask drawn by hand.
+        tol, gain = [float(v) for v in (o.backdrop.split(",") + ["1"])[:2]]
+        under = np.clip((skyline * PH).astype(int) + 8, 0, PH - 1)   # a little under the skyline, column by column
+        tone = np.median(colour[under, np.arange(PW)], axis=0)
+        labels, _ = ndi.label((np.abs(ndi.gaussian_filter(colour, (1, 1, 0)) - tone).max(axis=2) < tol) & (alpha > 0.5))
+        keep = np.unique(labels[under, np.arange(PW)])
+        backdrop = np.isin(labels, keep[keep > 0])
+        assert backdrop.any(), "--backdrop: no land of the far skyline's colour within that tolerance"
+        cover = resize(backdrop.astype(np.float32), (AW, AH), Image.BOX)   # how much of each of the map's pixels it is
+        back = cover > 0.5
+        # What borders the backdrop takes the nearest distance within 4 px of the map, its own middle's, and is no
+        # further than what it stands on (a thin saguaro the model never saw). A pixel part backdrop is that part far.
+        rim = ndi.binary_dilation(back, iterations=4) & land
+        front = np.where(rim, ndi.minimum_filter(np.where(back, np.inf, km), size=9), km)
+        front = np.where(np.isfinite(front), front, o.far)
+        for y in range(AH - 2, -1, -1):
+            front[y] = np.where(rim[y] & ~back[y + 1], np.minimum(front[y], front[y + 1]), front[y])
+        km = np.exp(np.log(front + BACK) * (1 - cover) + np.log(o.far + BACK) * cover) - BACK
+        colour = colour * (1 + (gain - 1) * ndi.gaussian_filter(backdrop.astype(np.float32), 1)[..., None])
+        print(f"  the backdrop: {cover[land].mean():.1%} of the land, the colour " + " ".join(f"{v:.2f}" for v in tone))
     red = fill(np.clip(np.log1p(3.1 * km) / np.log(32), 0, 1))
 
     # Trees: a leaf's fine texture, darker than the ground round it.

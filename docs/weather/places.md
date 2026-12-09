@@ -137,6 +137,21 @@ deciduous: true, snowEven: 0.93`
   it has no wind map. Rain by its rate veils a flat field more evenly than hills: in heavy rain the far half and the
   tree line are gone into one pale wall, with the near field under it.
 
+### 2. Sonoran Desert
+
+Saguaros and creosote scrub in Sonoran Desert National Monument, Arizona, to a range of blue mountains, one saguaro
+standing half the sky high. Its bake, its numbers, its licence and what is left are in
+[places-sonoran.md](places-sonoran.md) (merged 2026-12-09). It brought `--backdrop` to `bake.py`, which keys a far
+range by its own colour so that what stands against it keeps its own distance.
+
+### 3. Thunder Basin
+
+A flat-topped butte on the shortgrass prairie of Thunder Basin National Grassland, Wyoming, with a dead-flat horizon
+either side: [places-thunder-basin.md](places-thunder-basin.md) (merged 2026-12-09).
+
+A place's number is its place in `WeatherPlace.all`, and is stored as `weather.place`: places are only ever added at
+the end of that list.
+
 ## Adding a place
 
 Everything from the original photograph to a place Dave can pick. The tools are `bake.py` and `depth.swift` beside
