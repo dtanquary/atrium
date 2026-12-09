@@ -56,9 +56,10 @@ What Weather's other settings do on a place:
   larger, and on flat land the Sun has to set on the land's edge on every screen.
 - **The map** (`<file>-aux.png`, half the photograph's width) is as Fort Ord's: red the log of the distance,
   `log(1 + 3.1 km) / log(32)`, which fog, haze, rain's veil, mist and the clouds' shadows are placed by; green the
-  trees, which the seasons and the snow treat apart from open ground; blue water, which nothing reads yet. Dave
-  judged the first try at water not to work, so it is only marked: a place with water bakes it into blue
-  (`bake.py --water`) and draws it as land until the scene has something to do with it.
+  trees, which the seasons and the snow treat apart from open ground; blue water. Dave
+  judged the first try at water not to work, so it is drawn as the land is, a still picture of itself: a place with
+  water bakes it into blue (`bake.py --water`), and the one thing that reads it is a place with `openWater` (the
+  Olympic coast), whose copy of the ground's shader keeps snow off it.
 - **A deciduous place's trees have a clock of their own** with no uniform to carry it: `u_grass.a`, how far the open
   ground is from green, is halved and has how bare the trees are added above it in hundredths, and only that place's
   copy of the shader reads the two apart.
@@ -160,6 +161,18 @@ that is not public domain, credited as the licence asks.
 
 Tallgrass prairie in flower in the Flint Hills of Kansas, to low grass hills under three fifths of sky:
 [places-flint.md](places-flint.md) (merged 2026-12-09). It has a wind map, so its near grass trembles in a wind.
+
+### 6. Midewin prairie
+
+Goldenrod and big bluestem in flower on Midewin National Tallgrass Prairie, Illinois, in September, to a far line of
+woods: [places-midewin.md](places-midewin.md) (merged 2026-12-09). Its flowers needed a limit on what the seasons
+regrade as grass (`grassBlue`), or their white heads went blue in autumn.
+
+### 7. Olympic coast
+
+A grey sand beach and its driftwood under a bluff of wind-shaped spruce at Kalaloch, Washington, with the sea and far
+headlands at its left: [places-olympic.md](places-olympic.md) (merged 2026-12-09). The first place with a sea, which
+is drawn as the land is, a still picture of water that snow does not lie on (`openWater`).
 
 Illinois's wind map came the same day: [places-illinois.md](places-illinois.md).
 
@@ -282,8 +295,8 @@ take snow as dark crowns with white on top, and go bare in winter if the place s
 behave so: woods and scrub yes, a crop or tussocks no. A desert's saguaros and creosote are best left unmarked
 (`--trees 0`) unless the snow look says otherwise.
 
-**Water** (blue): `--water` with polygons, or `rows:y0,y1` for a band across the width. Nothing reads it yet; mark
-it so the place is ready when something does.
+**Water** (blue): `--water` with polygons, or `rows:y0,y1` for a band across the width. Set `openWater` on the
+place's entry if it is a sea or a river that does not freeze, so that snow does not lie on it; nothing else reads it.
 
 **The photograph itself**: `--sharpen 2,0.7` for a soft original, judged at 1:1 on a render, not on the check
 picture; `--quality` (80) and `--width` (4096) if the two files come to more than 2 MB, which the bake says.
@@ -546,7 +559,8 @@ Marked `ponytail:` in the code, with where each stops being good enough:
 - **Illinois's wind map is a tremble**, not soybeans turning their pale backs over in a wind, and its tree line is left still ([places-illinois.md](places-illinois.md)).
 - **The Place menu sits last in the section called Hills**, which is Fort Ord's word. It wants a name of its own
   when places are unhidden.
-- **Six places to build** by this recipe: Sonoran Desert, Thunder Basin, Olympic coast, Vermilion Cliffs, Flint
-  Hills, Midewin prairie.
+- **The six places built by this recipe are in** (2026-12-09: The places, 2 to 7), each with what is left in its own
+  write-up. Of Dave's eight, Denali's valley alone is not in the menu: his choice between a stand-in and the held
+  photograph.
 - **Under snow at night the far land is a browner, paler band** than the land in front of it. Fort Ord's far ridges
   do the same, so it is the scene's and not a place's; it shows more where a place's far land is one patch.
