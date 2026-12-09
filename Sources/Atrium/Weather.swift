@@ -168,10 +168,11 @@ class WeatherScene: SKScene, BatteryPaced {
     }
 
     /// The weather to show: the live weather or the kind it's locked to, and with the wind offered, in the wind
-    /// Settings hold if they hold one (`WeatherWind.held`), which the clouds' drift and the rain's lean follow too.
+    /// Settings hold if they hold one (`WeatherWind.held`), which the clouds' drift and the rain's lean follow too;
+    /// then with any numbers pinned for a picture (`pinned`).
     private var wanted: Conditions {
-        guard live, Self.offers(.wind) else { return asked }
-        return WeatherWind.held(asked, pick: Int(windKnob.value), pin: UserDefaults.standard.object(forKey: WeatherWind.pin) as? Double)
+        guard live, Self.offers(.wind) else { return Self.pinned(asked) }
+        return Self.pinned(WeatherWind.held(asked, pick: Int(windKnob.value), pin: UserDefaults.standard.object(forKey: WeatherWind.pin) as? Double))
     }
 
     /// The live weather, or the kind it's locked to in Settings.
@@ -194,19 +195,22 @@ class WeatherScene: SKScene, BatteryPaced {
         cloudSpeed = knobs[1].value
         movePlace()
         if let lit { grassSeason.vectorFloat4Value = season(lit.date) }
+        if looks != (Self.offers(.rate), Self.offers(.haze)) { return rebuild(wanted, fade: 4) } // a live look switched
         take(wanted)
     }
 
     /// Takes `next` as the weather to show (the tests' way in, too).
     func take(_ next: Conditions) {
         guard next != conditions else { return }
-        let another = next.kind != conditions.kind || next.intensity != conditions.intensity || (next.code == 95) != (conditions.code == 95)
+        // Rain and snow drawn by their rate ease to another strength (`settle`), with nothing built again.
+        let another = next.kind != conditions.kind || (next.intensity != conditions.intensity && !looks.rate) || (next.code == 95) != (conditions.code == 95)
         if another { return rebuild(next, fade: 4) }
         conditions = next
         photoSky?.cover = skyLook?.cover ?? 1
         settleClouds()
         lean()
         if let lit { light(by: lit) } // how even the light is goes by the cloud
+        if let lit, !baking, abs(air.sky - lit.haze) > 0.005 { bakeSky(fade: true) } // the sky pales in step with the ground
     }
 
     /// Builds the scene again for `next`, crossfading from how it looked over `fade` seconds.
@@ -260,7 +264,7 @@ class WeatherScene: SKScene, BatteryPaced {
 
     private static func drawn(_ c: Conditions) -> Conditions {
         Conditions(code: c.code, cloudCover: c.cloudCover, wind: c.wind, windFrom: c.windFrom, highCloud: c.highCloud,
-                   snowDepth: c.snowDepth, visibility: c.visibility)
+                   snowDepth: c.snowDepth, visibility: c.visibility).keeping(c)
     }
 
     // MARK: - Building the scene
@@ -269,6 +273,9 @@ class WeatherScene: SKScene, BatteryPaced {
     private func build() {
         let calm = [.clear, .partlyCloudy, .overcast, .fog].contains(conditions.kind)
         (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
+        looks = (Self.offers(.rate), Self.offers(.haze))
+        haze = air.haze
+        if looks.haze { groundHaze.floatValue = Float(haze) }
         removeAllChildren()
         removeAction(forKey: "lightning")
         wearSky()
@@ -316,13 +323,15 @@ class WeatherScene: SKScene, BatteryPaced {
             SKUniform(name: "u_noise", texture: CloudNoise.texture), cloudLayer, cloudDrift, cirrusShift, cloudSun, cloudAmbient, cirrus, cirrusSun, fog, deck, flashAmount, flashPlace, nightUniform, WallpaperTime.now,
         ])
         if let photoSky { sky.shader = photoSky.shader(bottom: Double(bottom), uniforms: sky.shader?.uniforms ?? []) }
-        fog.floatValue = conditions.fog
+        // Rain and snow by their rate: whichever sky this is, its thick veil is the deck's grey (`WeatherLive.veiled`).
+        if fall != nil, let worn = sky.shader, let source = worn.source { sky.shader = SKShader(source: WeatherLive.veiled(source), uniforms: worn.uniforms) }
+        fog.floatValue = veil
         let clouds = conditions.clouds
         cloudLayer.vectorFloat4Value = SIMD4<Float>(clouds.cover, clouds.base, clouds.thickness, clouds.deck)
         cirrus.floatValue = clouds.cirrus
         snowCover.floatValue = Float(conditions.snowCover)
         addChild(sky)
-        show(SkyLight.bake(camera: viewpoint, date: now, latitude: here.latitude, longitude: here.longitude), fade: false)
+        show(SkyLight.bake(camera: viewpoint, date: now, latitude: here.latitude, longitude: here.longitude, haze: air.sky), fade: false)
         track()
     }
 
@@ -330,8 +339,9 @@ class WeatherScene: SKScene, BatteryPaced {
     private func bakeSky(fade: Bool) {
         baking = true
         let (camera, date, here) = (viewpoint, now, Location.shared.coordinate)
+        let more = air.sky
         Task.detached(priority: .utility) {
-            let light = SkyLight.bake(camera: camera, date: date, latitude: here.latitude, longitude: here.longitude)
+            let light = SkyLight.bake(camera: camera, date: date, latitude: here.latitude, longitude: here.longitude, haze: more)
             await MainActor.run { [weak self] in
                 self?.show(light, fade: fade)
                 self?.baking = false
@@ -355,6 +365,11 @@ class WeatherScene: SKScene, BatteryPaced {
         let dark = smoothstep(-0.07, -0.25, light.sun.z)
         starsUniform.floatValue = Float(dark * (1 - 0.6 * moonUp) * visible)
         sunDisc.vectorFloat3Value = light.sun.z > -0.02 ? SIMD3<Float>(light.sunColour) : .zero
+        // Haze dims the Sun's disc and the stars as it pales the sky they stand in (`SkyLight.bake`).
+        if light.haze > 0 {
+            sunDisc.vectorFloat3Value *= Float(WeatherLive.through(light.haze, up: light.sun.z))
+            starsUniform.floatValue *= Float(WeatherLive.through(light.haze, up: 0.4))
+        }
         // What comes through a deck is a low Sun's light mixed with the whole sky's and scattered many times, so most
         // of its colour has gone: left as it reaches the cloud, an overcast sunrise was rust-brown and a sunset maroon.
         let clouds = conditions.clouds
@@ -436,6 +451,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let moonNight = smoothstep(0.05, -0.1, light.sun.z)
         nightUniform.floatValue = Float(smoothstep(-0.05, -0.2, light.sun.z) * 0.6)
         moonColour.vectorFloat3Value = SIMD3<Float>(Atmosphere.shared.sunlight(viewpoint.height, light.moon.z) * (0.5 + 1.5 * moonNight))
+        if light.haze > 0 { moonColour.vectorFloat3Value *= Float(WeatherLive.through(light.haze, up: light.moon.z)) }
     }
 
     /// How much the land's light is multiplied by as the eye adapts to it: compressed by its brightness (`^−0.38`),
@@ -918,7 +934,7 @@ class WeatherScene: SKScene, BatteryPaced {
             cloud.node.zPosition = 1 + CGFloat(1 - cloud.away / 45) // nearer in front, all behind the hills
             let frame = cloud.node.frame
             attribute("a_screen", of: cloud.node, to: [Float(frame.minX / w), Float(frame.minY / h), Float(frame.width / w), Float(frame.height / h)])
-            attribute("a_far", of: cloud.node, to: Float(1 - exp(-cloud.away / 45)))
+            attribute("a_far", of: cloud.node, to: Float(1 - exp(-cloud.away / 45 - cloud.away * (haze - 0.05) * 0.3))) // sooner in haze
             let dir = normalize(viewpoint.right * cloud.across + viewpoint.forward * cloud.away + Sky.Vector(0, 0, cloud.base + 0.6 - viewpoint.height))
             attribute("a_back", of: cloud.node, to: Float(smoothstep(0.8, 0.97, dot(dir, sunNow))))
             // A low Sun lights a cloud from one side: where it is on the cloud's own picture (right and up of the line
@@ -1088,7 +1104,8 @@ class WeatherScene: SKScene, BatteryPaced {
         land.zPosition = 5
         let frame = SIMD4<Float>(Float((size.width - width) / 2 / size.width), Float((size.height * top - height) / size.height),
                                  Float(width / size.width), Float(height / size.height))
-        land.shader = SKShader(source: ground.place.shader(Self.groundShader), uniforms: [
+        let source = ground.place.shader(Self.groundShader) // the place's own numbers, then whatever the weather writes in
+        land.shader = SKShader(source: fall == nil ? source : WeatherLive.veiled(source), uniforms: [
             SKUniform(name: "u_aux", texture: ground.aux), SKUniform(name: "u_frame", vectorFloat4: frame),
             skyBefore, skyAfter, skyBlend, cameraUniforms.lens, groundLight, groundHaze, groundColour, groundHazeLit, fog, deck, flashAmount, snowCover, backlit, mist, clock, shadowLife, shadowShade, billow, grassSeason, nightUniform,
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
@@ -1270,11 +1287,18 @@ class WeatherScene: SKScene, BatteryPaced {
         let sheet = SKSpriteNode(color: .black, size: size)
         sheet.anchorPoint = .zero
         sheet.zPosition = 8
-        sheet.shader = SKShader(source: shaderCommon + Self.precipitationShader, uniforms: [
+        // By their rate (`WeatherLive`), rain and snow each have a shader of their own.
+        let rated: (source: String, uniforms: [SKUniform])? = !looks.rate ? nil
+            : amount.snow > 0 ? (WeatherLive.snowShader, [flakes]) : (WeatherLive.rainShader, [rainStreaks, rainLook, rainSheets])
+        sheet.shader = SKShader(source: shaderCommon + (rated?.source ?? Self.precipitationShader), uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]), clock, precipitation, rainColour, snowColour,
             flashAmount,
-        ])
+        ] + (rated?.uniforms ?? []))
         addChild(sheet)
+        if let fall {
+            falling = fall
+            settle(0)
+        }
     }
 
     /// How far rain and snow lean with the wind: rain slants at atan(wind / fall speed), about 7 m/s for raindrops,
@@ -1434,11 +1458,12 @@ class WeatherScene: SKScene, BatteryPaced {
         } else if starsUniform.floatValue > 0 { turnStars() }
         // A report's numbers ease in over a minute or so: fog by the visibility, cirrus, the snow lying.
         let ease = Float(1 - exp(-Double(dt) / 20))
-        for (uniform, target) in [(fog, conditions.fog), (cirrus, conditions.clouds.cirrus), (snowCover, Float(conditions.snowCover))]
+        for (uniform, target) in [(fog, veil), (cirrus, conditions.clouds.cirrus), (snowCover, Float(conditions.snowCover))]
         where abs(target - uniform.floatValue) > 1e-4 {
             uniform.floatValue += (target - uniform.floatValue) * ease
         }
         clock.floatValue = (clock.floatValue + Float(dt)).truncatingRemainder(dividingBy: 3600)
+        settle(Double(dt))
         // The deck drifts with the wind; its noise repeats every 200 km. Cirrus, higher up, drifts twice as fast.
         // Each drift is added to the point the shader samples, so it runs against the wind for the cloud to travel
         // with it: added along the wind, a grey sky crossed the screen against its own rain and the cumulus.
@@ -1460,6 +1485,124 @@ class WeatherScene: SKScene, BatteryPaced {
             bolt?.alpha = CGFloat(min(brightness * 1.5, 1))
             if currentTime - start > 0.8 { bolt?.removeFromParent(); flash = nil; flashAmount.floatValue = 0 }
         }
+    }
+
+    // MARK: - Live: rain and snow by their rate, haze by the visibility (WeatherLive.swift, docs/weather/live.md)
+
+    /// Which of the looks drawn from the live report's numbers this scene was built with (`Unfinished.rate` and
+    /// `.haze`), read as it's built so that no frame reads a default; `redraw` builds it again when one is switched.
+    private var looks = (rate: false, haze: false)
+    /// What is falling as it's drawn just now: mm of rain or cm of snow an hour, the air's °C, and the wind and its
+    /// gusts across the view in km/h (+ to the right). Each eases toward the report's over about a minute, so a new
+    /// report changes the rain without a jump and without building the scene again.
+    private var falling = SIMD4<Double>.zero
+    /// How far the snow has fallen and drifted and the rain's sheets have crossed, added up frame by frame so that a
+    /// change of speed or of wind moves nothing at once.
+    private var fallen = SIMD3<Double>.zero
+    /// The ground's haze per km as it's drawn just now, easing toward the report's; 0.05 is clear air.
+    private var haze = 0.05
+    private let rainStreaks = SKUniform(name: "u_rate", vectorFloat4: .zero), rainLook = SKUniform(name: "u_fall", vectorFloat4: .zero)
+    private let rainSheets = SKUniform(name: "u_sheet", vectorFloat4: .zero), flakes = SKUniform(name: "u_flake", vectorFloat4: .zero)
+
+    /// `c` with any numbers pinned for a picture, or to show a look without waiting for the weather, in place of its
+    /// own: `weather.rate` (mm of rain an hour, or cm of snow), `weather.temperature` (°C) and `weather.visibility`
+    /// (km). Only tests, snapshots and `defaults write` set them, and they count only while a live look is offered.
+    private static func pinned(_ c: Conditions) -> Conditions {
+        guard offers(.rate) || offers(.haze) else { return c }
+        func pin(_ name: String) -> Double? { UserDefaults.standard.object(forKey: "weather." + name) as? Double }
+        var c = c
+        if let rate = pin("rate") { (c.rain, c.showers, c.snowfall, c.precipitationTotal) = (rate / 4, 0, rate / 4, rate / 4) }
+        if let air = pin("temperature") { c.temperature = air }
+        if let km = pin("visibility") { c.visibility = km * 1000 }
+        return c
+    }
+
+    /// How thick the fog is drawn (`u_fog`): the weather's own, or with the live looks rain's veil by its rate, and
+    /// under a sky that is neither raining nor fogged, mist by the visibility.
+    private var veil: Float {
+        if looks.rate, let rate = conditions.rate {
+            if conditions.kind == .snow { return Float(WeatherLive.snowVeil(rate.falling)) }
+            // A storm keeps the thin veil it had, whatever its rate: a thick one covers the bright band under its base.
+            return conditions.kind == .storm ? conditions.fog : Float(WeatherLive.rainVeil(rate.falling))
+        }
+        if looks.haze, conditions.dry { return Float(WeatherLive.air(visibility: conditions.visibility).mist) }
+        return conditions.fog
+    }
+
+    /// The haze to draw: the ground's per km, and how much more than clear air's the sky pales by. Clear air unless
+    /// haze goes by the visibility and nothing is falling or fogged: in rain, snow and fog the reported visibility
+    /// is their own doing, and they draw it themselves.
+    private var air: (haze: Double, sky: Double) {
+        guard looks.haze, conditions.dry else { return (0.05, 0) }
+        let air = WeatherLive.air(visibility: conditions.visibility)
+        return (air.haze, air.sky)
+    }
+
+    /// What `falling` eases toward, or nil where nothing falls or rain and snow aren't drawn by their rate.
+    private var fall: SIMD4<Double>? {
+        guard looks.rate, let rate = conditions.rate else { return nil }
+        let across = simd_dot(conditions.windToward, SIMD2(viewpoint.right.x, viewpoint.right.y))
+        return [rate.falling, rate.air, across * conditions.wind, across * max(conditions.gusts, conditions.wind)]
+    }
+
+    /// Steps what the live looks draw by `dt` seconds: the haze, the rate of the rain or snow and the wind in it
+    /// ease toward the report's, the wind swings up to its gusts and back, and the rain's or snow's shader is told.
+    private func settle(_ dt: Double) {
+        let ease = 1 - exp(-dt / 20)
+        if looks.haze, abs(air.haze - haze) > 1e-6 {
+            haze += (air.haze - haze) * ease
+            groundHaze.floatValue = Float(haze)
+        }
+        guard let fall else { return }
+        falling += (fall - falling) * ease
+        // ponytail: one swing of the wind for the whole sheet, by the clock. Good until the wind on the land is shown
+        // with it (`Unfinished.wind`): then the rain should lean as that wind's gusts reach the viewer, from its field.
+        let blowing = (falling[2] + (falling[3] - falling[2]) * WeatherLive.gust(Double(clock.floatValue))) / 3.6 // m/s across
+        if conditions.kind == .snow {
+            let look = WeatherLive.snow(falling[0], air: falling[1])
+            fallen.x = (fallen.x + dt * look.speed).truncatingRemainder(dividingBy: 3600)
+            fallen.y = (fallen.y + dt * blowing * 0.36).truncatingRemainder(dividingBy: 3600)
+            flakes.vectorFloat4Value = [Float(look.size), Float(fallen.x), Float(fallen.y), Float(look.amount)]
+        } else {
+            // Rain leans by the wind over its fall speed, about 8.5 m/s for the big drops of the nearest layer.
+            let look = WeatherLive.rain(falling[0]), lean = min(max(blowing / 8.5, -1.2), 1.2)
+            fallen.z += dt * lean * 0.45
+            fallen.z -= 50 * (fallen.z / 50).rounded(.down) // where the sheets' noise repeats
+            rainStreaks.vectorFloat4Value = SIMD4<Float>(look.lowHalf.lowHalf)
+            rainLook.vectorFloat4Value = SIMD4<Float>(look.lowHalf.highHalf)
+            rainSheets.vectorFloat4Value = [Float(look[8]), Float(min(WeatherLive.rainExtinction(falling[0]) * 0.05, 0.1)), Float(fallen.z), Float(lean)]
+        }
+    }
+}
+
+private extension WeatherScene.Conditions {
+    /// Whether nothing is falling and there's no fog: the weather whose haze goes by the reported visibility.
+    var dry: Bool { [.clear, .partlyCloudy, .overcast].contains(kind) }
+
+    /// What is falling, for rain and snow drawn by their rate: mm of rain or cm of snow an hour, and the air's °C;
+    /// nil in dry weather. The rate is the report's for its last 15 minutes, or where it has none (a kind picked in
+    /// Settings, or a code that speaks for the hour before) a standard for the code's light, moderate or heavy. Snow
+    /// doesn't fall in air warmer than 3 °C, so a report that says so has no temperature (Settings' Snow) and gets −2.
+    var rate: (falling: Double, air: Double)? {
+        let step = intensity < 0.5 ? 0 : intensity < 0.8 ? 1 : 2, wet = max(rain + showers, precipitationTotal) * 4
+        switch kind {
+        case .drizzle: return (wet > 0 ? wet : [0.15, 0.3, 0.6][step], temperature)
+        case .rain: return (wet > 0 ? wet : [1.2, 4, 12][step], temperature)
+        case .storm: return (wet > 0 ? wet : code == 95 ? 6 : 15, temperature)
+        case .snow: return (snowfall > 0 ? snowfall * 4 : [0.3, 1.2, 3][step], temperature > 3 ? -2 : temperature)
+        default: return nil
+        }
+    }
+
+    /// This report with the numbers of `c` that rain and snow drawn by their rate need besides: what is falling, and
+    /// the gusts in it. Nothing where they aren't, or in dry weather, so a report that differs only in those is
+    /// still no change at all.
+    func keeping(_ c: Self) -> Self {
+        guard WeatherScene.offers(.rate), rate != nil else { return self }
+        var kept = self
+        (kept.rain, kept.showers, kept.snowfall, kept.precipitationTotal, kept.gusts) = (c.rain, c.showers, c.snowfall, c.precipitationTotal, c.gusts)
+        if kind == .snow { kept.temperature = c.temperature }
+        return kept
     }
 }
 

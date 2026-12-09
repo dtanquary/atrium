@@ -131,9 +131,11 @@ deciduous: true, snowEven: 0.93`
   and all, not stubble or bare soil; and the trees have no autumn colour between green and bare.
 - **Mist** lies on the far third of the field under the tree line at dawn (ground fog on a still morning), never
   across the near field.
-- **With the other unfinished looks on** (checked on 2026-12-08 against main with the photographed skies and the
-  wind on it): the grey skies sit over it as over Fort Ord, and the wind's gusts cross the field in soft bands by
-  the plane's distances, with no grain from the map's dither. Nothing in it moves: it has no wind map.
+- **With the other unfinished looks on** (checked on 2026-12-08 against main with the photographed skies, the wind,
+  and rain, snow and haze by the report on it): the grey skies sit over it as over Fort Ord, and the wind's gusts
+  cross the field in soft bands by the plane's distances, with no grain from the map's dither. Nothing in it moves:
+  it has no wind map. Rain by its rate veils a flat field more evenly than hills: in heavy rain the far half and the
+  tree line are gone into one pale wall, with the near field under it.
 
 ## Adding a place
 
