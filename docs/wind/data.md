@@ -47,6 +47,16 @@ The render test at 2x, 1512 × 982, a debug build (which the GPU's time doesn't 
 | Cloud level | 1.11 ms | 0.41 ms |
 | Jet stream | 1.50 ms | 0.45 ms |
 
+Half the continent, the same night's forecast (2026-12-09 04:15 UTC), Brush strokes and then Comets, which is how Dave runs it:
+
+| | GPU a frame | Comets |
+| --- | --- | --- |
+| Surface | 1.08 ms | 1.33 ms |
+| Cloud level | 1.14 ms | 1.41 ms |
+| Jet stream | 1.33 ms | 1.51 ms |
+
+CPU 0.41 to 0.50 ms throughout. Before the finer grid, half the continent's made-up breeze drew in 1.12 ms (1.43 as Comets): the grid changed what is in a 93 × 61 texture, not the work of a frame.
+
 The shader is the same one with the same reads. A pixel's walk upstream stops early where the air is slow (docs/wind.md, Performance), and under the jet stream no air is slow, so every pixel walks its full 64 steps: the cost of a gale at the surface, which is what the 2 ms budget was measured against. Nothing is added while the menu is at Surface or not offered.
 
 ## Isobars
@@ -90,6 +100,22 @@ WIND_FETCH=<a folder> WIND_FETCH_LOOKS=1 WIND_FETCH_ZOOM=1 ./test.sh --filter wi
 ```
 
 In the app, with `defaults write com.dtanquary.atrium unfinished -bool true` and a relaunch: Settings → Wind → Height, and Isobars under it; the four palettes are at the end of Colors. The cached forecast has neither the wind higher up nor the pressure, so the first poll, two seconds after Wind is on the desktop, finds it stale and fetches: a region's lands in a second or two, half the continent's in three and a half minutes, and the surface is drawn until then.
+
+## Checked
+
+- **Nothing changes while hidden,** to the byte. With the noise the streaks are seeded from fixed for the run (it is random at each launch) and `unfinished` unset, 21 pictures at 3024 × 1964 after 8 s were hashed on the commit that brought the finer grid and again on the last one: a town and a region from the made-up breeze over three backgrounds in both modes, half the continent from it, and half the continent and a region from one hour of the kept replies of 2026-12-09, as Brush strokes and Comets. All 21 the same, and the town's and the region's eight the same as before the branch began. With `wind.isobars` 1 and `wind.height` 2 stored and `unfinished` unset, the same again: a stored value does nothing while its row is hidden.
+- **`rowsToday`** in the tests holds the ten rows Settings lists without `unfinished`, and `windIsobarsAreOffUnlessTurnedOn` that the switch stays off when offered.
+- **The isobars against the reply:** the marks' places and figures were read back from the reply's own `pressure_msl` (H 1038 over Colorado, L 1013 over Quebec, H 1023 off the Carolinas), and over every background, None to Terrain, in Dark and Light Mode, and with the map at full strength and twice its brightness, where the edge is what holds a line over pale ground.
+- **Not checked:** the lines over Satellite, yesterday (18 of its 68 tiles weren't cached and a render never fetches); a display of more pixels than 3024 × 1964; the first fetch after the looks are turned on, in the app itself (the tests fetch as the app would, through `fetch`, not through a running Atrium).
+
+## Still open
+
+- **Isobars are the surface's whatever the Height:** under the jet stream a chart would draw the heights of the 250 hPa surface, which the request doesn't ask for. Sea-level lines under upper winds still show where the weather is.
+- **Under bright streaks the thin lines go:** the streaks pass over them, as asked. The heavy lines and the marks hold, and Comets, with its gaps, shows more of them than Brush strokes does in a gale.
+- **The jet stream over a region** is one sheet at 1.5 ms of GPU, the dearest thing here and still inside the 2 ms.
+- **Half the continent's first forecast takes three and a half minutes** whenever the request changes (a new look offered, a new grid), with the coarse one or the old one drawn meanwhile.
+- **Open-Meteo's licence asks for a link beside the data;** Atrium's is in Settings → About, since a wallpaper has nowhere to put one. Dave's to decide whether that is enough before a release.
+- **The count is Wind's own:** Weather's few calls a day and anything else on this Mac's address aren't in it, which is why it stops at 8,000 and not 10,000. A month of half the continent is 90,000 calls against the 300,000 allowed.
 
 ## Shortcuts
 - `ponytail:` while the count refuses a fetch, Refresh Now does nothing and says nothing (`docs/wind.md`).
