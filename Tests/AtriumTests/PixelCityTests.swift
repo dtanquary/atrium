@@ -135,15 +135,19 @@ import Testing
 }
 
 /// Pixel City lays itself out again when Settings picks another city: every one must build, and going back to the
-/// first must leave nothing of the others behind.
+/// first must leave nothing of the others behind. At noon: by night the windows that change one at a time are nodes
+/// of their own, and how many are out goes by the moment, so the two counts of the first city differed by one or
+/// two in about half the runs after dark (seen at 3 am on 2026-12-09).
 @MainActor @Test func pixelCitySwitchesCity() {
     defer { UserDefaults.standard.removeObject(forKey: "city.place") }
-    let scene = pixelCity(size: CGSize(width: 800, height: 500))
-    let nodes = (Array(0...Int(PixelCity.knobs[0].range.upperBound)) + [0]).map { view in
-        UserDefaults.standard.set(Double(view), forKey: "city.place") // posts the change the scene listens for
-        return scene.children[0].children.count
+    with(["city.previewTime": 1, "city.previewHour": 12]) {
+        let scene = pixelCity(size: CGSize(width: 800, height: 500))
+        let nodes = (Array(0...Int(PixelCity.knobs[0].range.upperBound)) + [0]).map { view in
+            UserDefaults.standard.set(Double(view), forKey: "city.place") // posts the change the scene listens for
+            return scene.children[0].children.count
+        }
+        #expect(nodes.allSatisfy { $0 > 10 } && nodes.last == nodes.first, "\(nodes)")
     }
-    #expect(nodes.allSatisfy { $0 > 10 } && nodes.last == nodes.first)
 }
 
 /// Pixel City's clouds drift in three rows at three paces, and each is solid from its foot to its top in every
