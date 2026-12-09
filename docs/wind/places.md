@@ -14,7 +14,7 @@ Wind somewhere else. A Place menu at the top of Wind's Map section, with **My lo
 | `wind.placeZoom` | Zoom | 0 Region, 1 Half the continent | 1 | shown while a place is picked, in place of Wind's own Zoom |
 | `wind.zoom` | Zoom | as before: My town, My region, Half the continent | as before | shown while Place is My location; untouched by a visit to a place |
 
-Height and Isobars (`docs/wind/data.md`), where they are offered, are listed while Wind's own Zoom is not My town, at a place too: the rows know one setting to go by, and it is `wind.zoom` (Still open).
+With every look offered the Map section reads Place, Zoom, Height, Isobars, Background (captured with Japan picked, 2026-12-09). Height and Isobars (`docs/wind/data.md`) are listed while Wind's own Zoom is not My town, at a place too: a row is shown by one setting, and theirs is `wind.zoom` (Still open).
 
 The labels are short, as Wind's other menus are: "North Atlantic" for the North Atlantic and the British Isles, "Patagonia" for Patagonia and the Drake Passage, "Hawaii" for Hawaii and the trade winds.
 
