@@ -1,6 +1,6 @@
 # Weather: photographed grey skies
 
-One of the looks built from Dave's picks of 2026-12-08 (`docs/weather.md`), hidden behind `WeatherScene.offers(.skies)` until he says. Code: `Sources/Atrium/WeatherSkies.swift` (`PhotoSky`) and the two `// MARK: - Skies` sections of `Weather.swift`. Tests: `Tests/AtriumTests/WeatherSkiesTests.swift`.
+One of the looks built from Dave's picks of 2026-12-08 (`docs/weather.md`). Shown to everyone since 0.150.0 (2026-12-09, on Dave's word of the day before): it was hidden behind `WeatherScene.offers(.skies)` until then. Code: `Sources/Atrium/WeatherSkies.swift` (`PhotoSky`) and the two `// MARK: - Skies` sections of `Weather.swift`. Tests: `Tests/AtriumTests/WeatherSkiesTests.swift`.
 
 ## What it is
 
@@ -26,8 +26,7 @@ What Dave will see: overcast is the clear change (real cloud in place of streaks
 
 None of its own: no row in Settings, nothing new stored, nothing fetched.
 
-- `unfinished` (bool, the switch that shows unfinished work): set, the grey kinds wear the photographs. Unset, Weather draws exactly as it did (see How to check).
-- `weather.without.skies` (bool): with `unfinished` set, leaves this look out alone.
+- Until 0.150.0 the grey kinds wore the photographs only with `unfinished` set, and `weather.without.skies` left the look out alone; neither is read for this any more.
 - `weather.cloudSpeed` (existing, 1 to 15 times, standard 6): moves this sky as it moved the noise.
 - `weather.seed` (existing, tests and snapshots only): pins the part of the photograph a build starts at, as it pins the cumulus.
 
@@ -120,7 +119,7 @@ Everything through `./test.sh`, from the worktree, one run at a time.
 ./test.sh WeatherT            # the wallpaper's own
 ```
 
-- `weatherSkiesAreOfferedOnlyAsUnfinished`: hidden, no kind of weather wears a photograph; shown, the five grey kinds do and fog and the blue days don't; left out with `weather.without.skies`, none.
+- `weatherSkiesAreWornByTheGreyKinds`: the five grey kinds wear a photograph and fog and the blue days don't, with `unfinished` set or not.
 - `weatherSkiesKeepTheirSkyThroughARebuild`: heavier rain builds the scene again and keeps the sky; another kind wears another; a blue day none.
 - `weatherSkiesDriftWithTheWind`, `weatherSkiesMoveTheSameAtAnyFrameRate` (15 and 120 steps a second land in the same place; a copy only starts again while it weighs nothing, in a veering wind), `weatherSkiesBrokenLayerClosesWithCover`, `weatherSkiesPicturesAreThereAndCredited` (prints the main thread's share of making one, and the decode).
 
@@ -152,12 +151,12 @@ A look is `name:key=value,…`. `hour` (12), `seconds` before the picture (4; 2.
 
 - 2026-12-08, of overcast on his desktop (0.149.1), minutes after it was put there: "tested the new overcast, looking great". He didn't say how long he watched it, nor anything of the storm, the rain or the night. Still hidden: unhiding waits on his word.
 - 2026-12-08, an hour later: "unhide the skies once the rest of weather is in". So the skies are unhidden (`.skies` taken out of `WeatherScene.Unfinished`, the hidden half of its test with it, a minor version) when the rest of his Weather picks have reached main: the mostly cloudy sky and the showers, and the six places still being built. The other looks stay hidden until he says so of each.
+- 2026-12-09: done, as 0.150.0, with the mostly cloudy sky, the showers and six more places on main (Denali's valley waits on his choice of photograph). "Hidden means unchanged" under How to check is the record of how it was hidden, not of how it is now: overcast, drizzle, rain, snow and thunderstorms are a new picture for everyone. He had seen overcast alone on his desktop; what he has not judged is under Still open.
 
 ## Still open
 
 - Dave has seen overcast and called it great (above); whether he watched it long enough to meet the treadmill (In motion) isn't known.
 - The broken layer has only been drawn under overcast's light, by a test's subclass: no weather asks for it yet. Its look under `weather-live`'s own light is theirs to tune.
-- The README's Credits don't list the three skies (not this look's file): they belong beside the other Poly Haven credits.
 - The menu's tile, the site's loop and the README's pictures of Weather show the old grey sky, if any of them shows a grey day.
 - Cost is measured in the debug render test only, not live on the desktop (`LIVE_COST`), and not in a release build.
 

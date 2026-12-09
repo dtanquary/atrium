@@ -132,9 +132,10 @@ import simd
 /// The grey deck and the cirrus are noise the sky's shader samples at a point plus a drift (`u_drift`,
 /// `u_cirrusDrift`), so the cloud sits at the sampled point less the drift, and the drift has to run against the
 /// wind for the cloud to travel with it. Added along the wind, as it was until 2026-12-03, an overcast sky crossed
-/// the screen right to left while its rain and the cumulus went left to right.
+/// the screen right to left while its rain and the cumulus went left to right. Fog is the sky that still wears the
+/// deck of noise: the other grey kinds wear a photograph since 0.150.0 (`weatherSkiesDriftWithTheWind` is theirs).
 @MainActor @Test func weatherCloudLayersDriftWithTheWind() throws {
-    let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: 3, cloudCover: 100, wind: 15, windFrom: 250))
+    let scene = WeatherScene(size: CGSize(width: 320, height: 200), conditions: .init(code: 45, cloudCover: 100, wind: 15, windFrom: 250))
     for name in ["u_drift", "u_cirrusDrift"] {
         let found = scene.children.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed(name) }.first
         let drift = try #require(found)
