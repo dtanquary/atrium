@@ -72,12 +72,12 @@ private let small = CGSize(width: 320, height: 200)
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
     defer {
         defaults.set(before, forKey: "unfinished")
-        defaults.removeObject(forKey: "weather.rate")
-        defaults.removeObject(forKey: "weather.visibility")
+        for key in ["weather.rate", "weather.visibility", "weather.high"] { defaults.removeObject(forKey: key) }
     }
     defaults.removeObject(forKey: "unfinished")
     defaults.set(40.0, forKey: "weather.rate")
     defaults.set(3.0, forKey: "weather.visibility")
+    defaults.set(40.0, forKey: "weather.high")
     var heavy = LiveWeather.Conditions(code: 65, cloudCover: 100, wind: 10, windFrom: 250)
     (heavy.rain, heavy.precipitationTotal) = (6, 6)
     let rain = WeatherScene(size: small, conditions: heavy)
@@ -92,6 +92,22 @@ private let small = CGSize(width: 320, height: 200)
     hazy.visibility = 5000
     let clear = WeatherScene(size: small, conditions: hazy)
     #expect(uniform("u_haze", in: clear)?.floatValue == 0.05 && uniform("u_fog", in: clear)?.floatValue == 0)
+    // Mostly cloudy is the dozen cumulus it was, with no layer and no photograph, under the cirrus' streaks however
+    // much high cloud there is, and 85% is the solid deck.
+    var cloudy = LiveWeather.Conditions(code: 2, cloudCover: 75, wind: 10, windFrom: 250)
+    (cloudy.lowCloud, cloudy.midCloud, cloudy.highCloud) = (60, 40, 100)
+    let partly = WeatherScene(size: small, conditions: cloudy)
+    #expect(uniform("u_cloud", in: partly)?.vectorFloat4Value == [0, 1.4, 1, 0] && uniform("u_photo", in: partly) == nil)
+    #expect(uniform("u_high", in: partly)?.floatValue == 0.7)
+    (cloudy.code, cloudy.cloudCover) = (3, 85)
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: cloudy))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
+    // Showers are the steady rain they were, under the solid deck, with no rainbow, whatever is pinned.
+    defaults.set(0.75, forKey: "weather.shower")
+    defer { defaults.removeObject(forKey: "weather.shower") }
+    var showers = LiveWeather.Conditions(code: 81, cloudCover: 70, wind: 10, windFrom: 250)
+    (showers.showers, showers.precipitationTotal) = (1, 1)
+    let wet = WeatherScene(size: small, conditions: showers)
+    #expect(uniform("u_cloud", in: wet)?.vectorFloat4Value == [1, 0.8, 2.2, 0.9] && uniform("u_bow", in: wet) == nil && uniform("u_photo", in: wet) == nil)
     #expect(WeatherScene.Unfinished.allCases.allSatisfy { !WeatherScene.offers($0) })
     let rows = WeatherScene.settings("weather") // afresh: `WeatherScene.knobs` is as the default stood when first read
     #expect(rows.map(\.key) == ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour",
@@ -101,6 +117,85 @@ private let small = CGSize(width: 320, height: 200)
         + "visibility,precipitation,rain,showers,snowfall,temperature_2m,relative_humidity_2m,dew_point_2m")
     defaults.set(true, forKey: "unfinished")
     #expect(LiveWeather.asked.hasSuffix(",cloud_cover_low,cloud_cover_mid") && LiveWeather.asked.split(separator: ",").count == 17)
+    // Offered, the Weather menu's two new picks come after the eight it had, which keep their numbers.
+    let menu = WeatherScene.settings("weather")[0]
+    guard case .choice(let names) = menu.format else { Issue.record("the Weather menu is no menu"); return }
+    #expect(menu.range == 0...10 && names.count == 11 && names[8] == "Thunderstorm" && names[9...] == ["Mostly cloudy", "Showers"])
+}
+
+/// A mostly cloudy sky: from half the sky to 95% a broken layer stands behind the cumulus, nothing of it at half
+/// and all of it at 95%, drawn from the photographed stratocumulus with a soft edge in a shader of no more uniforms
+/// than the broken sky came with. It comes into the sky's own sprite from nothing when a report first has some, and
+/// opens to nothing before the sprite gets its shader back when one has none: nothing is built again either way. A
+/// code 3 under 95% is broken cloud too, by its low and middle cloud where the report has them, and one that is high
+/// cloud alone is cirrus over a few cumulus; from 95% it is the solid deck it was, as it is at any cover without the
+/// photographed skies.
+@MainActor @Test func weatherLiveMostlyCloudyComesInFromNothing() throws {
+    let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
+    defer {
+        defaults.set(before, forKey: "unfinished")
+        defaults.removeObject(forKey: "weather.without.skies")
+    }
+    defaults.set(true, forKey: "unfinished")
+    // The covers asked of the photograph: under its darkest at none, rising all the way, its own 95% at all of it.
+    let asked = stride(from: 0.0, through: 1, by: 0.05).map(WeatherLive.layerCover)
+    #expect(asked[0] == -1.9 && asked[20] == 0.95 && zip(asked, asked.dropFirst()).allSatisfy { $0 < $1 })
+
+    // At half the sky there is no layer and no photograph: the sky partly cloudy always had.
+    var half = LiveWeather.Conditions(code: 2, cloudCover: 50, wind: 10, windFrom: 250)
+    let scene = WeatherScene(size: small, conditions: half)
+    let layer = try #require(uniform("u_cloud", in: scene))
+    let above = try #require(scene.children.first { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_cloud") != nil } as? SKSpriteNode)
+    let plain = try #require(above.shader)
+    #expect(layer.vectorFloat4Value == [0, 1.4, 1, 0] && plain.uniformNamed("u_photo") == nil)
+    // More cloud: the layer comes into the same sprite, in a shader of the photographed sky's with a soft edge, and
+    // nothing of it shows yet: it opens above a level that is under anything the photograph holds (0.05).
+    half.cloudCover = 80
+    scene.take(half)
+    let sky = try #require(above.shader), photo = try #require(sky.uniformNamed("u_photoMove"))
+    #expect(above.parent === scene && sky.uniformNamed("u_photo") != nil && sky.uniforms.count <= 30)
+    #expect(sky.source?.contains("u_photoMove[2].z + 0.35") == true && sky.source?.contains(WeatherLive.hardEdge) == false)
+    #expect(photo.matrixFloat3x3Value.columns.2.z + 0.35 < 0.05)
+    scene.update(0); scene.update(0.05)
+    #expect(abs(layer.vectorFloat4Value.x - 0.01) < 0.005 && abs(layer.vectorFloat4Value.w - 0.15) < 0.005)
+    for frame in 1...1200 { scene.update(Double(frame) / 10) } // two minutes
+    #expect(above.parent === scene && above.shader === sky)
+    #expect(abs(layer.vectorFloat4Value.x - 0.6) < 0.01 && abs(layer.vectorFloat4Value.w - 0.317) < 0.01)
+    #expect(photo.matrixFloat3x3Value.columns.2.z > 0.6)
+    // Less cloud than half the sky below the cirrus: the layer opens first, and then the sprite has its shader back.
+    (half.lowCloud, half.midCloud) = (20, 20)
+    scene.take(half)
+    #expect(above.shader === sky)
+    for frame in 1201...1300 { scene.update(Double(frame) / 10) }
+    #expect(above.shader === sky && layer.vectorFloat4Value.x < 0.55 && layer.vectorFloat4Value.x > 0.01)
+    for frame in 1301...3600 { scene.update(Double(frame) / 10) } // four minutes
+    #expect(above.parent === scene && above.shader === plain && layer.vectorFloat4Value == [0, 1.4, 1, 0])
+
+    // An "overcast" of 90% is broken cloud; by its low and middle cloud it is 76% of the sky, however much is high.
+    var grey = LiveWeather.Conditions(code: 3, cloudCover: 90, wind: 10, windFrom: 250)
+    #expect(abs((uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value.x ?? 0) - 0.8) < 1e-5)
+    (grey.lowCloud, grey.midCloud) = (40, 60)
+    #expect(abs((uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value.x ?? 0) - 0.52) < 1e-5)
+    // High cloud alone is no deck: no layer and no photograph, the cirrus over a few cumulus.
+    (grey.cloudCover, grey.highCloud, grey.lowCloud, grey.midCloud) = (100, 100, 5, 10)
+    let veil = WeatherScene(size: small, conditions: grey)
+    #expect(uniform("u_cloud", in: veil)?.vectorFloat4Value == [0, 1.4, 1, 0] && uniform("u_photo", in: veil) == nil)
+    #expect((uniform("u_high", in: veil)?.floatValue ?? 0) > 0.5)
+    // From 95% it is the solid deck, the photographed one.
+    (grey.highCloud, grey.lowCloud, grey.midCloud) = (0, 96, 30)
+    let deck = WeatherScene(size: small, conditions: grey)
+    #expect(uniform("u_cloud", in: deck)?.vectorFloat4Value == [0.97, 1, 1.3, 0.75] && uniform("u_photo", in: deck) != nil)
+    // And a change that crosses to it builds the scene again, as another kind of weather does.
+    grey.lowCloud = 80
+    let was = deck.children
+    deck.take(grey)
+    #expect(was.allSatisfy { $0.parent == nil })
+    // Without the photographed skies there is no layer to draw it from: the sky it was.
+    defaults.set(true, forKey: "weather.without.skies")
+    grey.cloudCover = 85
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
+    half.cloudCover = 70
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: half))?.vectorFloat4Value == [0, 1.4, 1, 0])
 }
 
 /// Rain by its rate: the harder it falls the more streaks there are and the longer, wider and brighter they are,
@@ -191,6 +286,118 @@ private let small = CGSize(width: 320, height: 200)
     #expect(clear.children.count == sky.count && zip(clear.children, sky).allSatisfy { $0 === $1 } && abs(haze.floatValue - 0.1956) < 1e-4)
     for frame in 0...600 { clear.update(Double(frame) / 10) }
     #expect(haze.floatValue < 0.1 && haze.floatValue > 0.0889)
+}
+
+/// An overcast of high cloud alone is a veil: the cirrus closes from its streaks into one sheet as the report's
+/// high cloud goes from four fifths of the sky to all of it, lit at 0.3 of the streaks' brightness and less round a
+/// Sun in the view; up to four fifths, and wherever the look is hidden or left out, it is the cirrus it always was.
+@MainActor @Test func weatherLiveHighCloudIsAVeil() throws {
+    #expect(WeatherLive.veil(40) == Float(0.4 * 0.7) && abs(WeatherLive.veil(80) - 0.56) < 1e-6 && WeatherLive.veil(100) == 1 && WeatherLive.veil(130) == 1)
+    #expect(stride(from: 0.0, to: 100, by: 1).allSatisfy { WeatherLive.veil($0 + 1) > WeatherLive.veil($0) && WeatherLive.veil($0 + 1) - WeatherLive.veil($0) < 0.023 })
+    #expect(WeatherLive.veilLight(0.3) == 1 && abs(WeatherLive.veilLight(0.56) - 1) < 1e-6 && abs(WeatherLive.veilLight(0.78) - 0.3) < 1e-6 && abs(WeatherLive.veilLight(1) - 0.3) < 1e-9)
+    #expect(abs(WeatherLive.veilLight(1, glare: 1) - 0.03) < 1e-9 && WeatherLive.veilLight(0.5, glare: 1) == 1)
+
+    let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
+    defer { defaults.set(before, forKey: "unfinished"); defaults.removeObject(forKey: "weather.without.cover") }
+    let noon = try #require(ISO8601DateFormatter().date(from: "2026-12-08T12:00:00-06:00"))
+    var high = LiveWeather.Conditions(code: 3, cloudCover: 100, wind: 10, windFrom: 250)
+    (high.highCloud, high.lowCloud, high.midCloud) = (100, 5, 10)
+    func lit(_ scene: WeatherScene) -> Float { uniform("u_highCol", in: scene)?.vectorFloat3Value.y ?? 0 }
+    defaults.set(true, forKey: "unfinished")
+    let veil = WeatherAt(size: small, conditions: high, at: noon)
+    #expect(uniform("u_high", in: veil)?.floatValue == 1 && uniform("u_photo", in: veil) == nil)
+    // Less high cloud: the streaks come back over a minute or so, and their light with them. (At noon in December
+    // the Sun is 60° to the left of the view, so nothing is taken off for its glare.)
+    var less = high
+    less.highCloud = 60
+    veil.take(less)
+    let dim = lit(veil)
+    for frame in 0...6000 { veil.update(Double(frame) / 30) }
+    #expect(abs((uniform("u_high", in: veil)?.floatValue ?? 0) - 0.42) < 0.001 && abs(lit(veil) * 0.3 - dim) < dim * 0.02, "\(uniform("u_high", in: veil)?.floatValue ?? -1) \(lit(veil)) \(dim)")
+    // Left out, the report is the overcast it was, with no cirrus; and a partly cloudy sky's cirrus is as it was.
+    defaults.set(true, forKey: "weather.without.cover")
+    #expect((uniform("u_high", in: WeatherAt(size: small, conditions: high, at: noon))?.floatValue ?? 0) == 0) // the solid deck has none
+    high.code = 2
+    let streaks = WeatherAt(size: small, conditions: high, at: noon)
+    #expect(uniform("u_high", in: streaks)?.floatValue == 0.7 && abs(lit(streaks) - lit(veil)) < lit(veil) * 0.02)
+    // With the Sun in the view (14:30, 20° left of the way it faces) the veil is lit a tenth as brightly again.
+    defaults.removeObject(forKey: "weather.without.cover")
+    (high.code, less.code) = (3, 2)
+    let afternoon = try #require(ISO8601DateFormatter().date(from: "2026-12-08T14:30:00-06:00"))
+    let (glare, plain) = (WeatherAt(size: small, conditions: high, at: afternoon), WeatherAt(size: small, conditions: less, at: afternoon))
+    #expect(lit(glare) < lit(plain) * 0.04 && lit(glare) > lit(plain) * 0.028, "\(lit(glare)) \(lit(plain))")
+}
+
+/// A shower's bursts: a lull of thin rain, a burst that comes on and eases off over minutes with nothing sudden in
+/// it, no two running as hard, the hour's rain about what the report gives, and whole at the hour's wrap, as the
+/// rainbow's brightness is.
+@Test func weatherLiveShowersComeInBurstsAndLulls() {
+    #expect(WeatherLive.burst(0) == 0.2 && abs(WeatherLive.burst(138) - 2.5) < 0.01 && WeatherLive.burst(280) == 0.2)
+    let hour = stride(from: 0.0, to: 3600, by: 0.25).map(WeatherLive.burst)
+    #expect(hour.allSatisfy { $0 >= 0.2 && $0 <= 2.5 })
+    #expect(abs(hour.reduce(0, +) / Double(hour.count) - 0.9) < 0.1)
+    #expect(zip(hour, hour.dropFirst() + [WeatherLive.burst(3600)]).allSatisfy { abs($0 - $1) < 0.0115 }, "a burst steps by more than half a percent of its range in a quarter second")
+    #expect(abs(WeatherLive.burst(438) - 0.2 - 2.3 * 0.55) < 0.01) // the second is gentler
+    let bow = stride(from: 0.0, to: 3600, by: 0.25).map(WeatherLive.bowShows)
+    #expect(bow.allSatisfy { $0 >= 0.3 && $0 <= 1 } && abs(WeatherLive.bowShows(225) - 1) < 0.01)
+    #expect(zip(bow, bow.dropFirst() + [WeatherLive.bowShows(3600)]).allSatisfy { abs($0 - $1) < 0.01 })
+}
+
+/// Sunshine and showers: a showers code is rain under a broken sky with the cumulus, harder in a burst than in a
+/// lull and thinner-veiled than steady rain; a rainbow stands only where the Sun puts one (a June morning, the Sun
+/// 24° up behind the view; not at noon, not in the evening, not at night), and steady rain is as it was.
+@MainActor @Test func weatherLiveShowersAreSunshineAndRain() throws {
+    let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
+    defer {
+        defaults.set(before, forKey: "unfinished")
+        for key in ["weather.shower", "weather.without.rate", "weather.seed"] { defaults.removeObject(forKey: key) }
+    }
+    defaults.set(true, forKey: "unfinished")
+    defaults.set(3, forKey: "weather.seed")
+    let moments = ISO8601DateFormatter()
+    func at(_ moment: String, _ report: LiveWeather.Conditions, shower: Double) throws -> WeatherScene {
+        defaults.set(shower, forKey: "weather.shower")
+        return WeatherAt(size: small, conditions: report, at: try #require(moments.date(from: moment + ":00-06:00")))
+    }
+    var showers = LiveWeather.Conditions(code: 81, cloudCover: 100, wind: 10, windFrom: 250)
+    (showers.showers, showers.precipitationTotal) = (1, 1) // 4 mm an hour
+    var steady = showers
+    steady.code = 63
+
+    let lull = try at("2026-06-20T06:45", showers, shower: 0), burst = try at("2026-06-20T06:45", showers, shower: 0.46)
+    let rain = try at("2026-06-20T06:45", steady, shower: 0.46)
+    // Broken cloud whatever cover the report gives (held to 80% of the sky), with the cumulus in front and stars by night.
+    let sky = try #require(lull.children.compactMap { ($0 as? SKSpriteNode)?.shader }.first { $0.uniformNamed("u_photo") != nil })
+    #expect(sky.uniforms.count <= 30 && sky.source?.contains("u_photoMove[2].z + 0.35") == true && sky.source?.contains("u_deck.rgb * 1.7") == true)
+    #expect(abs((uniform("u_cloud", in: lull)?.vectorFloat4Value.x ?? 0) - 0.6) < 1e-5 && uniform("u_cloud", in: rain)?.vectorFloat4Value == [1, 0.8, 2.2, 0.9])
+    #expect(lull.children.count >= rain.children.count + 12)
+    // Harder in the burst, and the hills fade more in it, but less than in steady rain at the report's rate.
+    let (thin, hard, even) = (try #require(uniform("u_rate", in: lull)), try #require(uniform("u_rate", in: burst)), try #require(uniform("u_rate", in: rain)))
+    let streaks = [thin, even, hard].map { $0.vectorFloat4Value.sum() } // the four nearest layers' shares of cells with a streak
+    #expect(streaks[0] < streaks[1] && streaks[1] < streaks[2], "\(streaks)")
+    let veils = [lull, burst, rain].map { uniform("u_fog", in: $0)?.floatValue ?? 0 }
+    #expect(veils[0] < veils[1] && veils[1] < veils[2])
+    // The rainbow: faint in the lull, brightest as a burst eases off, lit by the Sun's own colour.
+    func bow(_ scene: WeatherScene) -> (sprite: SKSpriteNode, light: SIMD4<Float>)? {
+        scene.children.lazy.compactMap { $0 as? SKSpriteNode }.first { $0.shader?.uniformNamed("u_bow") != nil }
+            .map { ($0, $0.shader?.uniformNamed("u_bow")?.vectorFloat4Value ?? .zero) }
+    }
+    let easing = try at("2026-06-20T06:45", showers, shower: 0.75)
+    let (faint, bright) = (try #require(bow(lull)), try #require(bow(easing)))
+    #expect(!faint.sprite.isHidden && !bright.sprite.isHidden && faint.light.x > 0 && bright.light.x > faint.light.x * 3)
+    #expect(bright.light.x <= 0.085 && bright.light.x >= bright.light.z && bow(rain) == nil)
+    // None with the Sun too high, ahead of the view (the evening), or down.
+    for moment in ["2026-06-20T12:30", "2026-06-20T18:30", "2026-06-20T23:00", "2026-12-08T12:00"] {
+        #expect(try #require(bow(try at(moment, showers, shower: 0.75))).sprite.isHidden, "a rainbow at \(moment)")
+    }
+    // Rain that turns to showers is another sky: the scene is built again, as for another kind of weather.
+    let built = rain.children
+    rain.take(showers)
+    #expect(built.allSatisfy { $0.parent == nil } && bow(rain) != nil)
+    // Without rain by its rate there are no showers: the rain it was.
+    defaults.set(true, forKey: "weather.without.rate")
+    let plain = try at("2026-06-20T06:45", showers, shower: 0.75)
+    #expect(uniform("u_cloud", in: plain)?.vectorFloat4Value == [1, 0.8, 2.2, 0.9] && bow(plain) == nil)
 }
 
 /// Renders Weather as each line of a file of looks asks, for judging a look and for proving that a change leaves the

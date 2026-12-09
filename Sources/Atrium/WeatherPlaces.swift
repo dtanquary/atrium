@@ -77,6 +77,21 @@ struct WeatherPlace: Sendable, Equatable {
     static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", wind: "weather-ground-illinois-wind.png", top: 0.34, level: 0.158, brightness: 1.20,
                                        mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
 
+    /// Saguaros and creosote scrub in Sonoran Desert National Monument, Arizona, on a cloudy January morning, to blue
+    /// mountains (Bob Wick, Bureau of Land Management, public domain). One saguaro stands well into the sky, so the
+    /// photograph's top edge sits high. Desert: nothing follows the seasons, and no mist lies on it. The mountains
+    /// are as far as the map goes, found by their colour (`bake.py --backdrop`), so a saguaro stands clear of them in haze.
+    static let sonoran = WeatherPlace(name: "Sonoran Desert", file: "weather-ground-sonoran", top: 0.78, level: 0.555, brightness: 1.69,
+                                      mist: nil, year: .none)
+
+    /// A flat-topped butte and its broken neighbours on the shortgrass prairie in or near Thunder Basin National
+    /// Grassland, Wyoming, in late July, to a flat far horizon (Lance Cheung, U.S. Department of Agriculture, public
+    /// domain). Flat: its map's distances are its ground seen from 80 m up, with the buttes standing on it at their own
+    /// and their slopes run down to it (`bake.py --downhill`). Shortgrass with almost no green in it, so nothing follows
+    /// the seasons, and the dawn's mist lies out on the far flat behind the butte.
+    static let thunderBasin = WeatherPlace(name: "Thunder Basin", file: "weather-ground-thunder-basin", top: 0.5, level: 0.311, brightness: 1.45,
+                                           mist: (0.78, 0.10), year: .none)
+
     /// Vermilion Cliffs National Monument, Arizona, in February: red rock walls round a dry wash, the far wall about
     /// 4 km off (Bob Wick, Bureau of Land Management, CC BY 2.0). Bare rock and desert scrub: nothing in it follows
     /// the seasons, and it has no wind map, since nothing in it is near and leafy enough to move.
@@ -92,7 +107,7 @@ struct WeatherPlace: Sendable, Equatable {
                                     mist: (0.52, 0.07), green: (rg: 0.81, bg: 0.20), year: .grass, snowEven: 0.3, snowBare: 0.25)
 
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois, vermilion, flint]
+    static let all = [fortOrd, illinois, sonoran, thunderBasin, vermilion, flint]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {

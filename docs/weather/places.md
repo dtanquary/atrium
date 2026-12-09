@@ -137,6 +137,21 @@ deciduous: true, snowEven: 0.93`
   it has no wind map. Rain by its rate veils a flat field more evenly than hills: in heavy rain the far half and the
   tree line are gone into one pale wall, with the near field under it.
 
+### 2. Sonoran Desert
+
+Saguaros and creosote scrub in Sonoran Desert National Monument, Arizona, to a range of blue mountains, one saguaro
+standing half the sky high. Its bake, its numbers, its licence and what is left are in
+[places-sonoran.md](places-sonoran.md) (merged 2026-12-09). It brought `--backdrop` to `bake.py`, which keys a far
+range by its own colour so that what stands against it keeps its own distance.
+
+### 3. Thunder Basin
+
+A flat-topped butte on the shortgrass prairie of Thunder Basin National Grassland, Wyoming, with a dead-flat horizon
+either side: [places-thunder-basin.md](places-thunder-basin.md) (merged 2026-12-09).
+
+A place's number is its place in `WeatherPlace.all`, and is stored as `weather.place`: places are only ever added at
+the end of that list.
+
 ## Adding a place
 
 Everything from the original photograph to a place Dave can pick. The tools are `bake.py` and `depth.swift` beside
@@ -210,7 +225,9 @@ It writes `weather-ground-<name>.heic` and `-aux.png`, and `<work>/<name>-check.
 distances in grey with a contour every 0.2 and the horizon in cyan, the trees tinted green and the water blue. Look
 at the check picture after every bake, and at the cut enlarged along the whole skyline before you call it done (the
 shipped photograph over magenta and over a dark blue, a few hundred pixels at a time at 3 or 4 times: a fringe of
-old sky one pixel wide shows as a pale line round every ridge at dusk).
+old sky one pixel wide shows as a pale line round every ridge at dusk). The bake also counts the holes left in the
+land (transparent, and not joined to the sky) and says where the largest is: sky seen through a tree's crown is
+right, and anything else is filled with `--solid`.
 
 **The sky cut.** Pick by the sky the photograph has:
 
@@ -364,9 +381,11 @@ What each page says about rights, quoted:
   batch upload's rule, not by a person who read the source. **The source's own page disagrees**,
   https://npgallery.nps.gov/AssetDetail/dbee3ebc-5de3-4b76-bc1f-e915d77de004: "Copyright: NPS Photo/Emily Mesner
   PhotoCredit: NPS Photo / Emily Mesner Constraints Information: Restrictions apply on use and/or reproduction
-  (Copyrighted material):Full Granting Rights". Another of the same photographer's there reads the same, so it is
-  how the gallery marks them, and "NPS Photo" by a park photographer is ordinarily a federal work; but the page
-  does not say public domain, and it is not for a builder to decide which statement holds. See Still open. The
+  (Copyrighted material):Full Granting Rights". The gallery marks its photographs one by one: another of the same
+  photographer's from 2019 reads the same (`6ff804de-cbba-4e96-bbe4-738a0070cdc8`), while four of hers from 2017
+  read "Public domain:Full Granting Rights" (`35bb4ae4-…`, `e2155df8-…`, `645473b9-…`, `31ad245b-…`). "NPS Photo" by
+  a park photographer is ordinarily a federal work; but this page does not say public domain, and it is not for a
+  builder to decide which statement holds. See Still open, and Stand-ins for the Denali valley below. The
   original itself came without trouble, at the first request with a plain User-Agent, from
   `https://upload.wikimedia.org/wikipedia/commons/3/30/The_Denali_Park_Road_weaves_its_way_through_Igloo_Canyon%2C_seen_from_Cathedral_Mountain%2C_on_July_26%2C_2019._%28dbee3ebc-5de3-4b76-bc1f-e915d77de004%29.JPG`,
   the size NPGallery lists for its "Original jpg Version" (5194x3590), SHA-1 as above, SHA-256
@@ -402,6 +421,55 @@ What each page says about rights, quoted:
   United States." And: "originally posted to Flickr by usfs_Eastern_Region at
   https://flickr.com/photos/38880169@N03/54103238171. It was reviewed on 4 March 2026 by FlickreviewR 2 and was
   confirmed to be licensed under the terms of the Public Domain Mark."
+
+## Stand-ins for the Denali valley
+
+Found on 2026-12-09, for Dave to choose between while the Denali photograph's rights are open: mountain valleys
+with depth in layers, each of whose own pages at NPGallery (`https://npgallery.nps.gov/AssetDetail/` + its id) says
+"Constraints Information: Public domain:Full Granting Rights". They were looked for among NPGallery's uploads to
+Commons at least 5000 px wide, and each original fetched from Commons with its SHA-1 matching the one Commons gives.
+They are **first bakes to look at, not places**: on the local branch `weather-places-candidates`, never to be
+merged, and side by side with the held Denali at noon and a low Sun in
+`<scratch>/weather-places/denali-candidates.jpg`. Whichever is picked is built by the recipe above.
+
+| Stand-in | NPGallery id | Credit and date as its page gives them | Original | SHA-256 |
+|---|---|---|---|---|
+| Toklat valley | `2b070729-1dd8-b71c-07b2-1320d705f50f` | "West Branch of the Toklat", NPS Photo / Jacob W. Frank, 19 September 2011, Denali | 9361 × 3659, 16,378,364 bytes | `c16045cb63ab461b23e4c75d2b832382651fd53c12e3bcfaa03688a59c172795` |
+| Lamar Valley | `9da42609-9f2d-4886-94fd-a9e5d4d66529` | "Summer in Lamar Valley", NPS/Neal Herbert, 24 June 2018, Yellowstone | 13586 × 5289, 54,653,507 bytes | `155263b1174f7839ad8bdbc747e1118effc3422ef98b543a3aeb95cc5053ba0b` |
+| Toklat headwaters | `2af166fe-1dd8-b71c-0768-6d750d4e14f3` | "Headwaters of the Toklat", NPS Photo / Jacob W. Frank, 4 July 2011, Denali | 10924 × 3269, 17,470,928 bytes | `ba18e5dd957c1d531efd402289585e272870adf51e4196c11ea42df590ca47e5` |
+| Rockytop Overlook (set aside) | `b49ae659-63cc-4d0d-b4cc-cc09dc84d8c1` | "Rockytop Overlook", Mary O'Neill, 22 August 2017, Shenandoah | 8688 × 5792, 34,300,450 bytes | `6f12eeffbfdc34a814addd6bf6a0dcb628ceb2d2f467394a517095a243206dbf` |
+
+On Commons each is `File:<its title> (<its id>).jpg`. Beside the constraints line, the first three pages' "Copyright:"
+is the gallery's standing sentence, "Permission must be secured from the individual copyright owners to reproduce
+any copyrighted materials contained within this website. Digital assets without any copyright restrictions are public
+domain."; Rockytop's reads "Public Domain".
+
+- **Toklat valley**, the nearest to the held photograph: a braided river between bare ranges, ridge behind ridge to
+  snow, in flat light and sharp at 1:1. September tundra, brown and mauve with no green, so `year: .none`.
+  `--crop 0,0,9361,3404 --top 0.56 --near 0.05 --far 10 --holes "0.12,388,759,530,841"`; `level: 0.339`,
+  `brightness: 2.05` (the measured 2.37 was pale at noon). Left: a far peak veiled in cloud is ragged along its top.
+- **Lamar Valley**: a green valley floor with its river, sagebrush at the foot, forested slopes and a far snowy
+  range, in high light and sharp (three times the width shipped). The land is the lower third of the screen.
+  `--crop 0,349,13586,5289 --top 0.56 --near 0.02 --far 10 --trees 0.5` and ten `--holes` boxes for the cumulus
+  sitting on its ridges, below; `level: 0.430`, `brightness: 1.09`, `green: (rg: 0.91, bg: 0.34)`. Left: the river is
+  unmarked water, small holes in the far snowy range, and 2.25 MB wants `--quality` lowered.
+
+  ```
+  --holes "0.35,0,2091,415,2184 / 0.35,0,2184,282,2207 / 0.35,0,2184,182,2223 / 0.35,1678,2243,2113,2363 /
+  0.35,2110,2233,2577,2376 / 0.5,10834,1079,11404,1251 / 0.55,12697,488,13586,867 / 0.5,12697,867,12840,966 /
+  0.5,12840,867,13128,959 / 0.5,13128,867,13420,920"
+  ```
+- **Toklat headwaters**, the grandest view: two braided rivers round a mountain, seen from a ridge.
+  `--crop 2540,700,9605,3269 --top 0.56 --near 0.01 --far 10 --solid "3292,1459,3520,1487"
+  --holes "0.3,4403,1019,4757,1142 / 0.3,5964,1145,6111,1252"`; `level: 0.322`, `brightness: 2.2` (the measured 2.95
+  burnt the gravel bars out). But the photograph is tone-mapped and lit in patches under a storm sky: the patches
+  stay under a clear noon, it is painterly at 1:1, and where cloud capped the far range the cut is a flat line.
+- **Rockytop Overlook** was baked too and set aside: ridges, not a valley, and its own haze under the scene's leaves
+  the far ridges pale.
+- Seen with the same marking and not baked: "Teklanika Rest Stop" (`35bb4ae4-…`, blurred boughs across the
+  foreground) and "Braided River" (`5d764f48-…`, a 1.8 MB original, too compressed). "Polychrome Glaciers in Summer"
+  (`47a59097-…`) carries a photographer's name in its Copyright field beside the same constraints line, so it is
+  not plainly public domain.
 
 ## Cost
 
@@ -457,7 +525,7 @@ Marked `ponytail:` in the code, with where each stops being good enough:
 
 - **Denali valley is built but not on this branch**, because of what its source's page says (The eight sources).
   It is on the local branch `weather-places-denali`, one commit on top of this one, finished and checked like
-  Illinois: Dave decides whether NPGallery's wording stops it.
+  Illinois: Dave decides whether NPGallery's wording stops it, or which of the stand-ins takes its place.
 - **Illinois**: soft in the nearest quarter at 1:1; out of season it is the standing crop gone tan, not stubble; no
   autumn colour in the tree line; the crop's dates are not looked up.
 - **Water** is marked in the map and drawn as land.
