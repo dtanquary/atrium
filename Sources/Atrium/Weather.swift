@@ -1609,8 +1609,8 @@ class WeatherScene: SKScene, BatteryPaced {
 
     /// `c` with any numbers pinned for a picture, or to show a look without waiting for the weather, in place of its
     /// own: `weather.rate` (mm of rain an hour, or cm of snow), `weather.temperature` (°C), `weather.visibility`
-    /// (km) and `weather.cover` (% of the sky under cloud, as low cloud). Only tests, snapshots and `defaults write`
-    /// set them, and they count only while a live look is offered.
+    /// (km), `weather.cover` (% of the sky under cloud, as low cloud) and `weather.high` (% under high cloud). Only
+    /// tests, snapshots and `defaults write` set them, and they count only while a live look is offered.
     private static func pinned(_ c: Conditions) -> Conditions {
         guard offers(.rate) || offers(.haze) || offers(.cover) else { return c }
         func pin(_ name: String) -> Double? { UserDefaults.standard.object(forKey: "weather." + name) as? Double }
@@ -1619,6 +1619,7 @@ class WeatherScene: SKScene, BatteryPaced {
         if let air = pin("temperature") { c.temperature = air }
         if let km = pin("visibility") { c.visibility = km * 1000 }
         if let cover = pin("cover") { (c.cloudCover, c.lowCloud, c.midCloud) = (cover, nil, nil) }
+        if let high = pin("high") { c.highCloud = high }
         return c
     }
 

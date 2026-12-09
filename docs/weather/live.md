@@ -74,7 +74,7 @@ With `unfinished` set the looks are on. Settings → Weather → Drizzle, Rain, 
 standard rate (below), and two new picks at the end of that menu show the rest: Mostly cloudy, the broken layer at
 75%, and Showers, moderate showers (4 mm an hour) under 70%. Preview a time of day gives their sunsets and nights.
 It cannot give the rainbow in December: the preview changes the hour, not the season, and a December morning has
-no bow in this view. Until February it is in the renders only. Five numbers can be pinned to see the rest without waiting for the weather; they count only while a look is offered,
+no bow in this view. Until February it is in the renders only. Six numbers can be pinned to see the rest without waiting for the weather; they count only while a look is offered,
 and nothing in Settings sets them:
 
 ```sh
@@ -82,6 +82,8 @@ defaults write com.dtanquary.atrium weather.rate -float 25        # mm of rain a
 defaults write com.dtanquary.atrium weather.temperature -float -12 # °C, for snow's flakes: -12, -6, -2, 0.5
 defaults write com.dtanquary.atrium weather.visibility -float 8   # km, on a clear or cloudy day: 40, 22, 10, 5, 2
 defaults write com.dtanquary.atrium weather.cover -float 60       # % of sky, at Mostly cloudy: 50, 52, 55, 60, 70, 80, 90, 94
+defaults write com.dtanquary.atrium weather.high -float 100       # % of sky under high cloud, at Mostly cloudy: 85, 90, 100
+                                                                   # for the veil over the layer; with weather.cover 30, the veil alone
 defaults write com.dtanquary.atrium weather.shower -float 0.46    # how far through a shower's five minutes, held there:
                                                                    # 0 the lull, 0.46 the burst, 0.75 the rainbow at its brightest
 defaults delete com.dtanquary.atrium weather.rate                  # and the others, to go back to the report
@@ -292,7 +294,7 @@ menu has two more picks after them: **9, Mostly cloudy** (code 2 at 75% cover) a
 at the standard 4 mm an hour of a moderate code). Both are listed while either look is offered; a pick whose own look
 is left out draws what that report always did. A 9 or 10 stored and then read with the looks hidden is held to the
 menu's last pick, Thunderstorm, as any knob's value is held to its range. `weather.rate`, `weather.temperature`,
-`weather.visibility`, `weather.cover` and `weather.shower` are the pins above, read only while a look is offered and
+`weather.visibility`, `weather.cover`, `weather.high` and `weather.shower` are the pins above, read only while a look is offered and
 written by nothing in the app.
 
 ## Cost
@@ -372,7 +374,9 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
   someone minds; the sky's has no uniform to spare for it.
 - `ponytail:` a shower's bursts are the whole view's at once, by the clock: every five minutes, the same six
   strengths each half hour. A shower does not arrive from one side or cross the hills as a curtain, and the cloud
-  that "rains" is no particular cloud in the sky. Good until someone watches for half an hour; then a field of
+  that "rains" is no particular cloud in the sky. The clock is each scene's own, counted from when it was made, so
+  two displays, or the desktop and Settings' live copy, can be at different moments of a shower (not tried on two
+  displays). Good until someone watches for half an hour; then a field of
   showers that travels with the wind, which the rainbow's patches would follow.
 - The rainbow's angles and Alexander's band are the textbook figures (Descartes' 42° and 51°), from memory and the
   mock-up, not read at a source; its colours are three overlapping bands, not a spectrum, and there are no
