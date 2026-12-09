@@ -2,11 +2,11 @@
 
 One of Weather's places (`docs/weather/places.md` has how places work and the recipe this one followed). Hidden with
 the rest of the Place menu behind the unfinished switch; its number in the menu is its place in `WeatherPlace.all`
-(2 when it was built, after Fort Ord and Illinois).
+(4: after Fort Ord, Illinois, the Sonoran Desert and Thunder Basin).
 
 Vermilion Cliffs National Monument, Arizona, on 27 February 2010: a dry wash between red rock walls, to a far wall
 about 4 km off with the last snow on its rim, under a little under half the screen of sky. Bare rock and desert scrub:
-nothing in it follows the seasons and nothing in it moves. `weather-ground-vermilion.heic` 4096 × 1808 (1,318,981
+nothing in it follows the seasons and nothing in it moves. `weather-ground-vermilion.heic` 4096 × 1808 (1,317,642
 bytes) and its map `weather-ground-vermilion-aux.png` 2048 × 904 (469,463 bytes): 1.79 MB together, 30 MB as
 textures (Fort Ord's 30).
 
@@ -69,13 +69,12 @@ on 16:9 13% of it is under the foot, on 21:9 35%, and on end 63% is off the side
 - `docs/weather/bake.py --fill N`: every patch of cut sky up to N px that the land encloses, not joined to the sky at
   the top edge, is made land again (the larger holes first, then the dimples their soft rims leave). It changes
   nothing unless given.
-- It also mends a fault in the bake that any place baked without `--flat` has: the cut's "surely land" is found by
-  eroding the land mask, which eats in from the picture's foot and sides too, so the land within half a band of
-  those edges is matted by colour and every pale stone there is cut out as sky. This photograph had about 170 such
-  holes of 1 to 20 px along its foot, which on a 14-inch screen is the screen's bottom edge. `--fill` closes them
-  since they are not joined to the sky. Fort Ord's and Illinois's files have none (a flat place's foot is all land
-  by rule). The root fix would be `border_value=1` on that erosion; left alone here because it would change what
-  the other places bake to.
+- When this place was built `--fill` also closed about 170 holes of 1 to 20 px along the photograph's foot: the
+  cut's "surely land" was found by eroding the land mask, which ate in from the picture's foot and sides too, so
+  every pale stone there was cut out as sky. Main's bake has mended that at its root since (`border_value=1` on
+  that erosion). Baked again with it after the merge, on 2026-12-09, this place still needs `--fill`: without it
+  the cut leaves 50 holes of up to 29 px in pale rock inside the land. The files baked again are the same picture:
+  the map byte for byte, and of the photograph's cut 119 px a little more solid.
 - `WeatherPlace.snowBare` (default 0, Fort Ord's) and its line in `changes`: the deep-snow term of the ground
   shader's `thr` is scaled so that it ends at this brightness. Its test is `WeatherPlacesVermilionTests.swift`.
 
@@ -105,7 +104,7 @@ The original: <https://upload.wikimedia.org/wikipedia/commons/c/c3/Vermillion_Cl
 5343 × 3562, 8,440,017 bytes, Adobe RGB (1998), Canon EOS 5D Mark II at 17 mm.
 SHA-1 `76c262066dff0a2a7d6b932c635d03408033759e` (as Commons gives it),
 SHA-256 `248e21636e0d37fc9730b5cb15428ffd60f44d1010ed7187e3c236963f04e2e2`. It is not kept in the repo.
-The shipped files: `.heic` SHA-256 `20f4251958bf09b049fcf54237e2d4a2b8422f56616f7d841d42249c2c2e06bf`, map
+The shipped files: `.heic` SHA-256 `914be8bc77f104d3e0b603bb569f2d912a4a8a6b47651283abe04ddd8bf2f368`, map
 `d1189de21f2fa33de23122b52fcbcc45ab010360ad744a09f57f6fb3bdee4a01`.
 
 ## Cost

@@ -3,8 +3,8 @@
 The place itself is written up in `docs/weather/places.md` (1. Illinois fields); this is its wind map, added on
 2026-12-09, and how the wind looks there. `docs/weather/wind.md` has how the wind works and how a map is baked.
 
-`weather-ground-illinois-wind.png`, 2048 × 898, 832,093 bytes, SHA-256
-`3cc429b331d5aa11d2d86e18c0e1efe66efccfe9bb34793948b1692ef94ce39a`: the place is 1.87 MB in the app with it. Named on the
+`weather-ground-illinois-wind.png`, 2048 × 898, 831,855 bytes, SHA-256
+`88628140ab8fe7a2d384144cf5d5bff1ad419ec111f15f7e3daab88a891ec020`: the place is 1.87 MB in the app with it. Named on the
 entry (`wind:`), credited in `weather-credits.tsv` as derived from the photograph (Nyttend, public domain).
 
 ```sh
@@ -13,7 +13,9 @@ python3 -P docs/weather/windmap.py Sources/Atrium/Resources/weather-ground-illin
   Sources/Atrium/Resources/weather-ground-illinois-wind.png <work>/preview.jpg 0,24,14,47
 ```
 
-It printed no trees and 35,945 tufts.
+It printed no trees and 35,945 tufts. Baked from main's files of the place (its bake of 2026-12-08, mended along
+the photograph's foot and sides) after the merge; the looks below were of the map baked from the files before
+that, which differs in where one tuft in a hundred ends and in nothing else.
 
 ## The four numbers
 

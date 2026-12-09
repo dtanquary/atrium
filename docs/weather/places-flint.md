@@ -2,18 +2,18 @@
 
 One of Weather's places (`docs/weather/places.md` has how places work and the recipe this one followed). Hidden with
 the rest of the Place menu behind the unfinished switch; its number in the menu is its place in `WeatherPlace.all`
-(3 when it was built, after Fort Ord, Illinois and the Vermilion Cliffs).
+(5: after Fort Ord, Illinois, the Sonoran Desert, Thunder Basin and the Vermilion Cliffs).
 
 Tallgrass prairie in the Flint Hills of Kansas at 7:40 on 1 July 2014: grass and forbs in flower at the camera's
 feet, shrubs along a draw, and low grass hills to a ridge about 3 km off, under more than three fifths of the screen
 of sky.
-`weather-ground-flint.heic` 4096 × 1059 (780,823 bytes) and its map `weather-ground-flint-aux.png` 2048 × 529
+`weather-ground-flint.heic` 4096 × 1059 (780,020 bytes) and its map `weather-ground-flint-aux.png` 2048 × 529
 (291,162 bytes): 1.07 MB together, 17 MB as textures (Fort Ord's 30).
 
 ```sh
 python3 -P docs/weather/bake.py "<originals>/flint/Grassland_in_Flint_Hills,_Kansas_(53662060097).jpg" flint \
   --depth <tools>/depth --out Sources/Atrium/Resources --work <work> \
-  --crop 0,860,5184,2200 --top 0.40 --near 0.004 --far 3 --balance 0.9,1,1.18 --trees 0 --fill 400 \
+  --crop 0,860,5184,2200 --top 0.40 --near 0.004 --far 3 --balance 0.9,1,1.18 --trees 0 \
   --solid "2182,998,2208,1002"
 ```
 
@@ -46,8 +46,11 @@ ground.
   distance 0.64, over the recipe's 0.6). The draw with the shrubs comes out at 0.50 to 0.57 and the grass at the
   foot under 0.1.
 - **The cut** is the default: a pale hazy sky over green. One `--solid` box closes a square notch 2 px deep that
-  the cut left in the far ridge near the middle (the one the mock-up noted), and `--fill 400` closes the pale
-  stems cut out along the photograph's foot and sides (`places-vermilion.md` has why).
+  the cut left in the far ridge near the middle (the one the mock-up noted). It was built with `--fill 400` too,
+  for pale stems the bake then cut out along the photograph's foot and sides; main's bake has mended that since,
+  and baked again with it after the merge (2026-12-09) the photograph decodes to the same pixels, every one, with
+  `--fill` and without, and its map is the same byte for byte: so it is gone from the command. Against the files
+  this place was built with, 119 px of the cut are a little more solid and nothing else changed.
 - **No tree mask** (`--trees 0`). The mask finds trees by a leaf's texture, darker than the ground about it: here
   it marked the tall grass at the camera's feet, which has both, and missed the shrubs' smooth dark crowns. Marked
   by shade inside hand-drawn boxes instead, the shrubs took the shaded grass behind them with them, and under snow
@@ -69,9 +72,9 @@ ground.
 
 ## Its wind map
 
-`weather-ground-flint-wind.png`, 2048 × 1058, 1,514,333 bytes (the place is 2.59 MB with it), baked as
+`weather-ground-flint-wind.png`, 2048 × 1058, 1,514,472 bytes (the place is 2.59 MB with it), baked as
 `docs/weather/wind.md` says with the script's own distances, and named on the entry (`wind:`). SHA-256
-`c99df1072297d73b18d548020efda8c08f5be4cb79dbbf250f46712ac96948e4`.
+`afaca804d57963415711ce0e6cbee9e11f9516814a37f3c771cccf37a7fca920`.
 
 ```sh
 sips -s format png Sources/Atrium/Resources/weather-ground-flint.heic --out <work>/ground.png
@@ -134,7 +137,7 @@ The original: <https://upload.wikimedia.org/wikipedia/commons/b/b3/Grassland_in_
 5184 × 3456, 12,483,926 bytes, sRGB, Canon EOS 550D at 18 mm.
 SHA-1 `58c983ecabf65db749b6b251f7b938740b6bd744` (as Commons gives it),
 SHA-256 `258e596cfa6e2714e1fb6b54a351fa4b6325c121d971a581a0ac9437156d709e`. It is not kept in the repo.
-The shipped files: `.heic` SHA-256 `fd62c469334596a8fe0b29f99aa59331531bd637f3bd6e45ff8e3690ae4e7b92`, map
+The shipped files: `.heic` SHA-256 `6c1e6c80008028fdb4cf4dba70e1c1f697341000c7bf30baca8cd9fa94758cba`, map
 `83d3817c7c2f598690532fc31c57eab792d0df652928a5ca78ba019cff7f1a1a`.
 
 ## Cost
