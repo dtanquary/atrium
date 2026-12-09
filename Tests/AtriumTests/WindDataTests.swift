@@ -120,10 +120,15 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
 /// Fetches a zoom's grid around the stand-in place, 40° N 90° W, through the app's own fetch, with a count of its
 /// own, and leaves the reply in the folder as one piece of JSON in the grid's order, for renders to be made from:
 /// the whole grid with every hour asked for, every point counted, no two requests within a minute of each other,
-/// and the forecast the app would keep the same as the reply's.
+/// and the forecast the app would keep the same as the reply's. With `WIND_FETCH_LOOKS=1` it asks as the app does
+/// with `unfinished` set, for all that the looks being built draw from; run it alone then, as it holds that
+/// setting while it waits.
 @MainActor @Test func windFetchesAsTheAppWould() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let folder = env["WIND_FETCH"] else { return }
+    let looks = env["WIND_FETCH_LOOKS"] != nil, was = UserDefaults.standard.object(forKey: "unfinished")
+    if looks { UserDefaults.standard.set(true, forKey: "unfinished") }
+    defer { if looks { UserDefaults.standard.set(was, forKey: "unfinished") } }
     let zoom = Int(env["WIND_FETCH_ZOOM"] ?? "") ?? 2, here = CLLocationCoordinate2D(latitude: 40, longitude: -90)
     let count = FileManager.default.temporaryDirectory.appending(path: "atrium-wind-calls-\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: count) }
@@ -138,11 +143,12 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
     #expect(forecast.times.count == WindField.schedule(zoom).hours + 1 && forecast.u.count == forecast.times.count)
     #expect(abs(forecast.centre.latitude - 40) < 0.2 && abs(forecast.centre.longitude + 90) < 0.2)
     #expect(forecast.u.joined().contains { $0 != 0 } && kept.u == forecast.u && kept.v == forecast.v && kept.times == forecast.times)
+    #expect(forecast.held.isSuperset(of: WindField.variables(zoom)) && forecast.aloft.count == (looks && zoom > 0 ? 2 : 0) && kept.aloft.count == forecast.aloft.count)
     let made = WindCalls(file: count).made
     #expect(made.map { Int($0[1]) } == WindField.requests(zoom).map(\.count))
     #expect(zip(made, made.dropFirst()).allSatisfy { $1[0] - $0[0] > 60 })
-    print(String(format: "WINDFETCH zoom %d: %d points in %d requests, %.0f s, %d bytes kept, %d hours → %@",
-                 zoom, points.count, made.count, took, forecast.kept.count, forecast.times.count, file.path))
+    print(String(format: "WINDFETCH zoom %d: %d points in %d requests, %.0f s, %d variables, %d bytes kept, %d hours → %@",
+                 zoom, points.count, made.count, took, forecast.held.count - 1, forecast.kept.count, forecast.times.count, file.path))
 }
 
 /// What brightness and colour take as a strong wind. On half the continent's grid one cell far above everything
@@ -163,4 +169,53 @@ private func reply(_ points: [CLLocationCoordinate2D], places: [Int], hours: Int
     #expect(strong(cols: 47, rows: 31, hours: 49) { _, hour in hour == 40 ? 25 : 10 } == (25, 10)) // a blow two days off
     #expect(strong(cols: 47, rows: 31, hours: 49) { _, hour in hour == 20 ? 25 : 10 } == (25, 25))
     #expect(strong(cols: 24, rows: 16) { place, _ in place == 100 ? 25 : 10 } == (25, 25))
+}
+
+/// The rows Settings lists for Wind with none of the looks being built offered: today's.
+private let rowsToday = ["wind.zoom", "wind.map", "wind.mapOpacity", "wind.mapBrightness", "wind.mapSaturation",
+                         "wind.look", "wind.speed", "wind.length", "wind.density", "wind.wash"]
+
+/// The Height menu, hidden as unfinished. Settings lists it under Zoom only while it is offered, and not at My town;
+/// and only then does a region's or half the continent's request ask for the wind at 850 and 250 hPa, six of the
+/// ten variables a point may ask for as one call. A town's never does. A reply with them is three fields, each
+/// height drawn from its own, and the cache gives them back; a reply without them, or with no values for one,
+/// draws the surface whatever is picked.
+@MainActor @Test func windHeights() throws {
+    #expect(!WindScene.offers(.height) && WindScene.rows(height: false).map(\.key) == rowsToday)
+    #expect(WindScene.rows(height: true).map(\.key) == ["wind.zoom", "wind.height"] + rowsToday[1...])
+    let menu = WindScene.height
+    #expect(menu.standard == 0 && menu.format == .choice(["Surface", "Cloud level", "Jet stream"]) && menu.shownWhen == WindScene.zoom.key)
+    #expect(!menu.shows(gate: 0, hide: 0) && menu.shows(gate: 1, hide: 0) && menu.shows(gate: 2, hide: 0)) // by Zoom's pick
+
+    let surface = ["wind_speed_10m", "wind_direction_10m"]
+    #expect((0...2).allSatisfy { WindField.variables($0, height: false) == surface } && WindField.variables(0, height: true) == surface)
+    #expect(WindField.variables(2) == surface) // as it stands, with `unfinished` unset
+    let asked = WindField.variables(2, height: true)
+    #expect(asked.count == 6 && Array(asked.prefix(2)) == surface && WindField.variables(1, height: true) == asked)
+
+    // from the west at 5 m/s at the surface, from the south at 20 at cloud level, from the east at 60 in the jet
+    let points = WindField.points(around: CLLocationCoordinate2D(latitude: 40, longitude: -90), zoom: 1)
+    var full = reply(points, places: Array(points.indices), hours: 25) { _ in (5, 270) }
+    for k in full.indices {
+        for (name, value) in [("wind_speed_850hPa", 20.0), ("wind_direction_850hPa", 180), ("wind_speed_250hPa", 60), ("wind_direction_250hPa", 90)] {
+            full[k].hourly[name] = [Double?](repeating: value, count: 25)
+        }
+    }
+    let forecast = try #require(WindField.forecast(from: full, cols: 24, rows: 16))
+    #expect(forecast.held.isSuperset(of: asked) && forecast.aloft.count == 2)
+    let fields = (0...3).map { WindField.texels(forecast.at(height: $0), at: Date(timeIntervalSince1970: 1000)) }
+    #expect(zip(fields.map(\.vmax), [5, 20, 60, 5]).allSatisfy { abs($0 - $1) < 0.001 }) // a height it hasn't is the surface
+    let middle = (WindField.texels.y / 2 * WindField.texels.x + WindField.texels.x / 2) * 4 // red is toward the east, green the north
+    #expect(fields.map { $0.bytes[middle] } == [255, 128, 0, 255] && fields.map { $0.bytes[middle + 1] } == [128, 255, 128, 128])
+
+    let back = try #require(WindField.Forecast(kept: forecast.kept))
+    #expect(back.u == forecast.u && back.aloft.count == 2 && back.aloft[0].v == forecast.aloft[0].v && back.aloft[1].u == forecast.aloft[1].u)
+    #expect(back.held == forecast.held)
+
+    var hollow = full // a model with no wind at 250 hPa answers with no values
+    for k in hollow.indices { hollow[k].hourly["wind_speed_250hPa"] = [Double?](repeating: nil, count: 25) }
+    let without = try #require(WindField.forecast(from: hollow, cols: 24, rows: 16))
+    #expect(without.aloft.isEmpty && without.at(height: 1).u == without.u && without.held.isSuperset(of: asked))
+    let plain = try #require(WindField.forecast(from: reply(points, places: Array(points.indices), hours: 25) { _ in (5, 270) }, cols: 24, rows: 16))
+    #expect(plain.aloft.isEmpty && !plain.held.isSuperset(of: asked) && WindField.Forecast(kept: plain.kept)?.aloft.isEmpty == true)
 }

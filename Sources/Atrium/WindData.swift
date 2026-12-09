@@ -42,33 +42,39 @@ struct WindCalls {
 }
 
 extension WindField.Forecast {
-    /// A forecast as the cache keeps it: where, the grid, the hours and what the reply held, then every value as it
-    /// sits in memory, four bytes each, an hour's grid after another.
+    /// A forecast as the cache keeps it: where, the grid, the hours and what the reply held, then each kind of
+    /// value by a name (`u` and `v`, `u1` and `v1` for the first height above the surface) as it sits in memory,
+    /// four bytes each, an hour's grid after another.
     private struct Kept: Codable {
-        var latitude: Double, longitude: Double, cols: Int, rows: Int, times: [Double], held: [String], values: Data
+        var latitude: Double, longitude: Double, cols: Int, rows: Int, times: [Double], held: [String], grids: [String: Data]
     }
 
     /// The forecast for the cache, a binary property list (`plutil -p` prints it). Read back in a fraction of a
     /// millisecond: the reply's own JSON, as the cache was until 2026-12-08, took 40 ms of the main thread to decode
     /// for half the continent's grid, as Wind was built.
     var kept: Data {
-        var values = Data()
-        for hour in [u, v].joined() { hour.withUnsafeBufferPointer { values.append($0) } }
+        func packed(_ hours: [[Float]]) -> Data { hours.reduce(into: Data()) { data, hour in hour.withUnsafeBufferPointer { data.append($0) } } }
+        var grids = ["u": packed(u), "v": packed(v)]
+        for (k, wind) in aloft.enumerated() { (grids["u\(k + 1)"], grids["v\(k + 1)"]) = (packed(wind.u), packed(wind.v)) }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return (try? encoder.encode(Kept(latitude: centre.latitude, longitude: centre.longitude, cols: cols, rows: rows, times: times,
-                                         held: held.sorted(), values: values))) ?? Data()
+                                         held: held.sorted(), grids: grids))) ?? Data()
     }
 
     /// A forecast from the cache; nil for anything else, or a file cut short.
     init?(kept data: Data) {
         guard let kept = try? PropertyListDecoder().decode(Kept.self, from: data) else { return nil }
         let count = kept.cols * kept.rows, hours = kept.times.count
-        guard count > 0, hours > 0, kept.values.count == 2 * hours * count * 4 else { return nil }
-        let grids = stride(from: 0, to: kept.values.count, by: count * 4).map { at in
-            [Float](unsafeUninitializedCapacity: count) { $1 = kept.values.copyBytes(to: $0, from: at..<at + count * 4) / 4 }
+        func grids(_ name: String) -> [[Float]]? {
+            guard let data = kept.grids[name], count > 0, hours > 0, data.count == hours * count * 4 else { return nil }
+            return stride(from: 0, to: data.count, by: count * 4).map { at in
+                [Float](unsafeUninitializedCapacity: count) { $1 = data.copyBytes(to: $0, from: at..<at + count * 4) / 4 }
+            }
         }
+        guard let u = grids("u"), let v = grids("v") else { return nil }
         self.init(centre: CLLocationCoordinate2D(latitude: kept.latitude, longitude: kept.longitude), cols: kept.cols, rows: kept.rows,
-                  times: kept.times, u: Array(grids[..<hours]), v: Array(grids[hours...]), held: Set(kept.held))
+                  times: kept.times, u: u, v: v, held: Set(kept.held))
+        while let u = grids("u\(aloft.count + 1)"), let v = grids("v\(aloft.count + 1)") { aloft.append((u, v)) }
     }
 }

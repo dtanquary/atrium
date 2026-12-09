@@ -34,7 +34,21 @@ final class WindScene: SKScene, BatteryPaced {
     nonisolated static let density = Knob(key: "wind.density", label: "Density", range: 0.1...1, standard: 0.6, section: "Streaks")
     /// A faint pool of the palette's colour where it blows, under the streaks, after nullschool's overlay of speed.
     nonisolated static let wash = Knob(key: "wind.wash", label: "Speed wash", range: 0...0.25, standard: 0.1, section: "Streaks")
-    nonisolated static let knobs = [zoom, background, opacity, brightness, saturation, look, speed, length, density, wash]
+    /// Which wind: the surface's, at 10 m; the wind about 1.5 km up, at 850 hPa, which carries the low cloud and the
+    /// weather with it; or about 10 km up, at 250 hPa, the jet stream. Not for a town, which the wind higher up
+    /// crosses as one even stream. (`Unfinished.height`.)
+    nonisolated static let height = Knob(key: "wind.height", label: "Height", range: 0...2, standard: 0, section: "Map",
+                                         format: .choice(["Surface", "Cloud level", "Jet stream"]), shownWhen: zoom.key)
+    /// A streak's pace at each height against the surface's: the wind at cloud level runs about twice as fast as the
+    /// surface's and the jet stream's seven times, and at the surface's pace the jet's streaks crossed the screen in
+    /// a second.
+    nonisolated static let paces: [Float] = [1, 0.45, 0.15]
+    nonisolated static let knobs = rows()
+
+    /// The rows Settings lists, with those of the looks being built only while they are offered.
+    nonisolated static func rows(height: Bool = offers(.height)) -> [Knob] {
+        [zoom] + (height ? [Self.height] : []) + [background, opacity, brightness, saturation, look, speed, length, density, wash]
+    }
 
     /// What is being built from Dave's picks of 2026-12-08 (docs/wind.md), each offered only while the `unfinished`
     /// default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift): without it Settings lists
@@ -67,7 +81,7 @@ final class WindScene: SKScene, BatteryPaced {
     private let ground = (kind: SKUniform(name: "u_kind", float: 0), opacity: SKUniform(name: "u_opacity", float: 0.35),
                           brightness: SKUniform(name: "u_brightness", float: 1), saturation: SKUniform(name: "u_saturation", float: 0.4))
     private var clockTime: Double = 0, lastUpdate: TimeInterval?, sinceField: TimeInterval = 0
-    private var zoomShown = -1, backgroundShown = -1, mapCentre = CLLocationCoordinate2D()
+    private var zoomShown = -1, backgroundShown = -1, heightShown = 0, mapCentre = CLLocationCoordinate2D()
     private let dark = systemIsDark, base: SIMD3<Float>
     /// The display's pixels to a point, which the map is drawn at.
     private lazy var pixels = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
@@ -131,7 +145,12 @@ final class WindScene: SKScene, BatteryPaced {
         ground.brightness.floatValue = Float(Self.brightness.value)
         ground.saturation.floatValue = Float(Self.saturation.value)
         let wanted = (zoom: Int(Self.zoom.value), background: Int(Self.background.value))
-        guard wanted.zoom != zoomShown || wanted.background != backgroundShown else { return }
+        let height = Self.offers(.height) ? Int(Self.height.value) : 0, climbed = height != heightShown
+        heightShown = height
+        guard wanted.zoom != zoomShown || wanted.background != backgroundShown else {
+            if climbed { showField() }
+            return
+        }
         let rezoom = wanted.zoom != zoomShown
         (zoomShown, backgroundShown) = wanted
         drawMap()
@@ -140,10 +159,9 @@ final class WindScene: SKScene, BatteryPaced {
             // the grid is 1.2 of the screen's longer side across and 0.8 up, centred on you
             let across = Float(max(size.width, size.height))
             uniforms.rect.vectorFloat4Value = [Float(size.width) / 2 - 0.6 * across, Float(size.height) / 2 - 0.4 * across, 1.2 * across, 0.8 * across]
-            uniforms.pace.floatValue = [14, 8, 5][zoomShown] // pt/s per m/s: faster close up, as nullschool does, or a town looks frozen
-            showField()
             if view != nil { poll() } // not from init: the render tests would fetch, from a guessed place, into the app's cache
         }
+        if rezoom || climbed { showField() }
     }
 
     /// The zoom's span runs along the screen's longer side, so a display stood on end shows the same map turned, with
@@ -205,19 +223,24 @@ final class WindScene: SKScene, BatteryPaced {
         fetchEarth() // tiles that failed offline
     }
 
-    /// The wind now, blended between forecast hours, into the texture.
+    /// The wind now, blended between forecast hours, into the texture: at the Height picked where the forecast has
+    /// it, and the surface's where it hasn't (a town's never has, nor one fetched before the menu was offered).
     private func showField() {
-        let centre = WindField.shared.forecast(zoom: zoomShown).centre
+        let forecast = WindField.shared.forecast(zoom: zoomShown), centre = forecast.centre
         if centre.latitude != mapCentre.latitude || centre.longitude != mapCentre.longitude {
             drawMap()
             fetchEarth()
         }
-        let (bytes, vmax, strong) = WindField.shared.texels(zoom: zoomShown, at: Date())
+        let level = heightShown <= forecast.aloft.count ? heightShown : 0
+        let (bytes, vmax, strong) = WindField.texels(forecast.at(height: level), at: Date())
         uniforms.vmax.floatValue = vmax
+        // pt/s per m/s: faster close up, as nullschool does, or a town looks frozen; and slower for the faster winds higher up
+        uniforms.pace.floatValue = [14, 8, 5][zoomShown] * Self.paces[level]
         // what counts as strong: the forecast's strongest wind, or a fresh breeze if it has none. A town's wind is
         // much the same across the screen, so there it takes a strong breeze: a gentle day is drawn gentle, where
-        // against its own modest best every day was drawn at full brightness.
-        uniforms.ref.floatValue = max(strong, zoomShown == 0 ? 12 : 8)
+        // against its own modest best every day was drawn at full brightness. Higher up a fresh breeze is as much
+        // faster as the pace is slower.
+        uniforms.ref.floatValue = max(strong, (zoomShown == 0 ? 12 : 8) / Self.paces[level])
         field.modifyPixelData { data, length in bytes.withUnsafeBytes { data?.copyMemory(from: $0.baseAddress!, byteCount: min(length, $0.count)) } }
     }
 
@@ -319,7 +342,7 @@ final class WindScene: SKScene, BatteryPaced {
 /// The 10 m wind on a grid around you, from Open-Meteo's hourly forecast (free, no key, CC BY 4.0), over 1.2 screen
 /// widths by 0.8 at the zoom's span: the next 24 hours, fetched every 6 hours for the zoom on screen (or now, with
 /// Refresh Now), serving every display. For a town or a region it is Open-Meteo's best model for the
-/// place (HRRR's 3 km in the US); for half the continent, where the points are 180 km apart, it is NOAA's global GFS
+/// place (HRRR's 3 km in the US); for half the continent, where the points are 90 km apart, it is NOAA's global GFS
 /// alone: the best-model mix changes model at each one's border (HRRR stops in mid-Canada) and a point of a 3 km
 /// model that falls on a lake or an estuary reads twice its neighbours, so the map was blotches the size of a grid
 /// cell and rings round them, where GFS's 13 km cells give the lows, fronts and lake winds as they lie (both rendered
@@ -331,7 +354,8 @@ final class WindScene: SKScene, BatteryPaced {
 /// Great Lake and the edge of a front to show there. Its 1,457 points are fetched twice a day with 48 hours ahead,
 /// in four requests a minute apart (`requests`). That's at most 384, 1,536 or 2,914 calls a day, and `WindCalls`
 /// keeps the count. The wind blends from hour to hour, keeps going offline, and the last forecast for each zoom is
-/// cached on disk so it shows at once.
+/// cached on disk so it shows at once. While the Height menu is offered a region's and half the continent's
+/// requests ask for the wind at 850 and 250 hPa too, at no more calls: a point is one call for up to ten variables.
 @MainActor final class WindField {
     static let shared = WindField()
     /// Posted when a new forecast lands.
@@ -367,6 +391,16 @@ final class WindScene: SKScene, BatteryPaced {
         var centre: CLLocationCoordinate2D, cols: Int, rows: Int, times: [Double] = [], u: [[Float]] = [], v: [[Float]] = []
         /// What its reply held, by Open-Meteo's names.
         var held: Set<String> = []
+        /// The wind higher up, as `u` and `v`, where the reply has it: at 850 hPa, then at 250.
+        var aloft: [(u: [[Float]], v: [[Float]])] = []
+
+        /// The forecast with the wind at a height as its wind: 0 the surface, 1 cloud level, 2 the jet stream.
+        func at(height: Int) -> Forecast {
+            guard height > 0, height <= aloft.count else { return self }
+            var higher = self
+            (higher.u, higher.v) = aloft[height - 1]
+            return higher
+        }
     }
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
@@ -374,21 +408,29 @@ final class WindScene: SKScene, BatteryPaced {
 
     init(calls: WindCalls = WindCalls()) { self.calls = calls }
 
+    /// What a zoom's request asks for at each point and hour, by Open-Meteo's names: the wind at 10 m, and while the
+    /// Height menu is offered the wind at 850 and 250 hPa, for a region and half the continent.
+    static func variables(_ zoom: Int, height: Bool = WindScene.offers(.height)) -> [String] {
+        ["wind_speed_10m", "wind_direction_10m"]
+            + (zoom > 0 && height ? ["wind_speed_850hPa", "wind_direction_850hPa", "wind_speed_250hPa", "wind_direction_250hPa"] : [])
+    }
+
     /// Where a zoom's last forecast is kept (`Forecast.kept`). `-3` since 2026-12-08, when half the continent's grid
     /// went to 47 × 31 and the cache from the reply's own JSON to a property list. The replies kept before, as
     /// `wind-<zoom>.json` until 2026-12-03 and `wind-<zoom>-2.json` after, are deleted as their successors land.
     private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-3.plist") }
 
-    /// Fetches the forecast for a zoom once what we have is as old as its `schedule` allows or for somewhere else, at
-    /// most every 10 minutes however many displays ask; or now with `force` (Refresh Now), if the last try was over
+    /// Fetches the forecast for a zoom once what we have is as old as its `schedule` allows, for somewhere else or
+    /// without something `variables` now asks for, at most every 10 minutes however many displays ask; or now with `force` (Refresh Now), if the last try was over
     /// `cooldown` ago. Not at all while the day's or the hour's share of Open-Meteo's allowance is spent
     /// (`WindCalls`): what is cached shows on. Posts `changed` once a new one has landed.
     func poll(zoom: Int, force: Bool = false) {
-        let here = Location.shared.coordinate, file = Self.cache(zoom), centre = forecast(zoom: zoom).centre
+        let here = Location.shared.coordinate, file = Self.cache(zoom), had = forecast(zoom: zoom), centre = had.centre
         let spacing = Self.spans[zoom] / 111 / Double(min(Self.grid(zoom).cols, 24)) // degrees, roughly: a 24th of the view, a 12th of a town
         let moved = abs(centre.latitude - here.latitude) > spacing || abs(remainder(centre.longitude - here.longitude, 360)) > spacing
         // made up (nothing on disk, or a cache from another grid, which forecast(zoom:) doesn't keep) counts as stale
         let stale = forecasts[zoom] == nil || abs(Date().timeIntervalSince(updated(zoom: zoom) ?? .distantPast)) > Self.schedule(zoom).every
+            || !had.held.isSuperset(of: Self.variables(zoom))
         let since = abs(Date().timeIntervalSince(lastTry[zoom] ?? .distantPast))
         guard force ? since > Self.cooldown : since > 600 && (stale || moved) else { return }
         let points = Self.points(around: here, zoom: zoom)
@@ -446,7 +488,7 @@ final class WindScene: SKScene, BatteryPaced {
         url.queryItems = [
             URLQueryItem(name: "latitude", value: points.map { String(format: "%.2f", $0.latitude) }.joined(separator: ",")), // ~1 km, as Weather
             URLQueryItem(name: "longitude", value: points.map { String(format: "%.2f", $0.longitude) }.joined(separator: ",")),
-            URLQueryItem(name: "hourly", value: "wind_speed_10m,wind_direction_10m"),
+            URLQueryItem(name: "hourly", value: Self.variables(zoom).joined(separator: ",")),
             URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "\(Self.schedule(zoom).hours)"),
             URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "cell_selection", value: "nearest"),
@@ -505,6 +547,9 @@ final class WindScene: SKScene, BatteryPaced {
             longitude: first + points.map { remainder($0.longitude - first, 360) }.reduce(0, +) / Double(points.count)),
             cols: cols, rows: rows, times: times, held: Set(points[0].hourly.keys))
         (forecast.u, forecast.v) = wind(points, at: "10m", hours: times.count)
+        let higher = ["850hPa", "250hPa"].map { wind(points, at: $0, hours: times.count) }
+        // all or nothing: a model without them answers with no values, which would be drawn as a dead calm
+        if higher.allSatisfy({ $0.u.joined().contains { $0 != 0 } }) { forecast.aloft = higher }
         return forecast
     }
 
@@ -544,8 +589,6 @@ final class WindScene: SKScene, BatteryPaced {
     /// RGBA bytes: east and north in red and green, 0.5 for calm, ±1 for `vmax`, the strongest wind in the forecast;
     /// and in blue how hard it converges there, which the shader took four more reads a pixel to find. `strong` is
     /// what brightness and colour take as a strong wind: `vmax`, but for half the continent's finer grid.
-    func texels(zoom: Int, at date: Date) -> (bytes: [UInt8], vmax: Float, strong: Float) { Self.texels(forecast(zoom: zoom), at: date) }
-
     static func texels(_ forecast: Forecast, at date: Date) -> (bytes: [UInt8], vmax: Float, strong: Float) {
         let t = date.timeIntervalSince1970, times = forecast.times
         let h = max((times.lastIndex { $0 <= t } ?? 0), 0), next = min(h + 1, times.count - 1)
