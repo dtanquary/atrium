@@ -117,13 +117,14 @@ def cut_sky(rgb, sky_coarse, band):
     sky = ~land
     # The land's colour is taken from close under the edge: a sunlit crest is paler than the slope below it, and
     # matted against that slope's colour it came out half sky.
-    sure_sky, sure_land = ndi.binary_erosion(sky, iterations=band), ndi.binary_erosion(land, iterations=band // 2)
+    # The photograph's own edges are not the land's edge (border_value): eroded from them too, pale ground along the
+    # foot and the sides was matted against the sky's colour and came out as holes.
+    sure_sky, sure_land = ndi.binary_erosion(sky, iterations=band), ndi.binary_erosion(land, iterations=band // 2, border_value=1)
     unknown = ~(sure_sky | sure_land)
-    rows = np.where(unknown.any(axis=1))[0]
     alpha, out = land.astype(np.float32), rgb.copy()
-    if len(rows) == 0:
+    if not unknown.any():
         return alpha, out
-    y0, y1 = max(rows[0] - 8 * band, 0), min(rows[-1] + 8 * band, rgb.shape[0])
+    y0, y1 = 0, rgb.shape[0]   # the whole picture: all the sky cut away takes the land's colour, which costs the file nothing
     C, U = rgb[y0:y1], unknown[y0:y1]
     S = local_mean(C, sure_sky[y0:y1], [band * 1.5, band * 6])
     L = local_mean(C, sure_land[y0:y1], [band * 0.4, band * 1.5, band * 4])
@@ -236,6 +237,8 @@ def main():
         alpha = alpha * (1 - np.clip(ndi.gaussian_filter(ndi.binary_dilation(hole).astype(np.float32), 0.8) * 1.6, 0, 1))
     if alpha[0].max() > 0.5:
         print("WARNING: the land reaches the crop's top edge; start the crop higher", file=sys.stderr)
+    gaps, _ = ndi.label(alpha < 0.5)   # holes: transparent, and not joined to the sky at the top
+    holes = [(int((gaps == i).sum()), s) for i, s in enumerate(ndi.find_objects(gaps), 1) if i not in gaps[0]]
     land = resize(alpha, (AW, AH)) > 0.5
     nearest = ndi.distance_transform_edt(~land, return_distances=False, return_indices=True)
     fill = lambda a: a[tuple(nearest)]   # the sky takes the nearest land's value, so edge pixels read the land's
@@ -411,6 +414,12 @@ def main():
     print("  log distance over the land, 5/25/50/75/95%: " + " ".join(f"{v:.2f}" for v in r) + "  (Fort Ord's: " + " ".join(f"{v:.2f}" for v in FORT_ORD["red"]) + ")")
     print(f"  trees {green[land].mean():.1%} of the land, water {blue[land].mean():.1%}; open ground's median {np.median(c_lum[open_ground]):.3f} (Fort Ord's {FORT_ORD['open_lum']}); "
           f"green {leafy.sum() / max(open_ground.sum(), 1):.0%} of the open ground")
+    if holes:
+        size, s = max(holes, key=lambda h: h[0])
+        at = ",".join(f"{v:.0f}" for v in (x0 + s[1].start * (x1 - x0) / PW, y0 + s[0].start * (y1 - y0) / PH,
+                                            x0 + s[1].stop * (x1 - x0) / PW, y0 + s[0].stop * (y1 - y0) / PH))
+        print(f"  holes in the land (transparent, not joined to the sky): {len(holes)}, the largest {size} px at {at} of the source; "
+              "sky through a tree's crown is right, anything else wants --solid")
     print(f"  the entry: file: \"weather-ground-{o.name}\", top: {o.top}, level: {level:.3f}, brightness: {brightness:.2f}"
           + (f", green: (rg: {rg:.2f}, bg: {bg:.2f})" if leafy.sum() > 0.2 * open_ground.sum() else "  (too little green to measure: year: .none)"))
 
