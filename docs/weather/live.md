@@ -225,22 +225,42 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   average (7 at most), at 15 and 60 by 0.027; snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of
   a pixel apart).
 
-## With the photographed skies
-`docs/weather/skies.md`, merged from main on 2026-12-08. A grey day's sky is then a photograph, drawn by a shader of
-its own that shares the veil's line with the sky it replaces, so `WeatherLive.veiled` is applied to whichever shader
-the sky wears, after it is chosen (`addSky`). The test that counts the two veiled shaders runs with the skies on.
-- **Together** (`unfinished` set, 51 looks): drizzle shows the photographed stratus whole over plain hills. At 2 mm/h
-  its structure shows in the top of the sky only. At 8 mm/h and up the veil covers it and the sky is an even grey:
-  three quarters veiled at the top of the picture, about what 1.4 km of that rain on the way up to a cloud base comes
-  to. Snow keeps the photograph in sight up to 4 cm/h. A storm has its photographed dark base, the veil it always
-  had, and streaks by its rate. Mist (a dry code under 10 km) lies under the photographed stratocumulus. At a low
-  Sun, dawn, a summer evening and night, rain at 2, 8 and 25 mm/h is dark and even, with no pillar.
-- **Mine alone** (`weather.without.skies`): 36 looks have the pixels this branch had before the merge.
-- **Where the photographed sky draws nothing** (clear, partly cloudy, fog: 17 looks) the pixels are the same with it
-  on as left out.
-- **Hidden:** the thirty looks have today's pixels on the merge too.
-- **Cost together**, one run: rain 0.94 ms GPU, snow 1.14, a storm 0.89; 0.98, 1.16 and 0.95 with the skies left
-  out. Building the scene took the same (330 to 350 ms in a debug build).
+## With the photographed skies and the wind
+`docs/weather/skies.md` and `docs/weather/wind.md`, merged from main on 2026-12-08.
+- **The sky** on a grey day is then a photograph, drawn by a shader of its own that shares the veil's line with the
+  sky it replaces, so `WeatherLive.veiled` is applied to whichever shader the sky wears, after it is chosen
+  (`addSky`). **The land** takes the veil's grey first and the wind's shader is written into that. The test that
+  counts the two veiled shaders runs with both on.
+- **One wind:** a wind held in Settings → Wind goes into the weather shown before the pins do (`wanted`), so the rain
+  leans by it and swings to its gusts (1.6 times it). The moment a gust arrives is still the rain's own (Shortcuts).
+- **Together** (`unfinished` set, 51 looks, each looked at): drizzle shows the photographed stratus whole over plain
+  hills. At 2 mm/h its structure shows in the top of the sky only. At 8 mm/h and up the veil covers it and the sky is
+  an even grey: three quarters veiled at the top of the picture, about what 1.4 km of that rain on the way up to a
+  cloud base comes to. Snow keeps the photograph in sight up to 4 cm/h. A storm has its photographed dark base, the
+  veil it always had, and streaks by its rate. Mist (a dry code under 10 km) lies under the photographed
+  stratocumulus. At a low Sun, dawn, a summer evening and night, rain at 2, 8 and 25 mm/h is dark and even, with no
+  pillar. The wind's bands cross the grass under haze and under rain as they do without them.
+- **Mine alone** (`weather.without.skies` and `weather.without.wind`): 51 looks have the pixels this branch had
+  before either was merged.
+- **Hidden:** the thirty looks have today's pixels with both merged.
+- **Cost together**, medians of three on 2026-12-08 with the Mac busy (a load of 12 to 14, so every figure runs
+  about a tenth high): GPU ms a frame, today's → mine alone → all together.
+
+| Look | GPU ms | CPU ms together |
+|---|---|---|
+| Drizzle, 0.2 mm/h | 0.98 → 1.03 → 1.15 | 0.45 |
+| Rain, 2 mm/h | 0.87 → 1.20 → 1.18 | 0.60 |
+| Rain, 8 mm/h | 1.00 → 1.03 → 1.14 | 0.50 |
+| Rain, 25 mm/h | 0.86 → 1.14 → 1.28 | 0.50 |
+| Thunderstorm, 16 mm/h | 0.87 → 0.98 → 1.12 | 0.47 |
+| Snow, 0.5 cm/h at −8 °C | 1.35 → 1.25 → 1.35 | 0.52 |
+| Snow, 4 cm/h at +0.5 °C | 1.24 → 1.19 → 1.27 | 0.56 |
+| Clear, 8 km | 0.39 → 0.39 → 0.54 | 0.44 |
+| Partly cloudy, 12 km | 0.60 → 0.62 → 0.74 | 0.50 |
+| Overcast, 5 km | 0.49 → 0.51 → 0.60 | 0.45 |
+| Clear night, 12 km | 0.58 → 0.59 → 0.76 | 0.47 |
+
+  Building the scene took the same in all three (305 to 354 ms in a debug build, the first frame 6 to 13 ms).
 
 ## Sources and licences
 - **Open-Meteo** (the report; credited in Settings → About already). Its licence page,

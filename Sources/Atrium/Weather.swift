@@ -10,11 +10,16 @@ import SpriteKit
 @MainActor struct WeatherGround {
     let photo: SKTexture, aux: SKTexture
     let top: CGFloat, horizon: Double
+    /// Its wind map, if it has one: the picture in Resources that says which tree, spray or tuft each point of the
+    /// land is, for the wind to move it by (`WeatherWind`; docs/weather/wind.md says how one is baked). Without one
+    /// the wind shows as gusts crossing the grass alone.
+    var wind: String?
 
     /// Fort Ord's green hills and oak woodland (BLM, public domain). Its distances were estimated offline with Apple's
     /// Core ML Depth Anything V2.
     static var fortOrd: WeatherGround {
-        WeatherGround(photo: sharedTexture("weather-ground.heic"), aux: sharedTexture("weather-ground-aux.png"), top: 0.56, horizon: 0.45)
+        WeatherGround(photo: sharedTexture("weather-ground.heic"), aux: sharedTexture("weather-ground-aux.png"), top: 0.56, horizon: 0.45,
+                      wind: "weather-ground-wind.png")
     }
 }
 
@@ -52,7 +57,7 @@ class WeatherScene: SKScene, BatteryPaced {
             // to April at 42°N).
             Knob(key: "\(prefix).seasons", label: "Follow my local seasons", range: 0...1, standard: 0, section: "Hills", format: .toggle),
             Knob(key: "\(prefix).sunrise", label: "Face the sunrise at dawn", range: 0...1, standard: 1, section: "Hills", format: .toggle),
-        ]
+        ] + (offers(.wind) ? [WeatherWind.knob(prefix)] : [])
     }
 
     typealias Conditions = LiveWeather.Conditions
@@ -130,9 +135,11 @@ class WeatherScene: SKScene, BatteryPaced {
         knobs = Self.settings(prefix)
         self.ground = ground
         cloudSpeed = knobs[1].value
+        windKnob = WeatherWind.knob(prefix)
         viewpoint = SkyCamera(aspect: size.width / size.height, horizon: ground.horizon, facing: 1.5 * .pi)
         super.init(size: size)
         east = dawn
+        keepGusts()
         self.conditions = wanted
         build()
         if live {
@@ -151,8 +158,13 @@ class WeatherScene: SKScene, BatteryPaced {
             withKey: "poll")
     }
 
-    /// The weather to show: what is asked for, with any numbers pinned for a picture (`pinned`).
-    private var wanted: Conditions { Self.pinned(asked) }
+    /// The weather to show: the live weather or the kind it's locked to, and with the wind offered, in the wind
+    /// Settings hold if they hold one (`WeatherWind.held`), which the clouds' drift and the rain's lean follow too;
+    /// then with any numbers pinned for a picture (`pinned`).
+    private var wanted: Conditions {
+        guard live, Self.offers(.wind) else { return Self.pinned(asked) }
+        return Self.pinned(WeatherWind.held(asked, pick: Int(windKnob.value), pin: UserDefaults.standard.object(forKey: WeatherWind.pin) as? Double))
+    }
 
     /// The live weather, or the kind it's locked to in Settings.
     private var asked: Conditions {
@@ -236,6 +248,7 @@ class WeatherScene: SKScene, BatteryPaced {
     @objc private func weatherChanged() {
         guard let latest = LiveWeather.shared.latest else { return }
         report = Self.drawn(latest)
+        keepGusts()
         redraw()
     }
 
@@ -1085,6 +1098,7 @@ class WeatherScene: SKScene, BatteryPaced {
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
         ] + shadows)
         addChild(land)
+        dressInWind(land)
     }
 
     /// Lights the photo's colours as linear light, fades them toward grey-blue in dim light, then hazes each point
@@ -1190,6 +1204,46 @@ class WeatherScene: SKScene, BatteryPaced {
         gl_FragColor = vec4(sqrt(1.0 - exp(-land)), 1.0) * photo.a;
     }
     """
+
+    // MARK: - Wind
+
+    /// Wind you can see on the land (WeatherWind.swift, docs/weather/wind.md): gusts crossing the grass, the nearer
+    /// trees stirring and the nearest grass trembling, by the wind of the weather shown. Offered as unfinished
+    /// (`offers(.wind)`); without it the land wears the ground's own shader and nothing here runs.
+    private let landWind = WeatherWind()
+    /// Settings' Wind (`WeatherWind.knob`), read only while the wind is offered.
+    private let windKnob: Knob
+
+    /// A live report's gusts, which the wind on the land shows and `drawn` leaves out: kept only while the wind is
+    /// offered, so that without it a report that differs in its gusts alone is still no change at all.
+    private func keepGusts() {
+        guard live, Self.offers(.wind), let latest = LiveWeather.shared.latest else { return }
+        report.gusts = latest.gusts
+    }
+
+    /// The wind of the weather shown, for the land: its mean and gusts (km/h), and the way it blows across the view
+    /// and away from it, as the clouds drift and the rain leans.
+    private var windOnLand: (mean: Double, gusts: Double, across: Double, away: Double) {
+        let toward = conditions.windToward
+        return (conditions.wind, conditions.gusts, simd_dot(toward, SIMD2(viewpoint.right.x, viewpoint.right.y)),
+                simd_dot(toward, SIMD2(viewpoint.forward.x, viewpoint.forward.y)))
+    }
+
+    /// Gives the land the wind's shader, if the wind is offered.
+    private func dressInWind(_ land: SKSpriteNode) {
+        let wind = windOnLand
+        landWind.dress(Self.offers(.wind) ? land : nil, map: ground.wind, mean: wind.mean, gusts: wind.gusts, across: wind.across, away: wind.away)
+    }
+
+    /// Moves the wind on the land on by `dt` seconds, and under calm skies sets the battery's rate by it: 15 fps
+    /// as before up to a fresh breeze, 20 or 30 where the sprays move faster than that shows.
+    private func blow(_ dt: Double) {
+        let wind = windOnLand
+        landWind.blow(dt, mean: wind.mean, gusts: wind.gusts, across: wind.across, away: wind.away)
+        guard mainsRate != nil, let calm = Self.calmRate else { return }
+        let rate = max(calm, landWind.batteryRate)
+        if batteryRate != rate { batteryRate = rate }
+    }
 
     // MARK: - Rain and snow
 
@@ -1393,6 +1447,7 @@ class WeatherScene: SKScene, BatteryPaced {
         cirrusShift.vectorFloat2Value = SIMD2<Float>(cirrusDrift)
         billow.floatValue = (billow.floatValue + Float(Double(dt) * cloudSpeed / 200)).truncatingRemainder(dividingBy: 1)
         driftClouds(Double(dt))
+        if landWind.dressed { blow(Double(dt)) }
         driftSky(Double(dt))
         if let (start, strokes, bolt) = flash {
             let brightness = flashBrightness(currentTime - start, strokes)
