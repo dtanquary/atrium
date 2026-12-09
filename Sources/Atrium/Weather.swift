@@ -36,8 +36,9 @@ class WeatherScene: SKScene, BatteryPaced {
     /// What is being built from Dave's picks of 2026-12-08 (docs/weather.md), each drawn and offered only while the
     /// `unfinished` default is set, the switch that shows a wallpaper hidden as unfinished (Scenes.swift): without it
     /// Settings lists none of their rows, and Weather draws exactly as it did before them. One can be left out alone
-    /// with `weather.without.<its name>`, to see the rest without it. Unhiding one is taking its case out of here.
-    enum Unfinished: String, CaseIterable { case skies, wind, cover, showers, rate, haze, places }
+    /// with `weather.without.<its name>`, to see the rest without it. Unhiding one is taking its case out of here,
+    /// as the photographed grey skies' was on 2026-12-09 (docs/weather/skies.md).
+    enum Unfinished: String, CaseIterable { case wind, cover, showers, rate, haze, places }
     /// Read each time, so a test or a snapshot can set it (`SNAPSHOT_DEFAULTS="unfinished=1,…"`); what Settings lists
     /// takes it once, as it is at launch.
     nonisolated static func offers(_ look: Unfinished) -> Bool {
@@ -718,8 +719,8 @@ class WeatherScene: SKScene, BatteryPaced {
     /// scene is built again for the same weather, so the view that turns at dawn sees the other side of the same sky.
     private var photoSky: PhotoSky?
 
-    /// The photographed sky this weather should wear, if any. Hidden as unfinished until Dave says.
-    var skyLook: PhotoSky.Look? { Self.offers(.skies) ? conditions.photoSky : nil }
+    /// The photographed sky this weather should wear, if any.
+    var skyLook: PhotoSky.Look? { conditions.photoSky }
 
     /// Keeps the photographed sky for the weather being built, or takes another: a new part of a photograph each time.
     private func wearSky() {
@@ -1708,7 +1709,7 @@ private extension WeatherScene.Conditions {
     /// nothing up to half the sky and all of it at 95%. From 95% it is the solid deck it always was, and a code 3
     /// that is high cloud alone (8% of overcast hours over 92 days, docs/weather/live.md) is cirrus over a few cumulus.
     var brokenSky: (lower: Double, layer: Double)? {
-        guard showery || (WeatherScene.offers(.cover) && WeatherScene.offers(.skies) && (code == 2 || code == 3)) else { return nil }
+        guard showery || (WeatherScene.offers(.cover) && (code == 2 || code == 3)) else { return nil }
         var lower = cloudCover / 100
         if let low = lowCloud, let mid = midCloud { lower = min(1 - (1 - low / 100) * (1 - mid / 100), lower) }
         // Showers fall from broken cloud with the Sun between, whatever cover the hour's report gives.
@@ -1720,7 +1721,7 @@ private extension WeatherScene.Conditions {
     /// rain by its rate and the photographed skies). Drawn as rain is, under the broken sky of `brokenSky` with the
     /// cumulus and their towers, in bursts and lulls, with a rainbow where the Sun puts one.
     var showery: Bool {
-        (80...82).contains(code) && WeatherScene.offers(.showers) && WeatherScene.offers(.rate) && WeatherScene.offers(.skies)
+        (80...82).contains(code) && WeatherScene.offers(.showers) && WeatherScene.offers(.rate)
     }
 
     /// The photographed sky a broken layer is drawn from, or nil where there is none of it.
