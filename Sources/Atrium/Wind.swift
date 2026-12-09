@@ -212,12 +212,12 @@ final class WindScene: SKScene, BatteryPaced {
             drawMap()
             fetchEarth()
         }
-        let (bytes, vmax) = WindField.shared.texels(zoom: zoomShown, at: Date())
+        let (bytes, vmax, strong) = WindField.shared.texels(zoom: zoomShown, at: Date())
         uniforms.vmax.floatValue = vmax
         // what counts as strong: the forecast's strongest wind, or a fresh breeze if it has none. A town's wind is
         // much the same across the screen, so there it takes a strong breeze: a gentle day is drawn gentle, where
         // against its own modest best every day was drawn at full brightness.
-        uniforms.ref.floatValue = max(vmax, zoomShown == 0 ? 12 : 8)
+        uniforms.ref.floatValue = max(strong, zoomShown == 0 ? 12 : 8)
         field.modifyPixelData { data, length in bytes.withUnsafeBytes { data?.copyMemory(from: $0.baseAddress!, byteCount: min(length, $0.count)) } }
     }
 
@@ -317,18 +317,21 @@ final class WindScene: SKScene, BatteryPaced {
 }
 
 /// The 10 m wind on a grid around you, from Open-Meteo's hourly forecast (free, no key, CC BY 4.0), over 1.2 screen
-/// widths by 0.8 at the zoom's span, in one request: the next 24 hours, fetched every 6 hours for the zoom on screen
-/// (or now, with Refresh Now), serving every display. For a town or a region it is Open-Meteo's best model for the
+/// widths by 0.8 at the zoom's span: the next 24 hours, fetched every 6 hours for the zoom on screen (or now, with
+/// Refresh Now), serving every display. For a town or a region it is Open-Meteo's best model for the
 /// place (HRRR's 3 km in the US); for half the continent, where the points are 180 km apart, it is NOAA's global GFS
 /// alone: the best-model mix changes model at each one's border (HRRR stops in mid-Canada) and a point of a 3 km
 /// model that falls on a lake or an estuary reads twice its neighbours, so the map was blotches the size of a grid
 /// cell and rings round them, where GFS's 13 km cells give the lows, fronts and lake winds as they lie (both rendered
 /// from the same hour, 2026-12-03). Open-Meteo counts each point as one of its free 10,000 calls a
 /// day, so the grid is as coarse as each zoom allows: 12 × 8 for a town (points 9 km apart, as fine as the models
-/// there), and 24 × 16 for a region or half the continent, where 12 × 8 lost real structure: a low's tight spiral
-/// became a broad bend, and a region's eddies and fast lanes over lakes smoothed away (both checked side by side,
-/// 2026-09-30). That's at most 384 or 1,536 calls a day. The wind blends from hour to hour, keeps going offline, and
-/// the last reply for each zoom is cached on disk so it shows at once.
+/// there), and 24 × 16 for a region, where 12 × 8 lost real structure: a low's tight spiral became a broad bend,
+/// and a region's eddies and fast lanes over lakes smoothed away (both checked side by side, 2026-09-30). Half the
+/// continent has 47 × 31 since 2026-12-08, points 90 km apart where they were 180: GFS has the wind over each
+/// Great Lake and the edge of a front to show there. Its 1,457 points are fetched twice a day with 48 hours ahead,
+/// in four requests a minute apart (`requests`). That's at most 384, 1,536 or 2,914 calls a day, and `WindCalls`
+/// keeps the count. The wind blends from hour to hour, keeps going offline, and the last forecast for each zoom is
+/// cached on disk so it shows at once.
 @MainActor final class WindField {
     static let shared = WindField()
     /// Posted when a new forecast lands.
@@ -336,54 +339,130 @@ final class WindScene: SKScene, BatteryPaced {
     static let texels = (x: 93, y: 61)
     /// Kilometres across the screen at each zoom.
     static let spans: [Double] = [100, 800, 3500]
-    /// How long a forecast serves before the next, and how soon Refresh Now can ask again.
-    static let every: TimeInterval = 6 * 3600, cooldown: TimeInterval = 15 * 60
+    /// How soon Refresh Now can ask again.
+    static let cooldown: TimeInterval = 15 * 60
 
     /// The grid's columns and rows at a zoom.
-    static func grid(_ zoom: Int) -> (cols: Int, rows: Int) { zoom == 0 ? (12, 8) : (24, 16) }
+    static func grid(_ zoom: Int) -> (cols: Int, rows: Int) { [(12, 8), (24, 16), (47, 31)][zoom] }
+
+    /// How long a zoom's forecast serves before the next, and the hours ahead it asks for. Half the continent's
+    /// grid is four times a region's, so it comes half as often with twice as far ahead.
+    static func schedule(_ zoom: Int) -> (every: TimeInterval, hours: Int) { zoom == 2 ? (12 * 3600, 48) : (6 * 3600, 24) }
+
+    /// The grid's points, by their place in it, in the requests they are asked for in. Open-Meteo allows 600 calls a
+    /// minute and a point is a call, so half the continent's 1,457 go in four requests, a minute apart
+    /// (`WindCalls`): first every other point of every other row, which is the 24 × 16 grid of before 2026-12-08,
+    /// the whole view at half the detail, shown as soon as it lands if there is nothing real to show; then the rest
+    /// in three. None is longer than the 384 points Open-Meteo has always taken from Wind as one address.
+    static func requests(_ zoom: Int) -> [[Int]] {
+        let (cols, rows) = grid(zoom), all = Array(0..<cols * rows)
+        guard zoom == 2 else { return [all] }
+        let coarse = all.filter { $0 % cols % 2 == 0 && $0 / cols % 2 == 0 }, rest = all.filter { $0 % cols % 2 == 1 || $0 / cols % 2 == 1 }
+        let size = (rest.count + 2) / 3
+        return [coarse] + stride(from: 0, to: rest.count, by: size).map { Array(rest[$0..<min($0 + size, rest.count)]) }
+    }
 
     /// Hourly wind at each grid point, west to east then south to north, in m/s toward east and north, around `centre`.
     struct Forecast {
         var centre: CLLocationCoordinate2D, cols: Int, rows: Int, times: [Double] = [], u: [[Float]] = [], v: [[Float]] = []
+        /// What its reply held, by Open-Meteo's names.
+        var held: Set<String> = []
     }
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
+    private var calls: WindCalls
 
-    /// Where a zoom's last reply is kept. `-2` since 2026-12-03, when the grid's rows moved onto the map's Mercator
-    /// and half the continent went to one model: the replies before, named without it, are for other points.
-    private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-2.json") }
+    init(calls: WindCalls = WindCalls()) { self.calls = calls }
 
-    /// Fetches the forecast for a zoom once what we have is `every` old or for somewhere else, at most every 10 minutes
-    /// however many displays ask; or now with `force` (Refresh Now), if the last try was over `cooldown` ago. Posts
-    /// `changed` once a new one has landed.
+    /// Where a zoom's last forecast is kept (`Forecast.kept`). `-3` since 2026-12-08, when half the continent's grid
+    /// went to 47 × 31 and the cache from the reply's own JSON to a property list. The replies kept before, as
+    /// `wind-<zoom>.json` until 2026-12-03 and `wind-<zoom>-2.json` after, are deleted as their successors land.
+    private static func cache(_ zoom: Int) -> URL { URL.cachesDirectory.appending(path: "com.dtanquary.atrium/wind-\(zoom)-3.plist") }
+
+    /// Fetches the forecast for a zoom once what we have is as old as its `schedule` allows or for somewhere else, at
+    /// most every 10 minutes however many displays ask; or now with `force` (Refresh Now), if the last try was over
+    /// `cooldown` ago. Not at all while the day's or the hour's share of Open-Meteo's allowance is spent
+    /// (`WindCalls`): what is cached shows on. Posts `changed` once a new one has landed.
     func poll(zoom: Int, force: Bool = false) {
         let here = Location.shared.coordinate, file = Self.cache(zoom), centre = forecast(zoom: zoom).centre
-        let spacing = Self.spans[zoom] / 111 / Double(Self.grid(zoom).cols) // degrees, roughly
+        let spacing = Self.spans[zoom] / 111 / Double(min(Self.grid(zoom).cols, 24)) // degrees, roughly: a 24th of the view, a 12th of a town
         let moved = abs(centre.latitude - here.latitude) > spacing || abs(remainder(centre.longitude - here.longitude, 360)) > spacing
         // made up (nothing on disk, or a cache from another grid, which forecast(zoom:) doesn't keep) counts as stale
-        let stale = forecasts[zoom] == nil || abs(Date().timeIntervalSince(updated(zoom: zoom) ?? .distantPast)) > Self.every
+        let stale = forecasts[zoom] == nil || abs(Date().timeIntervalSince(updated(zoom: zoom) ?? .distantPast)) > Self.schedule(zoom).every
         let since = abs(Date().timeIntervalSince(lastTry[zoom] ?? .distantPast))
         guard force ? since > Self.cooldown : since > 600 && (stale || moved) else { return }
-        lastTry[zoom] = Date()
         let points = Self.points(around: here, zoom: zoom)
+        guard calls.allows(points.count) else { return }
+        lastTry[zoom] = Date()
+        Task { await fetch(points, zoom: zoom, into: file) }
+    }
+
+    /// Asks Open-Meteo for a zoom's points, a request at a time as `requests` splits them, and keeps the forecast, in
+    /// memory and on disk. Half the continent takes a little over three minutes, its requests a minute apart. Gives
+    /// up at a request that fails, and the next poll starts again. Returns the replies as one, for a test to keep.
+    @discardableResult func fetch(_ points: [CLLocationCoordinate2D], zoom: Int, into file: URL) async -> [Point]? {
+        let requests = Self.requests(zoom), (cols, rows) = Self.grid(zoom)
+        var replies: [[Point]] = []
+        for request in requests {
+            guard let reply = await ask(request.map { points[$0] }, zoom: zoom) else { return nil }
+            replies.append(reply)
+            // nothing real to show yet: the first of several requests is the whole view on a grid half as fine
+            if forecasts[zoom] == nil, requests.count > 1, let coarse = Self.forecast(from: reply, cols: (cols + 1) / 2, rows: (rows + 1) / 2) {
+                show(coarse, zoom: zoom)
+            }
+        }
+        let landed = await Task.detached { [replies] () -> ([Point], Forecast, Data)? in
+            let reply = Self.gathered(replies, from: requests)
+            return Self.forecast(from: reply, cols: cols, rows: rows).map { (reply, $0, $0.kept) }
+        }.value
+        guard let (reply, forecast, data) = landed else { return nil }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file)
+        for earlier in ["wind-\(zoom).json", "wind-\(zoom)-2.json"] { // the replies kept before 2026-12-08
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent().appending(path: earlier))
+        }
+        show(forecast, zoom: zoom)
+        return reply
+    }
+
+    /// Takes a forecast as a zoom's and tells the scenes showing it.
+    func show(_ forecast: Forecast, zoom: Int) {
+        forecasts[zoom] = forecast
+        NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
+
+    /// The replies to a zoom's `requests` as one reply, in the grid's order.
+    nonisolated static func gathered(_ replies: [[Point]], from requests: [[Int]]) -> [Point] {
+        var merged = [Point?](repeating: nil, count: requests.joined().count)
+        for (request, reply) in zip(requests, replies) { for (place, point) in zip(request, reply) { merged[place] = point } }
+        return merged.compactMap { $0 }
+    }
+
+    /// One request: the hourly wind at some points, sent once the minute has room for them (`WindCalls`). Tried a
+    /// second time if it fails, since Open-Meteo refused a connection now and then in the trial of 2026-12-03, and
+    /// nil if that fails too. Decoded off the main thread: a reply is up to a megabyte.
+    private func ask(_ points: [CLLocationCoordinate2D], zoom: Int) async -> [Point]? {
         var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         url.queryItems = [
             URLQueryItem(name: "latitude", value: points.map { String(format: "%.2f", $0.latitude) }.joined(separator: ",")), // ~1 km, as Weather
             URLQueryItem(name: "longitude", value: points.map { String(format: "%.2f", $0.longitude) }.joined(separator: ",")),
             URLQueryItem(name: "hourly", value: "wind_speed_10m,wind_direction_10m"),
-            URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "24"),
+            URLQueryItem(name: "past_hours", value: "1"), URLQueryItem(name: "forecast_hours", value: "\(Self.schedule(zoom).hours)"),
             URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "cell_selection", value: "nearest"),
         ] + (zoom == 2 ? [URLQueryItem(name: "models", value: "gfs_global")] : []) // one model for half a continent, see the type's note
-        Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url.url!), let forecast = Self.forecast(from: data, zoom: zoom)
-            else { return }
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: file)
-            try? FileManager.default.removeItem(at: file.deletingLastPathComponent().appending(path: "wind-\(zoom).json")) // the reply before 2026-12-03
-            forecasts[zoom] = forecast
-            NotificationCenter.default.post(name: Self.changed, object: nil)
+        while !calls.fits(points.count) { try? await Task.sleep(for: .seconds(5)) }
+        let sent = Date()
+        calls.add(points.count, at: sent)
+        for wait in [0, 20] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard let (data, response) = try? await URLSession.shared.data(from: url.url!), (response as? HTTPURLResponse)?.statusCode == 200,
+                  let reply = await Task.detached(operation: { try? JSONDecoder().decode([Point].self, from: data) }).value,
+                  reply.count == points.count else { continue }
+            return reply
         }
+        calls.add(-points.count, at: sent) // it never arrived, so Open-Meteo didn't count it either
+        return nil
     }
 
     /// When the forecast on disk for a zoom arrived.
@@ -404,42 +483,50 @@ final class WindScene: SKScene, BatteryPaced {
         } }
     }
 
+    /// A point of an Open-Meteo reply: the model's cell nearest the one asked for, and each hourly variable asked
+    /// for under Open-Meteo's name for it.
+    struct Point: Codable {
+        var latitude: Double, longitude: Double, hourly: [String: [Double?]]
+    }
+
     /// A forecast from an Open-Meteo reply for a zoom's grid of points.
     static func forecast(from reply: Data, zoom: Int) -> Forecast? {
         let (cols, rows) = grid(zoom)
-        struct Point: Decodable {
-            struct Hourly: Decodable {
-                let time: [Double], speed: [Double?], from: [Double?]
-                enum CodingKeys: String, CodingKey { case time, speed = "wind_speed_10m", from = "wind_direction_10m" }
-            }
-            let latitude: Double, longitude: Double, hourly: Hourly
-        }
-        guard let points = try? JSONDecoder().decode([Point].self, from: reply), points.count == cols * rows,
-              let times = points.first?.hourly.time, !times.isEmpty else { return nil }
+        return (try? JSONDecoder().decode([Point].self, from: reply)).flatMap { forecast(from: $0, cols: cols, rows: rows) }
+    }
+
+    /// A forecast from a reply's points, in the order of a grid of `cols` by `rows`.
+    nonisolated static func forecast(from points: [Point], cols: Int, rows: Int) -> Forecast? {
+        guard points.count == cols * rows, let times = points.first?.hourly["time"]?.compactMap({ $0 }), !times.isEmpty else { return nil }
         // the middle of the grid; the reply's points are the model's cells nearest the ones asked for
         let first = points[0].longitude
         var forecast = Forecast(centre: CLLocationCoordinate2D(
             latitude: WindMap.latitude(northing: points.map { WindMap.northing($0.latitude) }.reduce(0, +) / Double(points.count)), // the map's middle row
             longitude: first + points.map { remainder($0.longitude - first, 360) }.reduce(0, +) / Double(points.count)),
-            cols: cols, rows: rows, times: times)
-        for h in times.indices {
-            var u = [Float](), v = [Float]()
-            for point in points {
-                let speed = h < point.hourly.speed.count ? point.hourly.speed[h] ?? 0 : 0
-                let from = (h < point.hourly.from.count ? point.hourly.from[h] ?? 0 : 0) * .pi / 180
-                u.append(Float(-speed * sin(from)))
-                v.append(Float(-speed * cos(from)))
-            }
-            forecast.u.append(u)
-            forecast.v.append(v)
-        }
+            cols: cols, rows: rows, times: times, held: Set(points[0].hourly.keys))
+        (forecast.u, forecast.v) = wind(points, at: "10m", hours: times.count)
         return forecast
+    }
+
+    /// The wind at one of a reply's heights, by Open-Meteo's name for it: its speed and the direction it comes from
+    /// as components toward east and north, at each hour and point. Calm where the reply has no value.
+    private nonisolated static func wind(_ points: [Point], at height: String, hours: Int) -> (u: [[Float]], v: [[Float]]) {
+        var u = [[Float]](repeating: [Float](repeating: 0, count: points.count), count: hours), v = u
+        for (p, point) in points.enumerated() {
+            let speeds = point.hourly["wind_speed_" + height] ?? [], froms = point.hourly["wind_direction_" + height] ?? []
+            for h in 0..<min(hours, speeds.count, froms.count) {
+                let speed = speeds[h] ?? 0, from = (froms[h] ?? 0) * .pi / 180
+                u[h][p] = Float(-speed * sin(from))
+                v[h][p] = Float(-speed * cos(from))
+            }
+        }
+        return (u, v)
     }
 
     /// The forecast for a zoom, from memory or the disk cache, or a made-up breeze with a low to the north-east.
     func forecast(zoom: Int) -> Forecast {
         if let known = forecasts[zoom] { return known }
-        if let data = try? Data(contentsOf: Self.cache(zoom)), let cached = Self.forecast(from: data, zoom: zoom) {
+        if let data = try? Data(contentsOf: Self.cache(zoom)), let cached = Forecast(kept: data), (cached.cols, cached.rows) == Self.grid(zoom) {
             forecasts[zoom] = cached
             return cached
         }
@@ -455,10 +542,11 @@ final class WindScene: SKScene, BatteryPaced {
 
     /// The wind at a moment, blended between forecast hours, smoothly upsampled (Catmull–Rom) to `texels` as
     /// RGBA bytes: east and north in red and green, 0.5 for calm, ±1 for `vmax`, the strongest wind in the forecast;
-    /// and in blue how hard it converges there, which the shader took four more reads a pixel to find.
-    func texels(zoom: Int, at date: Date) -> (bytes: [UInt8], vmax: Float) { Self.texels(forecast(zoom: zoom), at: date) }
+    /// and in blue how hard it converges there, which the shader took four more reads a pixel to find. `strong` is
+    /// what brightness and colour take as a strong wind: `vmax`, but for half the continent's finer grid.
+    func texels(zoom: Int, at date: Date) -> (bytes: [UInt8], vmax: Float, strong: Float) { Self.texels(forecast(zoom: zoom), at: date) }
 
-    static func texels(_ forecast: Forecast, at date: Date) -> (bytes: [UInt8], vmax: Float) {
+    static func texels(_ forecast: Forecast, at date: Date) -> (bytes: [UInt8], vmax: Float, strong: Float) {
         let t = date.timeIntervalSince1970, times = forecast.times
         let h = max((times.lastIndex { $0 <= t } ?? 0), 0), next = min(h + 1, times.count - 1)
         let f = Float(next > h ? min(max((t - times[h]) / (times[next] - times[h]), 0), 1) : 0)
@@ -466,6 +554,21 @@ final class WindScene: SKScene, BatteryPaced {
         let v = zip(forecast.v[h], forecast.v[next]).map { $0 + ($1 - $0) * f }
         var vmax: Float = 3
         for k in forecast.u.indices { for i in forecast.u[k].indices { vmax = max(vmax, hypot(forecast.u[k][i], forecast.v[k][i])) } }
+        // A grid finer than 24 × 16 finds single cells far above everything round them (the Rocky Mountain Front at
+        // 25 m/s on a night when nothing else passed 19), and the whole map scaled to one of those was a third dimmer
+        // than the grid of before drew it. So there a strong wind is the strongest that four neighbouring points
+        // share, over the forecast's first day, which is as far as a forecast ran before.
+        var strong = vmax
+        if forecast.cols > 24 {
+            strong = 3
+            for k in forecast.u.indices.prefix(25) {
+                let speed = zip(forecast.u[k], forecast.v[k]).map { hypot($0, $1) }
+                for j in 0..<forecast.rows - 1 { for i in 0..<forecast.cols - 1 {
+                    let at = j * forecast.cols + i
+                    strong = max(strong, min(speed[at], speed[at + 1], speed[at + forecast.cols], speed[at + forecast.cols + 1]))
+                } }
+            }
+        }
 
         let (tx, ty) = texels
         var bytes = [UInt8](repeating: 255, count: tx * ty * 4), fine = (u: [Float](repeating: 0, count: tx * ty), v: [Float](repeating: 0, count: tx * ty))
@@ -484,7 +587,7 @@ final class WindScene: SKScene, BatteryPaced {
             let converging = -(fine.u[r] - fine.u[l] + fine.v[t] - fine.v[d]) / max(hypot(fine.u[y * tx + x], fine.v[y * tx + x]), 1)
             bytes[(y * tx + x) * 4 + 2] = UInt8((min(max(0.5 + 0.5 * converging, 0), 1) * 255).rounded())
         } }
-        return (bytes, vmax)
+        return (bytes, vmax, strong)
     }
 
     /// Catmull–Rom interpolation of a grid of `size` columns and rows at a point in grid units, clamped at the edges.
