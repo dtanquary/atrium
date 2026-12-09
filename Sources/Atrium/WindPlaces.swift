@@ -63,10 +63,10 @@ struct WindPlace {
     /// four looks of 96 fit a minute, where a look on the grid half the continent had before 2026-12-08, 384, was
     /// one a minute, with the made-up breeze over every place flipped to sooner.
     static let first = (cols: 12, rows: 8)
-    /// How long a place stays picked before its forecast is asked in full (flipping through the menu is over by
-    /// then, and the hour has room for two in full beside every place's look), how soon one with nothing real to
-    /// show asks again, and how long a place's forecast is kept on disk: its hours have run out by then.
-    static let settle: TimeInterval = 10 * 60, retry: TimeInterval = 90, keep: TimeInterval = 2 * 86400
+    /// How long a place stays picked before its forecast is asked in full (browsing the menu, however slowly, is
+    /// over by then, and no hour can hold more than two in full), how soon one with nothing real to show asks
+    /// again, and how long a place's forecast is kept on disk: its hours have run out by then.
+    static let settle: TimeInterval = 30 * 60, retry: TimeInterval = 90, keep: TimeInterval = 2 * 86400
 
     /// When the place on show was picked, if it was in this run of the app: one picked before launch is where the
     /// user has settled.
