@@ -37,7 +37,7 @@ None of its own: no row in Settings, nothing new stored, nothing fetched.
 
 **The lookup.** The picture is mapped by direction and fixed to the world: across by bearing, up by elevation. So its perspective is the photograph's own, and nothing is assumed about the skyline: the sky is drawn to the horizon and the ground covers what it covers (checked over a flat ground, `flat=1` below).
 
-**The light** is the sky shader's own. `WeatherScene.skyShader` is now joined from five parts (`skySource`: `start`, `density`, `light`, `lumps`, `end`), the same lines in the same order, so the noise sky's source is byte for byte what it was. `PhotoSky.shader` joins `start + its own density + light + its own lumps + end`: the photograph only replaces where the layer is (`density`: `d`, `du`, `ds`) and how its underside varies (`lumps`: `base` and `flashTex`). Every other line is shared: the layer's light and the CIE overcast gradient, the sunset under the deck, the far fade into the horizon's grey, the pale-sliver fix of 0.145.1 (the lowest two degrees), lightning, fog, the night's blue and the tone curve. A fix to one sky reaches both. By night the structure is turned over (`1/structure`): a deck lit from below by towns is brightest where it is thick.
+**The light** is the sky shader's own. `WeatherScene.skyShader` is now joined from five parts (`skySource`: `start`, `density`, `light`, `lumps`, `end`), the same lines in the same order, so the noise sky's source is byte for byte what it was. `PhotoSky.shader` joins `start + its own density + light + its own lumps + end`: the photograph only replaces where the layer is (`density`: `d`, `du`, `ds`) and how its underside varies (`lumps`: `base` and `flashTex`). Every other line is shared: the layer's light and the CIE overcast gradient, the sunset under the deck, the far fade into the horizon's grey, the pale-sliver fix of 0.145.1 (the lowest two degrees), lightning, fog, the night's blue and the tone curve. A fix to one sky reaches both. By night the structure is turned over (`1/structure`): a deck lit from below by towns is brightest where it is thick. The storm is drawn strongest, so its thickest hundredth is 3.5 times the deck's own grey by night (overcast's 2.3, rain's 1.4): a pale bank in a dark sky, about 55 of 255 against 25.
 
 **Strength.** `structure = pow(raw, K) / NORM`, K from the table above. A power of something spread about 1 has a higher mean, so `NORM = 1 + K(K−1)/2 · spread²` takes it back out and a stronger sky is no brighter.
 
@@ -75,21 +75,21 @@ What to know before leaning on it:
 
 ## Cost
 
-Per frame at 3024 × 1964 in the render test (debug build, `SKRenderer`, mean of 30 frames, this Mac), the noise deck then the photograph:
+Per frame at 3024 × 1964 in the render test (debug build, `SKRenderer`, mean of 30 frames, this Mac), the noise deck then the photograph, both in one run on the final code, over the hours rendered (noon, sunset, night, and dawn where there is one):
 
 | Weather | GPU before | GPU after | CPU before | CPU after |
 |---|---|---|---|---|
-| Overcast | 0.46 ms | 0.43 to 0.45 | 0.42 | 0.40 |
-| Drizzle | 0.81 | 0.77 | 0.39 | 0.48 |
-| Rain | 0.80 | 0.76 to 0.78 | 0.39 | 0.44 |
-| Snow | 1.15 | 1.10 | 0.45 | 0.49 |
-| Thunderstorm | 0.78 | 0.74 | 0.36 | 0.44 |
+| Overcast | 0.45 to 0.51 ms | 0.42 to 0.50 | 0.37 to 0.42 | 0.40 to 0.43, once 0.82 |
+| Drizzle | 0.80 to 0.81 | 0.76 to 0.78 | 0.41, once 0.69 | 0.39 to 0.49 |
+| Rain | 0.80 to 0.81 | 0.76 to 0.77 | 0.40 to 0.43 | 0.38 to 0.48 |
+| Snow | 1.11 to 1.15 | 1.08 to 1.14 | 0.42 to 0.46 | 0.40 to 0.50 |
+| Thunderstorm | 0.77 to 0.78 | 0.73 to 0.75 | 0.41 to 0.43 | 0.43 to 0.47 |
 
-Two look-ups of one picture replace six of the noise, so the GPU's share is the same or a little less. The CPU's is the same within what a run varies by (0.1 ms).
+Two look-ups of one picture replace six of the noise, so the GPU's share is the same or a little less. The CPU's is the same within what a run varies by (0.1 ms; the two odd ones, one on each side, came with other sessions' builds running beside the test). All of it is well inside 2 ms and 2 ms.
 
 - **Memory:** 8.4 MB of texture for the one photograph showing (4097 × 512 as RGBA; measured 8.2 to 8.5 MB). At full size (8192 × 1024, 33.6 MB) the sky couldn't be told from it at 100% on a 2x render, side by side, so it stays half size.
 - **In the app:** 427 KB for the three pictures.
-- **Building a scene:** making a `PhotoSky` and its shader takes 1.6 ms of the main thread (debug). Its picture is decoded off it, in 7 ms. Made the plain way (`SKTexture(image:)`) it was decoded on the spot, 9.5 ms of the main thread, which is why it is made by name. Scene build times were the same before and after (290 to 340 ms in debug).
+- **Building a scene:** making a `PhotoSky` and its shader takes 1.6 ms of the main thread (debug). Its picture is decoded off it, in 7 to 10 ms (17 to 21 for the first of a run, its file read cold). Made the plain way (`SKTexture(image:)`) it was decoded on the spot, 9.5 ms of the main thread, which is why it is made by name. Scene build times were the same before and after (290 to 340 ms in debug).
 - **The first frame ever** of each kind compiles its shader, about 150 ms, as the noise sky's does at each new screen shape; after that 6 to 9 ms. The five kinds are five sources (the strength is written into the source).
 - With the look off nothing is made, loaded or compiled.
 
@@ -133,7 +133,9 @@ SKIES_DIR=/some/dir SKIES_LOOKS="overcast:weather.lock=3,hour=12,weather.seed=3,
 
 A look is `name:key=value,…`. `hour` (12), `seconds` before the picture (4; 2.5 for a storm stays ahead of its first lightning), `png=1`, `w`, `h`, `scale`, `movie=<seconds>` with `fps`, `cover=0.7` (a broken layer), `flat=1` (a flat ground), `code`, `wind`, `from` (weather in a wind of one's own); any other key is a setting, put back after. `hour=7.2` faces the sunrise, 16.4 is sunset, 22 night. `weather.lock`: 3 overcast, 4 fog, 5 drizzle, 6 rain, 7 snow, 8 thunderstorm.
 
-**Hidden means unchanged.** 22 looks (every kind at noon; the grey ones at sunset, night and dawn too) were rendered on main's code and again on this branch with `unfinished` unset, and their hashes compared: all 22 the same, pixel for pixel. The list is in the report of the build; any look above with `unfinished` left out is one of them.
+**Hidden means unchanged.** 20 looks were rendered at 3024 × 1964 on main's code and again on this branch with `unfinished` unset, and the hashes of their pixels compared: all the same. They are the eight kinds at noon; partly cloudy, overcast, drizzle, rain, snow and the storm at sunset; overcast, rain, snow and the storm at night; overcast and the storm at dawn, facing the sunrise. Two were rendered twice in each run, to show a render repeats. With `unfinished` set and `weather.without.skies=1` overcast is the same picture too, and fog and the blue days don't change with `unfinished` set.
+
+**Murmuration** shares `WeatherSky.swift`, which this look doesn't touch. Rendered with its flock and its evening pinned (`MURMURATION_SEED=7 MURMURATION_EVENING=0.4 SNAPSHOT_SCENE=Murmuration ./test.sh --filter everySceneRenders`) on main's code and on this branch, all 5,939,136 pixels are the same, and `./test.sh Murmuration` passes. Without the evening pinned two renders of the same code differ, so pin both.
 
 **The bake:** `python3 -I docs/weather/skies-bake.py <folder of the three 8k .hdr> Sources/Atrium/Resources` (numpy, Pillow, ffmpeg). It prints each sky's spread and quantiles, which `PhotoSky.Photo` holds.
 
@@ -142,6 +144,7 @@ A look is `name:key=value,…`. `hour` (12), `seconds` before the picture (4; 2.
 - The photograph stops at 45° up and its top five degrees fade to plain. A landscape screen's top is 24° up (27° at 4:3) and never sees that; a portrait display's top is 47° up, and its top ninth shows the deck fading to plain.
 - The broken layer's `du = ds = d`, its straight-line threshold, and its 30 uniforms (above).
 - One picture per kind: two rainy days in a row are the same sky at another bearing.
+- By night the pale bank is the photograph's darkest cloud turned over, as strong as the day's bright gaps. If it reads as a break in the cloud, the storm's night wants a gentler strength than its day.
 - The motion's far field is carried by the turn alone in the long run, so a wind blowing straight at the viewer moves the sky and never changes it.
 - The strength is written into the shader's source, so each kind compiles its own.
 
