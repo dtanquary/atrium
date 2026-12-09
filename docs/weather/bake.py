@@ -162,6 +162,7 @@ def main():
     p.add_argument("--roll", type=float, default=0, help="degrees to turn the source anticlockwise first, to level a horizon that drops to the right; the other coordinates are then the turned picture's")
     p.add_argument("--flat", type=float, help="for flat ground or sea, with --horizon-row: the height in metres the scene's camera would see it from. Its distances are then a plane's meeting the horizon row, all of it under that row is land, and what stands over the row is as far as --far")
     p.add_argument("--standing", type=float, default=0, help="with --flat: what the model reads as nearer than this fraction of the plane's distance stands up from the ground and takes the model's distance (a butte, a sea stack: 0.5; default 0, nothing does)")
+    p.add_argument("--backdrop", help="'tol[,gain]': for far land seen through a lot of air with near things standing against it (saguaros before blue mountains): land within tol (about 0.16) of the far skyline's own colour, and joined to it, is as far as --far, and what stands against it takes the distance of its own middle, and none further than what it stands on. The model blurs the two together, which drew a halo round each saguaro in haze and fog. With gain, the backdrop's values in the photo are multiplied by it: a far range is pale with the photograph's own haze, which the scene adds again")
     p.add_argument("--sky", type=float, default=0.006, help="inverse depth (0..1 over the picture) under which a pixel is coarsely sky")
     p.add_argument("--sky-bright", type=float, help="also require sky to be at least this bright (0..1): holds pale far ridges the depth loses")
     p.add_argument("--sky-key", type=float, help="for a plain sky, clear or overcast: the coarse sky is instead whatever is within this (about 0.06) of the sky's own colour at that height, followed down from the top row, and joined to the top. Finds a far tree line and pale roofs, which the model reads as sky; clouds in the sky would be kept as land")
@@ -276,6 +277,28 @@ def main():
         k = (near - far) / (1 / (o.near + BACK) - 1 / (o.far + BACK))
         s = far - k / (o.far + BACK)
         km = np.maximum(k / np.maximum(inv - s, k / 40) - BACK, 0)
+    if o.backdrop:
+        # ponytail: a colour key. Good while the far land is one family of colour (blue with air) that nothing
+        # standing in front of it shares; rock of many colours wants a mask drawn by hand.
+        tol, gain = [float(v) for v in (o.backdrop.split(",") + ["1"])[:2]]
+        under = np.clip((skyline * PH).astype(int) + 8, 0, PH - 1)   # a little under the skyline, column by column
+        tone = np.median(colour[under, np.arange(PW)], axis=0)
+        labels, _ = ndi.label((np.abs(ndi.gaussian_filter(colour, (1, 1, 0)) - tone).max(axis=2) < tol) & (alpha > 0.5))
+        keep = np.unique(labels[under, np.arange(PW)])
+        backdrop = np.isin(labels, keep[keep > 0])
+        assert backdrop.any(), "--backdrop: no land of the far skyline's colour within that tolerance"
+        cover = resize(backdrop.astype(np.float32), (AW, AH), Image.BOX)   # how much of each of the map's pixels it is
+        back = cover > 0.5
+        # What borders the backdrop takes the nearest distance within 4 px of the map, its own middle's, and is no
+        # further than what it stands on (a thin saguaro the model never saw). A pixel part backdrop is that part far.
+        rim = ndi.binary_dilation(back, iterations=4) & land
+        front = np.where(rim, ndi.minimum_filter(np.where(back, np.inf, km), size=9), km)
+        front = np.where(np.isfinite(front), front, o.far)
+        for y in range(AH - 2, -1, -1):
+            front[y] = np.where(rim[y] & ~back[y + 1], np.minimum(front[y], front[y + 1]), front[y])
+        km = np.exp(np.log(front + BACK) * (1 - cover) + np.log(o.far + BACK) * cover) - BACK
+        colour = colour * (1 + (gain - 1) * ndi.gaussian_filter(backdrop.astype(np.float32), 1)[..., None])
+        print(f"  the backdrop: {cover[land].mean():.1%} of the land, the colour " + " ".join(f"{v:.2f}" for v in tone))
     red = fill(np.clip(np.log1p(3.1 * km) / np.log(32), 0, 1))
 
     # Trees: a leaf's fine texture, darker than the ground round it.

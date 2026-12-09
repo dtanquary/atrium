@@ -72,8 +72,15 @@ struct WeatherPlace: Sendable, Equatable {
     static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", top: 0.34, level: 0.158, brightness: 1.20,
                                        mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
 
+    /// Saguaros and creosote scrub in Sonoran Desert National Monument, Arizona, on a cloudy January morning, to blue
+    /// mountains (Bob Wick, Bureau of Land Management, public domain). One saguaro stands well into the sky, so the
+    /// photograph's top edge sits high. Desert: nothing follows the seasons, and no mist lies on it. The mountains
+    /// are as far as the map goes, found by their colour (`bake.py --backdrop`), so a saguaro stands clear of them in haze.
+    static let sonoran = WeatherPlace(name: "Sonoran Desert", file: "weather-ground-sonoran", top: 0.78, level: 0.555, brightness: 1.69,
+                                      mist: nil, year: .none)
+
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois]
+    static let all = [fortOrd, illinois, sonoran]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
