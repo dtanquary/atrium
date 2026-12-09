@@ -45,6 +45,22 @@ enum WeatherLive {
     /// where the true number left a blank grey screen.
     static func rainVeil(_ mmPerHour: Double) -> Double { (1 - exp(-rainExtinction(mmPerHour))) / 0.45 }
 
+    /// Weather's sky shader or its ground shader for rain and snow drawn by their rate: where the veil is thick
+    /// (the fog bank the two draw from 0.35 to 0.5 of `u_fog`) it takes the deck's own grey, the same right across.
+    /// As written, the bank takes a twelfth of its light from the clear sky's horizon in its own column, the sunset
+    /// showing under the deck: right for the thin veil rain had, but a heavy rain's veil is most of the picture, and
+    /// at a low Sun it stood pale and pink in pillars, far lighter than the cloud it fell from. 1.7 times the
+    /// deck's grey is about what the bank comes to at noon. A second source, so that nothing changes while this is
+    /// hidden.
+    static func veiled(_ shader: String) -> String {
+        shader.contains(bankLight) ? shader.replacingOccurrences(of: bankLight, with: "bank = u_deck.rgb * 1.7;")
+            : shader.replacingOccurrences(of: thinVeil, with: "vec3 veil = mix(haze, u_deck.rgb * 1.7, smoothstep(0.35, 0.5, u_fog)); "
+                + "vec3 fogCol = mix(veil, vec3(dot(veil, vec3(0.3, 0.5, 0.2))), 0.7) * 0.95;")
+    }
+    /// The lines `veiled` rewrites: the sky's fog colour, and the horizon's light in the ground's bank.
+    static let thinVeil = "vec3 fogCol = mix(haze, vec3(dot(haze, vec3(0.3, 0.5, 0.2))), 0.7) * 0.95;"
+    static let bankLight = "bank = mix(min(low, vec3(mix(40.0, 1.5, u_deck.a))), bank, u_deck.a);"
+
     /// How hard the wind blows `seconds` into the hour, from 0 at its mean to 1 at the reported gusts: a gust every
     /// twelve seconds or so, some of them missed. Whole numbers of swings to the hour, so the clock's wrap is no jump.
     static func gust(_ seconds: Double) -> Double {
@@ -75,9 +91,9 @@ enum WeatherLive {
     void main() {
         vec2 pts = v_tex_coord * u_size;
         float t = u_clock;
-        // Heavier rain comes in sheets: bands of more of it that cross with the wind.
-        float band = noise(vec2(pts.x * 0.0021 - u_sheet.z, pts.y * 0.0007 + t / 18.0));
-        float sheet = 1.0 + u_sheet.x * (smoothstep(0.3, 0.7, band) * 1.5 - 0.6);
+        // Heavier rain comes in sheets: bands of more of it that lean as the rain does and cross with the wind.
+        float band = noise(vec2((pts.x + pts.y * u_sheet.w) * 0.0021 - u_sheet.z, pts.y * 0.0011 + t / 18.0));
+        float sheet = 1.0 + u_sheet.x * (smoothstep(0.25, 0.75, band) * 1.2 - 0.3); // a lull is still rain
         float rain = streaks(pts, t, 0.0, u_rate.x * sheet, u_sheet.w, u_fall.yz) + streaks(pts, t, 1.0, u_rate.y * sheet, u_sheet.w, u_fall.yz)
             + streaks(pts, t, 2.0, u_rate.z * sheet, u_sheet.w, u_fall.yz) + streaks(pts, t, 3.0, u_rate.w * sheet, u_sheet.w, u_fall.yz)
             + streaks(pts, t, 4.0, u_fall.x * sheet, u_sheet.w, u_fall.yz);

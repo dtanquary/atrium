@@ -62,13 +62,23 @@ defaults delete com.dtanquary.atrium weather.rate                  # and the oth
   rate eases to another no streak moves: more of them appear. (The mock-up scaled the grid itself by the rate, which
   could not ease: every streak would have moved each frame.) The table is a look, set against the mock-up's tiles; the
   physics behind its direction is that harder rain is bigger drops falling faster.
-- **Sheets:** above 2 mm/h the share of cells varies across the picture by a slow noise that crosses with the
-  wind, 0.4 of the way at 8 mm/h and fully at 60. The same noise thickens a film over everything, for the rain too
-  far off to see as streaks.
+- **Sheets:** above 2 mm/h the share of cells varies across the picture by a slow noise that leans as the rain does
+  and crosses with the wind, 0.4 of the way at 8 mm/h and fully at 60: from 0.7 of the table's share in a lull to 1.9
+  in a sheet (a lull is still rain: at 0.4 it was thinner at 60 mm/h than light rain is). The same noise thickens a
+  film over everything, for the rain too far off to see as streaks, a tenth of the picture at most: at a fifth, a
+  sheet at 60 mm/h stood in the sky as a blue wedge with an edge.
 - **The hills fade** by rain's own extinction, 0.25·R^0.63 per km (`rainExtinction`), drawn as the fog the sky and
   ground already draw (`rainVeil` → `u_fog`): 0.19 at 0.2 mm/h, 0.71 at 2, 1.34 at 8, 1.9 at 25. Settings' Drizzle,
-  0.3 mm/h, comes out at 0.25, which is what drizzle always had. **A thunderstorm is held to 0.35**: above it the far
-  hills took the colour of the storm's bright band and stood lighter than the sky over them.
+  0.3 mm/h, comes out at 0.25, which is what drizzle always had. **A thunderstorm keeps the veil it had** (0.25),
+  whatever its rate: a thicker one covers the bright band under its base, which is the storm's picture, and carried
+  that band's colour higher up the sky. Its streaks and sheets go by the rate like any rain's.
+- **A thick veil is the deck's own grey** (`WeatherLive.veiled`). The sky and the ground draw a veil in the colour of
+  the horizon in each column, and under a deck a twelfth of that is still the clear sky beyond it: right for the thin
+  veil rain had, but at 8 mm/h the veil is most of the picture, and with the Sun low it stood pale and pink in a
+  pillar over the Sun, far lighter than the cloud it fell from. So rain and snow by rate build the sky and the ground
+  from a second source in which the veil, from 0.35 to 0.5 of `u_fog` (where the ground's fog bank comes in), turns to
+  1.7 times the deck's grey, the same right across: about what it came to at noon, so noon looks as it did, and rain
+  at dusk is dark and even. One line differs in each shader, and a test checks both were found.
 - **Lean and gusts:** the lean is the wind across the view over 8.5 m/s, at most 1.2 (50° from upright), and the fine
   layers, which fall slower, lean up to 1.8 times as far. The wind swings between its mean and the reported gusts
   (`WeatherLive.gust`, a gust every twelve seconds or so, some missed), a whole number of swings to the hour so the
@@ -149,19 +159,22 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 | Partly cloudy, 12 km | 0.56 → 0.53 | 0.62 → 0.59 |
 | Overcast, 5 km | 0.41 → 0.40 | 0.47 → 0.48 |
 | Clear night, 12 km | 0.40 → 0.45 | 0.54 → 0.55 |
-| Drizzle, 0.2 mm/h | 0.46 → 0.45 | 0.80 → 0.98 |
-| Rain, 2 mm/h | 0.44 → 0.49 | 0.81 → 0.97 |
-| Rain, 8 mm/h | 0.43 → 0.47 | 0.80 → 0.98 |
-| Rain, 25 mm/h | 0.48 → 0.46 | 0.80 → 0.98 |
-| Thunderstorm, 16 mm/h | 0.47 → 0.47 | 0.79 → 0.95 |
-| Snow, 0.5 cm/h at −8 °C | 0.50 → 0.49 | 1.13 → 1.14 |
-| Snow, 4 cm/h at +0.5 °C | 0.53 → 0.50 | 1.12 → 1.13 |
+| Drizzle, 0.2 mm/h | 0.55 → 0.54 | 0.81 → 0.96 |
+| Rain, 2 mm/h | 0.52 → 0.64 | 0.81 → 0.96 |
+| Rain, 8 mm/h | 0.63 → 0.58 | 0.80 → 0.95 |
+| Rain, 25 mm/h | 0.54 → 0.57 | 0.81 → 0.95 |
+| Thunderstorm, 16 mm/h | 0.63 → 0.60 | 0.80 → 0.95 |
+| Snow, 0.5 cm/h at −8 °C | 0.65 → 0.57 | 1.13 → 1.11 |
+| Snow, 4 cm/h at +0.5 °C | 0.60 → 0.53 | 1.14 → 1.12 |
 
 - **Haze costs the frame nothing**, clear or cloudy: no shader changed and no uniform was added (the sky's shader
   has 29 and room for one more, `docs/weather.md`). The differences above are the run's noise.
-- **Rain costs 0.17 ms more GPU** at every rate (a fifth layer and the sheets' noise). It is a second shader source,
-  chosen as the scene is built, so rain while hidden runs the shader it had.
-- **Snow costs the same.**
+- **Rain costs 0.15 ms more GPU** at every rate (a fifth layer and the sheets' noise). It is a second shader source,
+  chosen as the scene is built, so rain while hidden runs the shader it had. The rain and snow rows were measured
+  again after the last change (the veil's grey, the sheets' lean), the dry rows before it; the CPU column moves by
+  0.1 ms from run to run with other sessions at work.
+- **Snow costs the same**, and so does the sky's and the ground's second source: one `mix` more in the sky's veil,
+  one fewer in the ground's.
 - **Building the scene** took the same with the looks on as off (309 to 348 ms in this debug build either way, the
   first frame 6 to 10 ms). The first sky is baked on the main thread as it always was; with haze it marches 128 more
   rays, one for each column's horizon, beside the 12,288 it had.
@@ -171,7 +184,10 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 - `ponytail:` the rain's gusts are one swing of the wind for the whole sheet, by the clock. The wind on the land
   (`docs/weather/wind.md`) draws gusts as bands crossing the grass; with both on, the rain and the grass agree in the
   wind's direction, mean and gusts but not in the moment a gust arrives.
-- The thunderstorm's veil is held at 0.35 whatever its rate (above).
+- The thunderstorm's veil is the one it had whatever its rate (above): a storm at 30 mm/h hides its hills no more
+  than one at 6.
+- The veil's grey is the deck's times 1.7, a figure fitted to noon. Through a thick veil a faint spot of the sunset
+  still shows in the notch of the hills where the Sun goes down.
 - The sky's haze changes at a bake: a report with another visibility bakes the sky again at once and fades to it
   over the minute every bake takes, while the ground eases on its own 20 s.
 - Rain and snow restart their pattern once an hour, when the scene's clock wraps, as they always did.
@@ -203,7 +219,8 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
   looks have today's pixels again; with rain and snow by rate left out, rain, snow and a storm do (haze stays out of
   them); with haze left out, clear, partly cloudy and overcast days do; and fog has today's pixels with both on.
 - **The same at any frame rate:** rain at 8 mm/h after 4 s at 15, 30 and 60 fps differs by 0.015 of 255 a pixel on
-  average (6 at most); snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of a pixel apart).
+  average (7 at most), at 15 and 60 by 0.027; snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of
+  a pixel apart).
 
 ## Sources and licences
 - **Open-Meteo** (the report; credited in Settings → About already). Its licence page,

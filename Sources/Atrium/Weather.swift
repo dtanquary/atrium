@@ -290,7 +290,7 @@ class WeatherScene: SKScene, BatteryPaced {
         sky.anchorPoint = .zero
         sky.position.y = size.height * bottom
         // Full: 29 uniforms, against the 30 or so a shader takes (CLAUDE.md). Pack two into one before adding another.
-        let source = Self.skyShader.replacingOccurrences(of: "SKY_BOTTOM", with: String(format: "%.6f", Double(bottom)))
+        let source = (fall == nil ? Self.skyShader : WeatherLive.veiled(Self.skyShader)).replacingOccurrences(of: "SKY_BOTTOM", with: String(format: "%.6f", Double(bottom)))
         sky.shader = SKShader(source: shaderCommon + moonShade + source, uniforms: [
             SKUniform(name: "u_size", vectorFloat2: [Float(size.width), Float(size.height)]), skyBefore, skyAfter, skyBlend,
             cameraUniforms.lens, cameraUniforms.forward, cameraUniforms.right, sunDirection, sunDisc, moonPlace, moonLight,
@@ -1040,7 +1040,7 @@ class WeatherScene: SKScene, BatteryPaced {
         land.zPosition = 5
         let frame = SIMD4<Float>(Float((size.width - width) / 2 / size.width), Float((size.height * top - height) / size.height),
                                  Float(width / size.width), Float(height / size.height))
-        land.shader = SKShader(source: Self.groundShader, uniforms: [
+        land.shader = SKShader(source: fall == nil ? Self.groundShader : WeatherLive.veiled(Self.groundShader), uniforms: [
             SKUniform(name: "u_aux", texture: ground.aux), SKUniform(name: "u_frame", vectorFloat4: frame),
             skyBefore, skyAfter, skyBlend, cameraUniforms.lens, groundLight, groundHaze, groundColour, groundHazeLit, fog, deck, flashAmount, snowCover, backlit, mist, clock, shadowLife, shadowShade, billow, grassSeason, nightUniform,
             SKUniform(name: "u_noise", texture: CloudNoise.texture),
@@ -1397,8 +1397,8 @@ class WeatherScene: SKScene, BatteryPaced {
     private var veil: Float {
         if looks.rate, let rate = conditions.rate {
             if conditions.kind == .snow { return Float(WeatherLive.snowVeil(rate.falling)) }
-            // A storm keeps its thin dark veil: thicker, its far hills took the colour of the bright band beyond it.
-            return Float(min(WeatherLive.rainVeil(rate.falling), conditions.kind == .storm ? 0.35 : .infinity))
+            // A storm keeps the thin veil it had, whatever its rate: a thick one covers the bright band under its base.
+            return conditions.kind == .storm ? conditions.fog : Float(WeatherLive.rainVeil(rate.falling))
         }
         if looks.haze, conditions.dry { return Float(WeatherLive.air(visibility: conditions.visibility).mist) }
         return conditions.fog
@@ -1445,7 +1445,7 @@ class WeatherScene: SKScene, BatteryPaced {
             fallen.z -= 50 * (fallen.z / 50).rounded(.down) // where the sheets' noise repeats
             rainStreaks.vectorFloat4Value = SIMD4<Float>(look.lowHalf.lowHalf)
             rainLook.vectorFloat4Value = SIMD4<Float>(look.lowHalf.highHalf)
-            rainSheets.vectorFloat4Value = [Float(look[8]), Float(min(WeatherLive.rainExtinction(falling[0]) * 0.05, 0.2)), Float(fallen.z), Float(lean)]
+            rainSheets.vectorFloat4Value = [Float(look[8]), Float(min(WeatherLive.rainExtinction(falling[0]) * 0.05, 0.1)), Float(fallen.z), Float(lean)]
         }
     }
 }

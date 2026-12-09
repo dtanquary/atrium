@@ -82,6 +82,7 @@ private let small = CGSize(width: 320, height: 200)
     (heavy.rain, heavy.precipitationTotal) = (6, 6)
     let rain = WeatherScene(size: small, conditions: heavy)
     #expect(uniform("u_rate", in: rain) == nil && uniform("u_precip", in: rain)?.vectorFloat4Value.x == 0.95)
+    #expect(!rain.children.contains { ($0 as? SKSpriteNode)?.shader?.source?.contains("u_deck.rgb * 1.7") == true })
     #expect(uniform("u_fog", in: rain)?.floatValue == 0.25)
     let built = rain.children
     heavy.code = 61
@@ -169,6 +170,8 @@ private let small = CGSize(width: 320, height: 200)
     let streaks = try #require(uniform("u_rate", in: scene)), look = try #require(uniform("u_fall", in: scene))
     let fog = try #require(uniform("u_fog", in: scene)), was = (streaks.vectorFloat4Value, look.vectorFloat4Value, fog.floatValue)
     #expect(uniform("u_haze", in: scene)?.floatValue == 0.05 && abs(Double(was.2) - WeatherLive.rainVeil(1)) < 1e-6)
+    // The sky's and the ground's shaders are the ones whose thick veil is the deck's grey: both lines were found.
+    #expect(built.filter { ($0 as? SKSpriteNode)?.shader?.source?.contains("u_deck.rgb * 1.7") == true }.count == 2)
     var heavy = light
     (heavy.code, heavy.rain, heavy.precipitationTotal) = (65, 6, 6)
     scene.take(heavy)
