@@ -152,6 +152,7 @@ Two research agents, 2026-09-26: one on the look of the reference maps (reading 
   - **6, colour by temperature, he passed over:** not built.
   - **Read for him, his to correct:** "build them" for the palettes is taken as the four the page recommended (Ember, Sunset, Aurora, Brass), not Moss, which repeats Aurora, nor Spectrum, muddy in the middle.
   - 3, 4, 5, 7 and 8 are built hidden as unfinished (`WindScene.Unfinished`) and unhidden on his word.
+  - **Built so far, each with a doc of its own:** 3, the live satellite clouds ([wind/satellite.md](wind/satellite.md), merged 2026-12-08, 0.149.3: "Satellite, live" in the Background menu, NOAA's GOES GeoColor through NASA GIBS, fetched each half hour while Wind is on screen, at most 16 MB kept; judged from renders, not yet on a desktop).
 
 ## Ideas / next steps
 - **From the review of 2026-12-03, mocked up for Dave to pick from** (rendered from real forecasts at 40° N 90° W and four other places with trial code that was never committed; the page of pictures is the Claude artifact "Wind review"). What each would take:
