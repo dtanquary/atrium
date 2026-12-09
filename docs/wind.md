@@ -136,6 +136,13 @@ Two research agents, 2026-09-26: one on the look of the reference maps (reading 
 - **2026-11-16:** after trying the review's changes, asked whether Light Mode should keep the greyer map that Saturation's new standard of 0.4 gives it or go back to the old greens and tans: "the greyer map, whatever looks best on lght mode". It keeps the greyer map.
 
 - **2026-12-03, a review at his asking** ("any ways we can improve fidelity and visuals? any performance gains to be had that dont compromise visuals? any new options/settings or looks you think would work"). He chose: fixes and performance built now on the reviewer's judgement, new looks as mock-ups to pick from first; mock-ups of live satellite clouds, a height setting up to the jet stream, and isobars; colour by temperature, other places and more palettes as smaller additions; and the 30 fps ceiling on mains power behind a switch, to compare before it is decided. Not picked: a forecast time-lapse, a live status line. Built that day: the Mercator map at the display's own pixels, the line's profile, the walk that stops, GFS for half the continent, the town's thinner streaks, the night's amber lights, a display stood on end, and the tile cache's limit.
+- **2026-12-08, his picks from the review's page** (the Claude artifact "Wind review", whose calls are numbered 1 to 8): "30 fps is fine, go with your take for grid, 3 add the clouds, 4 build it, , 5 build it as a switch, 7 other places build it , 8 new palletes build them". So:
+  - **1:** 30 fps is the standard on mains power, and the trial's switch (`wind.cap30`) goes.
+  - **2:** the 47 × 31 grid for half the continent, at the page's take: two fetches a day, 12 hours apart, each with 48 hours of forecast (2,914 calls a day).
+  - **3:** live satellite clouds. **4:** the Height menu (Surface, Cloud level, Jet stream). **5:** isobars as a switch, every 2 hPa with the highs and lows marked, off unless turned on. **7:** a Place menu. **8:** new palettes.
+  - **6, colour by temperature, he passed over:** not built.
+  - **Read for him, his to correct:** "build them" for the palettes is taken as the four the page recommended (Ember, Sunset, Aurora, Brass), not Moss, which repeats Aurora, nor Spectrum, muddy in the middle.
+  - 3, 4, 5, 7 and 8 are built hidden as unfinished (`WindScene.Unfinished`) and unhidden on his word.
 
 ## Ideas / next steps
 - **From the review of 2026-12-03, mocked up for Dave to pick from** (rendered from real forecasts at 40° N 90° W and four other places with trial code that was never committed; the page of pictures is the Claude artifact "Wind review"). What each would take:
