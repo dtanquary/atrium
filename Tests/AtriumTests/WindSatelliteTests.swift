@@ -208,3 +208,84 @@ private func view(_ latitude: Double, _ longitude: Double, km: Double, pixels: D
     }
     #expect(LiveClouds.gain(mean: 0) == 1 && LiveClouds.gain(mean: 0.26) == 1 && LiveClouds.gain(mean: 0.52) == 0.5) // never brightened
 }
+
+/// Hidden until Dave says: without the `unfinished` default the live satellite isn't offered, the Background menu
+/// lists its six picks, with no line under it (the look adds no row of its own), and a pick of it left stored from
+/// when it was offered is drawn as yesterday's satellite, as a stored 6 always was. With the default it is the menu's
+/// seventh pick, stored after the others, and still not the standard.
+@MainActor @Test func liveCloudsAreHiddenUntilOffered() {
+    let defaults = UserDefaults.standard, before = (defaults.object(forKey: "unfinished"), defaults.object(forKey: WindScene.background.key))
+    defer {
+        defaults.set(before.0, forKey: "unfinished")
+        defaults.set(before.1, forKey: WindScene.background.key)
+    }
+    guard case .choice(let names) = WindScene.background.format else { Issue.record("Background is a menu"); return }
+    #expect(names.count == 7 && names[5] == "Satellite, yesterday" && names[6] == "Satellite, live" && WindScene.background.standard == 2)
+    #expect(WindScene.backgrounds(live: false) == [0, 1, 2, 3, 4, 5] && WindScene.backgrounds(live: true) == nil) // nil lists them all
+    #expect(WindScene.background.range == 0...6) // or a stored 6 would be read as 5 with it offered
+
+    defaults.removeObject(forKey: "unfinished")
+    defaults.set(6.0, forKey: WindScene.background.key)
+    #expect(!WindScene.offers(.satellite) && WindScene.picked == 5 && WindScene.status == nil)
+    defaults.set(true, forKey: "unfinished")
+    #expect(WindScene.offers(.satellite) && WindScene.picked == 6 && WindScene.status?.below == "wind.map")
+    defaults.set(true, forKey: "wind.without.satellite")
+    #expect(!WindScene.offers(.satellite) && WindScene.picked == 5)
+    defaults.removeObject(forKey: "wind.without.satellite")
+    defaults.set(3.0, forKey: WindScene.background.key)
+    #expect(WindScene.picked == 3)
+}
+
+/// On the map: with the live satellite picked the scene shows the picture on disk for its view and says so under
+/// the menu; when a new one is kept the map takes it at once and what was there fades out over it (a veil: the last
+/// picture, or the plain ground before a first one), never a snap; and a town shows Earth by day and says why. The
+/// picture is a made-up one in a folder of the test's own: nothing is fetched (a scene only fetches in a view).
+@MainActor @Test func liveCloudsFadeInOverTheLast() throws {
+    let defaults = UserDefaults.standard, keys = ["unfinished", WindScene.background.key, WindScene.zoom.key, WindScene.statusKey]
+    let before = keys.map { defaults.object(forKey: $0) }
+    defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+    defaults.set(true, forKey: "unfinished")
+    defaults.set(6.0, forKey: WindScene.background.key)
+    defaults.set(2.0, forKey: WindScene.zoom.key)
+    try inOwnFolder { folder in
+        // the scene's own view: its forecast's centre, half the continent across the render test's display
+        let size = CGSize(width: 1512, height: 982), centre = WindField.shared.forecast(zoom: 2).centre
+        let pixels = Double(NSScreen.screens.first { $0.frame.size == size }?.backingScaleFactor ?? 2)
+        let map = WindMap(centre: centre, kmAcross: WindField.spans[2], size: size, pixels: pixels)
+        guard case .picture(let wanted) = LiveClouds(map) else { return } // a Mac whose forecast is for somewhere GOES doesn't see
+        let texture = { (scene: SKScene) in (scene.children.first as? SKSpriteNode)?.texture }
+
+        // nothing on disk yet: yesterday's stands in, and the line says it is waiting
+        let waiting = wind(size: size)
+        #expect(defaults.string(forKey: WindScene.statusKey) == "Waiting for the satellite's picture: showing yesterday's satellite.")
+        #expect(waiting.childNode(withName: "veil") == nil)
+
+        #expect(LiveClouds.keep(try jpeg(wanted.width, wanted.height, grey: 0.3), as: wanted))
+        NotificationCenter.default.post(name: LiveClouds.changed, object: nil) // the first picture: over the ground, or yesterday's if its tiles are here
+        #expect(texture(waiting) != nil && waiting.childNode(withName: "veil")?.hasActions() == true)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -1800)], ofItemAtPath: folder.appending(path: wanted.name).path)
+        let scene = wind(size: size), shown = try #require(texture(scene))
+        #expect(defaults.string(forKey: WindScene.statusKey)?.hasPrefix("Live: \(wanted.satellite), about an hour behind · fetched ") == true)
+        #expect(scene.childNode(withName: "veil") == nil) // built with its picture: nothing to fade from
+        LiveClouds.refused = true
+        defer { LiveClouds.refused = false }
+        NotificationCenter.default.post(name: LiveClouds.changed, object: nil) // a try a hotspot turned away, or another display's picture: nothing new for this one
+        #expect(texture(scene) === shown && scene.childNode(withName: "veil") == nil)
+        #expect(defaults.string(forKey: WindScene.statusKey)?.hasSuffix(" · the next not fetched on a hotspot or in Low Data Mode") == true)
+        LiveClouds.refused = false
+
+        // half an hour on, the next one
+        #expect(LiveClouds.keep(try jpeg(wanted.width, wanted.height, grey: 0.6), as: wanted))
+        NotificationCenter.default.post(name: LiveClouds.changed, object: nil)
+        let veil = try #require(scene.childNode(withName: "veil") as? SKSpriteNode)
+        #expect(veil.texture === shown && texture(scene) != nil && texture(scene) !== shown) // the new one under the old
+        #expect(scene.children.firstIndex(of: veil) == 1 && veil.shader != nil && veil.hasActions()) // over the map, under the streaks
+        NotificationCenter.default.post(name: LiveClouds.changed, object: nil) // told twice: still the one veil
+        #expect(scene.children.filter { $0.name == "veil" }.count == 1 && scene.childNode(withName: "veil") === veil)
+
+        // a town keeps its Landsat map, and says why
+        defaults.set(0.0, forKey: WindScene.zoom.key)
+        #expect(defaults.string(forKey: WindScene.statusKey)?.contains("Earth by day") == true)
+        #expect(scene.childNode(withName: "veil") == nil) // a new zoom's map is drawn straight
+    }
+}
