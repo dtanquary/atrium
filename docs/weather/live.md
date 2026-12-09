@@ -467,6 +467,9 @@ merged on 2026-12-09 (main at `ca5d4fe`) for the mostly cloudy sky and the showe
   rate is, to the pixel.
 - **On the Illinois fields** the mostly cloudy sky, the showers, the rainbow (its foot fading into the far field)
   and the veil all draw; the sky is two thirds of that picture, so the layer at 90% reads heavier there.
+- **On the Sonoran Desert and Thunder Basin**, merged later that night (main at `9a007ec`): the mostly cloudy sky at
+  70% at noon and 90% at a low Sun, showers in a burst, with the rainbow and by night, and the veil were each
+  rendered once on both and draw; the sixty-six hidden looks have main's pixels after that merge as well.
 
 The first part, rain, snow and haze, with the skies and the wind:
 - **The sky** on a grey day is then a photograph, drawn by a shader of its own that shares the veil's line with the
