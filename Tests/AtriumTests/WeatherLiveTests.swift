@@ -72,12 +72,12 @@ private let small = CGSize(width: 320, height: 200)
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
     defer {
         defaults.set(before, forKey: "unfinished")
-        defaults.removeObject(forKey: "weather.rate")
-        defaults.removeObject(forKey: "weather.visibility")
+        for key in ["weather.rate", "weather.visibility", "weather.high"] { defaults.removeObject(forKey: key) }
     }
     defaults.removeObject(forKey: "unfinished")
     defaults.set(40.0, forKey: "weather.rate")
     defaults.set(3.0, forKey: "weather.visibility")
+    defaults.set(40.0, forKey: "weather.high")
     var heavy = LiveWeather.Conditions(code: 65, cloudCover: 100, wind: 10, windFrom: 250)
     (heavy.rain, heavy.precipitationTotal) = (6, 6)
     let rain = WeatherScene(size: small, conditions: heavy)
