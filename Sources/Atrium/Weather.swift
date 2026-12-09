@@ -164,8 +164,15 @@ class WeatherScene: SKScene, BatteryPaced {
         guard live, action(forKey: "poll") == nil else { return }
         Location.shared.start()
         run(.sequence([.wait(forDuration: 2), // give a remembered location fix a moment to land
-                       .repeatForever(.sequence([.run { LiveWeather.shared.poll() }, .wait(forDuration: 900)]))]),
+                       .repeatForever(.sequence([.run { [weak self] in self?.ask() }, .wait(forDuration: 900)]))]),
             withKey: "poll")
+    }
+
+    /// Asks for the live weather, unless Settings holds a kind of weather: a held kind draws nothing of the report
+    /// (`asked`), and asking all the same was 96 requests a day for nothing. Asked again as Settings change, so going
+    /// back to Live fetches at once (`LiveWeather` turns away whatever comes sooner than it has anything new).
+    private func ask() {
+        if knobs[0].value < 0.5 { LiveWeather.shared.poll() }
     }
 
     /// The weather to show: the live weather or the kind it's locked to, and with the wind offered, in the wind
@@ -193,6 +200,7 @@ class WeatherScene: SKScene, BatteryPaced {
     /// live report nearly always differs a little from the last (a percent of cloud, a km/h of wind) and every
     /// rebuild rolled a new set of clouds. A preview's new time of day is baked within the second by `update`.
     @objc private func redraw() {
+        if view != nil { ask() }
         cloudSpeed = knobs[1].value
         movePlace()
         if let lit { grassSeason.vectorFloat4Value = season(lit.date) }

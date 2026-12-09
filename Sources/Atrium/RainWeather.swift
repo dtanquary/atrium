@@ -401,7 +401,7 @@ let rainPreview = [
     }
 
     /// Starts the live services while following: location once, and the weather, which polls at most every
-    /// 10 minutes however often it's asked.
+    /// 14½ minutes however often it's asked.
     func poll() {
         guard rainFollow.value > 0.5 else { return }
         if !started { Location.shared.start() }

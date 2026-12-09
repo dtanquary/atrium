@@ -37,10 +37,13 @@ import CoreLocation
     /// When Refresh Now can next fetch.
     var available: Date { lastPoll + 300 }
 
-    /// Fetches the weather now, but at most every 10 minutes however many scenes ask, or 5 with `force` (Refresh Now).
-    /// Offline, `latest` stays as it was.
+    /// Fetches the weather now, but at most every 14½ minutes however many scenes ask, or 5 with `force` (Refresh
+    /// Now). Open-Meteo's current conditions move on every 15 minutes (its reply's `interval` is 900 s), so asking
+    /// sooner gets the same numbers again: it was 10 until 2026-12-09, and Canopy and Rain on Glass, which ask all
+    /// the time, fetched half as often again as there was anything new. The half minute lets a scene that asks every
+    /// 15 arrive a moment early. Offline, `latest` stays as it was.
     func poll(force: Bool = false) {
-        guard abs(Date().timeIntervalSince(lastPoll)) > (force ? 300 : 600) else { return }
+        guard abs(Date().timeIntervalSince(lastPoll)) > (force ? 300 : 870) else { return }
         lastPoll = Date()
         let spot = Location.shared.coordinate
         var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!

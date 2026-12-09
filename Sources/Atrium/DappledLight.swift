@@ -236,11 +236,19 @@ final class DappledLight: SKScene, BatteryPaced, Trimmable {
         guard action(forKey: "poll") == nil else { return }
         Location.shared.start()
         run(.sequence([.wait(forDuration: 2), // give a remembered location fix a moment to land
-                       .repeatForever(.sequence([.run { LiveWeather.shared.poll() }, .wait(forDuration: 900)]))]),
+                       .repeatForever(.sequence([.run { Self.ask() }, .wait(forDuration: 900)]))]),
             withKey: "poll")
     }
 
+    /// Asks for the live weather while Settings' Weather follows it (pick 0). A set kind draws nothing of the report
+    /// (`wanted`), and the menu stands at Clear: asking all the same was 96 requests a day for nothing, for everyone
+    /// who never touched it. Asked again as Settings change, so picking Live fetches at once.
+    private static func ask() {
+        if Int(knob(.weather)) == 0 { LiveWeather.shared.poll() }
+    }
+
     @objc private func settingsChanged() {
+        if view != nil { Self.ask() }
         conditions = wanted
         if Self.kind != twig.kind {
             twig = Twig(kind: Self.kind, using: &rng)

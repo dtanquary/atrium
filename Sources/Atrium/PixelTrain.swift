@@ -154,7 +154,7 @@ final class PixelTrain: SKScene {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Asks for the weather where you are every quarter hour while Settings follows it. (`LiveWeather` is shared,
-    /// and fetches at most every ten minutes however many scenes ask.)
+    /// and fetches at most every 14½ minutes however many scenes ask.)
     override func didMove(to view: SKView) {
         Location.shared.start()
         run(.repeatForever(.sequence([.run { if TrainWeather.follow.value > 0.5 { LiveWeather.shared.poll() } }, .wait(forDuration: 900)])))

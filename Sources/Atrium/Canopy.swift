@@ -159,7 +159,7 @@ final class Canopy: SKScene, BatteryPaced {
     private var here: CLLocationCoordinate2D { place ?? Location.shared.coordinate }
 
     /// Once a second: the wind to show looked up, and the real one asked for while it is followed on a screen
-    /// (`LiveWeather` fetches at most every ten minutes, however often it is asked); the stars turned to where the
+    /// (`LiveWeather` fetches at most every 14½ minutes, however often it is asked); the stars turned to where the
     /// sky is now (a second's turn is a twelfth of a pixel at the zenith),
     /// and a new bake once the moment has moved on five minutes (the clock's, or Settings' or the system's appearance
     /// changed) or the trees are to wear another day's leaves (`worn`), except in the dark of night, when nothing but the stars changes and they turn by themselves.
