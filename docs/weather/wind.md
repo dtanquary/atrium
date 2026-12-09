@@ -23,7 +23,7 @@ Three things, all by the wind of the weather shown (its mean, its gusts, the way
 | 3 | Windy | 8 m/s (29 km/h) |
 | 4 | Very windy | 12 m/s (43 km/h) |
 
-- **One wind for the whole picture.** A wind held here is put into the weather the scene shows (`WeatherWind.held`, through `wanted`), so the clouds drift and the rain leans by it too. Its direction stays the weather's.
+- **One wind for the whole picture.** A wind held here is put into the weather the scene shows (`WeatherWind.held`, through `wanted`), so the clouds drift and the rain leans by it too, and so do the photographed grey skies (`docs/weather/skies.md`), which drift by the same wind. Its direction stays the weather's.
 - **Never less than a light breeze** (Dave, 2026-11-18, of Canopy: "just have there always be at least some subtle wind"): the land's wind goes through `Canopy.blowing`, so a calm report still shows 2 m/s gusting to 3.2, and no wind is steadier than gusts of 1.3 times its mean. That floor is the land's only: in a dead calm the clouds stand still, as the report has them, while the leaves stir a little.
 - `weather.windSpeed` (km/h, gusting to 1.6 times it) is a pin for pictures and films, which comes before the menu. Only tests and snapshots set it.
 - Neither applies to a scene pinned to one state (`init(conditions:)`): that shows the wind it was given.
@@ -84,7 +84,7 @@ With `unfinished` unset (or `weather.without.wind` set) nothing of this runs: Se
 - `wanted` now passes the weather through `WeatherWind.held` when offered; its old body is `asked`;
 - `dressInWind(land)` at the end of `addGround()`, and `blow` in `update`.
 
-**Proof:** 13 looks (every kind of weather, a sunset, a night, the straw of late summer and the live default) rendered at 3024 × 1964 with `unfinished` unset, before the work (commit 4bb025d1) and after it: the SHA-256 of every frame's pixels is the same. With `unfinished=1, weather.without.wind=1` the hashes are the base's too. `weatherWindIsHiddenUntilOffered` checks the rows and the shader.
+**Proof:** 13 looks (every kind of weather, a sunset, a night, the straw of late summer and the live default) rendered at 3024 × 1964 with `unfinished` unset, before the work (commit 4bb025d1) and after it: the SHA-256 of every frame's pixels is the same. With `unfinished=1, weather.without.wind=1` the hashes are the base's too. The 13 were rendered again after merging main with the photographed skies in it: the same again. And with every other look switched off (`weather.without.skies=1` and the rest) the wind's own pictures are the same to the byte as before the merge. `weatherWindIsHiddenUntilOffered` checks the rows and the shader.
 
 ## Cost
 
@@ -100,6 +100,8 @@ Offscreen at 3024 × 1964 (a 14" screen at 2x), a debug build of the tests, the 
 | clear, a ground with no map | 0.36 to 0.46 | 0.44 to 0.48 | about 0.05 |
 
 A storm 0.78 → 0.91 and a clear night 0.58 → 0.71, from single runs; fog with it, 0.63.
+
+Under the photographed grey skies (merged 2026-12-08) the wind adds the same, from single runs: overcast 0.48 → 0.58, drizzle and rain 0.76 → 0.89, snow 1.08 → 1.21, a storm 0.73 → 0.86.
 
 - **No dependence on the wind's strength**: the same reads run in a light breeze as in a gale.
 - **Against the mock-up:** on the same test it cost 0.44 → 0.65 on a clear noon, +0.21 ms; this is about half. The saving: a piece's work (the map's second read and four reads of the noise) runs only on points that can move, the mock-up's sines and hashes for each piece's pace became reads of the baked noise along a row of its own, and the finer gusts are read only where a pixel can show them. So nothing is switched off in a calm, as Dave asked.
@@ -128,6 +130,7 @@ In the app: `defaults write com.dtanquary.atrium unfinished -bool true`, relaunc
 - **30 km/h:** bands of lighter grass plainly cross the slopes from left to right, about 15 to 120 px a second near by and too slow to measure over four frames on the far hills. Each line through the crowns wavers on its own, not in step with its neighbours, by a pixel or two; the trunks' lines are straight; the oaks stay where they stand.
 - **50 km/h:** the same, stronger: brighter bands closer together, the crowns' lines waver further and lean. On the steep slope at the left the waves show as stripes running up it: they are the waves seen from above, laid on ground that faces the camera.
 - **At 15 fps** the 30 km/h film shows the same picture with larger steps, as it must (the mean change from frame to frame over the oaks is 1.29 grey levels against 1.02 at 30 fps).
+- **With the photographed grey skies on as well**, every kind was rendered and looked at: the bands cross the grass under the new overcast, rain and storm skies as they do under the old, the rain leans further in the 30 km/h wind held for the picture, and nothing of the two meets (the skies are the sky's shader, the wind the land's).
 - Every kind of weather was rendered with the wind on and compared with the same frame without: snow shows no bands, night and overcast show them at the same strength (about +14% at the 95th percentile at 30 km/h), fog, rain, a storm and sunset show nothing odd.
 
 ## Shortcuts
