@@ -48,6 +48,11 @@ struct WeatherPlace: Sendable, Equatable {
     /// Fort Ord's hills, whose form it keeps, to 1 one flat white. A crop's leaves under snow shaded so read as
     /// frosted leaves, not a white field.
     var snowEven = 0.0
+    /// The most blue to green, in the photograph's values, that a point of its open ground can have and still be grass
+    /// for the seasons to regrade: nil for no such limit, as on Fort Ord, where whatever is greener than it is blue is
+    /// grass. A place with pale flowers in its grass needs one: regraded with a green that has little blue in it,
+    /// white flower heads went blue in autumn and pink in winter.
+    var grassBlue: Double?
 
     enum Year: Sendable {
         /// Grass: dormant straw through the winter, green from three weeks before the oaks' buds break until the
@@ -72,8 +77,16 @@ struct WeatherPlace: Sendable, Equatable {
     static let illinois = WeatherPlace(name: "Illinois fields", file: "weather-ground-illinois", top: 0.34, level: 0.158, brightness: 1.20,
                                        mist: (0.75, 0.12), green: (rg: 0.65, bg: 0.21), year: .crop, deciduous: true, snowEven: 0.93)
 
+    /// Midewin National Tallgrass Prairie, Illinois, in September: goldenrod and big bluestem in flower to a far line
+    /// of woods (USDA Forest Service photograph by Jamille St Hilaire, public domain). Flat: its map's distances are
+    /// its ground seen from 110 m up, and mist lies on its far field, under the woods. Its near ground is dark between
+    /// its stems and its far field pale, so it is drawn brighter by less than its open ground's median asks (2.0),
+    /// which would burn the far field white.
+    static let midewin = WeatherPlace(name: "Midewin prairie", file: "weather-ground-midewin", top: 0.5, level: 0.126, brightness: 1.4,
+                                      mist: (0.72, 0.12), green: (rg: 0.73, bg: 0.10), deciduous: true, grassBlue: 0.5)
+
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
-    static let all = [fortOrd, illinois]
+    static let all = [fortOrd, illinois, midewin]
 
     /// The Place menu, under `prefix`, while places are offered (`WeatherScene.Unfinished`); nothing otherwise.
     static func knobs(_ prefix: String) -> [Knob] {
@@ -141,6 +154,10 @@ struct WeatherPlace: Sendable, Equatable {
                 + " albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.59, 0.11))) * vec3(1.07, 1.0, 0.93), 0.0085 * floor(u_grass.a) * smoothstep(0.3, 0.7, aux.g));"
         }
         if regraded != regrade { changes.append((regrade, regraded)) }
+        if let grassBlue {
+            let greener = "smoothstep(0.04, 0.12, albedo.g - albedo.b)"
+            changes.append((greener, greener + " * (1.0 - smoothstep(\(number(grassBlue - 0.1)), \(number(grassBlue + 0.1)), albedo.b / max(albedo.g, 0.01)))"))
+        }
         if let mist, mist != standard.mist! {
             changes.append(("(aux.r - 0.42) / 0.09", "(aux.r - \(number(mist.at))) / \(number(mist.deep))"))
         }
