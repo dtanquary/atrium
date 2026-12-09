@@ -92,6 +92,13 @@ private let small = CGSize(width: 320, height: 200)
     hazy.visibility = 5000
     let clear = WeatherScene(size: small, conditions: hazy)
     #expect(uniform("u_haze", in: clear)?.floatValue == 0.05 && uniform("u_fog", in: clear)?.floatValue == 0)
+    // Mostly cloudy is the dozen cumulus it was, with no layer and no photograph, and 85% is the solid deck.
+    var cloudy = LiveWeather.Conditions(code: 2, cloudCover: 75, wind: 10, windFrom: 250)
+    (cloudy.lowCloud, cloudy.midCloud) = (60, 40)
+    let partly = WeatherScene(size: small, conditions: cloudy)
+    #expect(uniform("u_cloud", in: partly)?.vectorFloat4Value == [0, 1.4, 1, 0] && uniform("u_photo", in: partly) == nil)
+    (cloudy.code, cloudy.cloudCover) = (3, 85)
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: cloudy))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
     #expect(WeatherScene.Unfinished.allCases.allSatisfy { !WeatherScene.offers($0) })
     let rows = WeatherScene.settings("weather") // afresh: `WeatherScene.knobs` is as the default stood when first read
     #expect(rows.map(\.key) == ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour",
@@ -101,6 +108,85 @@ private let small = CGSize(width: 320, height: 200)
         + "visibility,precipitation,rain,showers,snowfall,temperature_2m,relative_humidity_2m,dew_point_2m")
     defaults.set(true, forKey: "unfinished")
     #expect(LiveWeather.asked.hasSuffix(",cloud_cover_low,cloud_cover_mid") && LiveWeather.asked.split(separator: ",").count == 17)
+    // Offered, the Weather menu's two new picks come after the eight it had, which keep their numbers.
+    let menu = WeatherScene.settings("weather")[0]
+    guard case .choice(let names) = menu.format else { Issue.record("the Weather menu is no menu"); return }
+    #expect(menu.range == 0...10 && names.count == 11 && names[8] == "Thunderstorm" && names[9...] == ["Mostly cloudy", "Showers"])
+}
+
+/// A mostly cloudy sky: from half the sky to 95% a broken layer stands behind the cumulus, nothing of it at half
+/// and all of it at 95%, drawn from the photographed stratocumulus with a soft edge in a shader of no more uniforms
+/// than the broken sky came with. It comes into the sky's own sprite from nothing when a report first has some, and
+/// opens to nothing before the sprite gets its shader back when one has none: nothing is built again either way. A
+/// code 3 under 95% is broken cloud too, by its low and middle cloud where the report has them, and one that is high
+/// cloud alone is cirrus over a few cumulus; from 95% it is the solid deck it was, as it is at any cover without the
+/// photographed skies.
+@MainActor @Test func weatherLiveMostlyCloudyComesInFromNothing() throws {
+    let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
+    defer {
+        defaults.set(before, forKey: "unfinished")
+        defaults.removeObject(forKey: "weather.without.skies")
+    }
+    defaults.set(true, forKey: "unfinished")
+    // The covers asked of the photograph: under its darkest at none, rising all the way, its own 95% at all of it.
+    let asked = stride(from: 0.0, through: 1, by: 0.05).map(WeatherLive.layerCover)
+    #expect(asked[0] == -1.9 && asked[20] == 0.95 && zip(asked, asked.dropFirst()).allSatisfy { $0 < $1 })
+
+    // At half the sky there is no layer and no photograph: the sky partly cloudy always had.
+    var half = LiveWeather.Conditions(code: 2, cloudCover: 50, wind: 10, windFrom: 250)
+    let scene = WeatherScene(size: small, conditions: half)
+    let layer = try #require(uniform("u_cloud", in: scene))
+    let above = try #require(scene.children.first { ($0 as? SKSpriteNode)?.shader?.uniformNamed("u_cloud") != nil } as? SKSpriteNode)
+    let plain = try #require(above.shader)
+    #expect(layer.vectorFloat4Value == [0, 1.4, 1, 0] && plain.uniformNamed("u_photo") == nil)
+    // More cloud: the layer comes into the same sprite, in a shader of the photographed sky's with a soft edge, and
+    // nothing of it shows yet: it opens above a level that is under anything the photograph holds (0.05).
+    half.cloudCover = 80
+    scene.take(half)
+    let sky = try #require(above.shader), photo = try #require(sky.uniformNamed("u_photoMove"))
+    #expect(above.parent === scene && sky.uniformNamed("u_photo") != nil && sky.uniforms.count <= 30)
+    #expect(sky.source?.contains("u_photoMove[2].z + 0.35") == true && sky.source?.contains(WeatherLive.hardEdge) == false)
+    #expect(photo.matrixFloat3x3Value.columns.2.z + 0.35 < 0.05)
+    scene.update(0); scene.update(0.05)
+    #expect(abs(layer.vectorFloat4Value.x - 0.01) < 0.005 && abs(layer.vectorFloat4Value.w - 0.15) < 0.005)
+    for frame in 1...1200 { scene.update(Double(frame) / 10) } // two minutes
+    #expect(above.parent === scene && above.shader === sky)
+    #expect(abs(layer.vectorFloat4Value.x - 0.6) < 0.01 && abs(layer.vectorFloat4Value.w - 0.317) < 0.01)
+    #expect(photo.matrixFloat3x3Value.columns.2.z > 0.6)
+    // Less cloud than half the sky below the cirrus: the layer opens first, and then the sprite has its shader back.
+    (half.lowCloud, half.midCloud) = (20, 20)
+    scene.take(half)
+    #expect(above.shader === sky)
+    for frame in 1201...1300 { scene.update(Double(frame) / 10) }
+    #expect(above.shader === sky && layer.vectorFloat4Value.x < 0.55 && layer.vectorFloat4Value.x > 0.01)
+    for frame in 1301...3600 { scene.update(Double(frame) / 10) } // four minutes
+    #expect(above.parent === scene && above.shader === plain && layer.vectorFloat4Value == [0, 1.4, 1, 0])
+
+    // An "overcast" of 90% is broken cloud; by its low and middle cloud it is 76% of the sky, however much is high.
+    var grey = LiveWeather.Conditions(code: 3, cloudCover: 90, wind: 10, windFrom: 250)
+    #expect(abs((uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value.x ?? 0) - 0.8) < 1e-5)
+    (grey.lowCloud, grey.midCloud) = (40, 60)
+    #expect(abs((uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value.x ?? 0) - 0.52) < 1e-5)
+    // High cloud alone is no deck: no layer and no photograph, the cirrus over a few cumulus.
+    (grey.cloudCover, grey.highCloud, grey.lowCloud, grey.midCloud) = (100, 100, 5, 10)
+    let veil = WeatherScene(size: small, conditions: grey)
+    #expect(uniform("u_cloud", in: veil)?.vectorFloat4Value == [0, 1.4, 1, 0] && uniform("u_photo", in: veil) == nil)
+    #expect((uniform("u_high", in: veil)?.floatValue ?? 0) > 0.5)
+    // From 95% it is the solid deck, the photographed one.
+    (grey.highCloud, grey.lowCloud, grey.midCloud) = (0, 96, 30)
+    let deck = WeatherScene(size: small, conditions: grey)
+    #expect(uniform("u_cloud", in: deck)?.vectorFloat4Value == [0.97, 1, 1.3, 0.75] && uniform("u_photo", in: deck) != nil)
+    // And a change that crosses to it builds the scene again, as another kind of weather does.
+    grey.lowCloud = 80
+    let was = deck.children
+    deck.take(grey)
+    #expect(was.allSatisfy { $0.parent == nil })
+    // Without the photographed skies there is no layer to draw it from: the sky it was.
+    defaults.set(true, forKey: "weather.without.skies")
+    grey.cloudCover = 85
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: grey))?.vectorFloat4Value == [0.97, 1, 1.3, 0.75])
+    half.cloudCover = 70
+    #expect(uniform("u_cloud", in: WeatherScene(size: small, conditions: half))?.vectorFloat4Value == [0, 1.4, 1, 0])
 }
 
 /// Rain by its rate: the harder it falls the more streaks there are and the longer, wider and brighter they are,

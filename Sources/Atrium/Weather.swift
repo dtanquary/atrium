@@ -45,9 +45,9 @@ class WeatherScene: SKScene, BatteryPaced {
     /// The weather lock, cloud speed, time preview, the grass's seasons and the sunrise view, stored under `prefix`.
     nonisolated static func settings(_ prefix: String) -> [Knob] {
         [
-            Knob(key: "\(prefix).lock", label: "Weather", range: 0...8, standard: 0, section: "Weather",
+            Knob(key: "\(prefix).lock", label: "Weather", range: 0...Double(8 + WeatherLive.picks.count), standard: 0, section: "Weather",
                  format: .choice(["Live where you are", "Clear", "Partly cloudy", "Overcast", "Fog", "Drizzle", "Rain", "Snow",
-                                  "Thunderstorm"])),
+                                  "Thunderstorm"] + WeatherLive.picks)),
             Knob(key: "\(prefix).cloudSpeed", label: "Cloud speed", range: 1...15, standard: 6, section: "Weather", format: .times),
             Knob(key: "\(prefix).previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview",
                  format: .toggle),
@@ -169,13 +169,13 @@ class WeatherScene: SKScene, BatteryPaced {
     /// The live weather, or the kind it's locked to in Settings.
     private var asked: Conditions {
         guard live, knobs[0].value > 0.5 else { return report }
-        let kind = min(max(Int(knobs[0].value) - 1, 0), 7)
+        let kind = min(max(Int(knobs[0].value) - 1, 0), 9) // from 8 on, `WeatherLive.picks`, which the menu has only while they're offered
         // Across the view from left to right and a little away, so the clouds visibly travel; toward the viewer
         // they only grow, which barely reads as motion.
         let facing = self.facing * 180 / .pi
-        return Conditions(code: [0, 2, 3, 45, 53, 63, 73, 95][kind], cloudCover: [5, 45, 100, 100, 100, 100, 100, 100][kind], wind: 15,
+        return Conditions(code: [0, 2, 3, 45, 53, 63, 73, 95, 2, 81][kind], cloudCover: [5, 45, 100, 100, 100, 100, 100, 100, 75, 70][kind], wind: 15,
                           windFrom: (facing + 250).truncatingRemainder(dividingBy: 360),
-                          highCloud: [30, 20, 0, 0, 0, 0, 0, 0][kind], snowDepth: kind == 6 ? 0.12 : 0, visibility: kind == 3 ? 400 : 30000)
+                          highCloud: [30, 20, 0, 0, 0, 0, 0, 0, 20, 20][kind], snowDepth: kind == 6 ? 0.12 : 0, visibility: kind == 3 ? 400 : 30000)
     }
 
     /// Shows the weather it should: another kind of weather (or another strength of rain or snow) rebuilds the scene,
@@ -196,7 +196,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let another = next.kind != conditions.kind || (next.intensity != conditions.intensity && !looks.rate) || (next.code == 95) != (conditions.code == 95)
         if another { return rebuild(next, fade: 4) }
         conditions = next
-        photoSky?.cover = skyLook?.cover ?? 1
+        relayer()
         settleClouds()
         lean()
         if let lit { light(by: lit) } // how even the light is goes by the cloud
@@ -264,6 +264,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let calm = [.clear, .partlyCloudy, .overcast, .fog].contains(conditions.kind)
         (batteryRate, mainsRate) = (calm ? Self.calmRate : nil, calm ? 30 : nil)
         looks = (Self.offers(.rate), Self.offers(.haze))
+        layer = conditions.brokenSky?.layer ?? 0
         haze = air.haze
         if looks.haze { groundHaze.floatValue = Float(haze) }
         removeAllChildren()
@@ -312,9 +313,8 @@ class WeatherScene: SKScene, BatteryPaced {
             moonColour, starsUniform, starTurn, SKUniform(name: "u_moonTex", texture: Self.moonTexture),
             SKUniform(name: "u_noise", texture: CloudNoise.texture), cloudLayer, cloudDrift, cirrusShift, cloudSun, cloudAmbient, cirrus, cirrusSun, fog, deck, flashAmount, flashPlace, nightUniform, WallpaperTime.now,
         ])
-        if let photoSky { sky.shader = photoSky.shader(bottom: Double(bottom), uniforms: sky.shader?.uniforms ?? []) }
-        // Rain and snow by their rate: whichever sky this is, its thick veil is the deck's grey (`WeatherLive.veiled`).
-        if fall != nil, let worn = sky.shader, let source = worn.source { sky.shader = SKShader(source: WeatherLive.veiled(source), uniforms: worn.uniforms) }
+        (skySprite, plainSky, skyBottom) = (sky, sky.shader, Double(bottom))
+        dressSky() // in the photographed sky, if this weather wears one
         fog.floatValue = veil
         let clouds = conditions.clouds
         cloudLayer.vectorFloat4Value = SIMD4<Float>(clouds.cover, clouds.base, clouds.thickness, clouds.deck)
@@ -362,8 +362,10 @@ class WeatherScene: SKScene, BatteryPaced {
         }
         // What comes through a deck is a low Sun's light mixed with the whole sky's and scattered many times, so most
         // of its colour has gone: left as it reaches the cloud, an overcast sunrise was rust-brown and a sunset maroon.
-        let clouds = conditions.clouds
-        let wash = Double(clouds.deck * clouds.cover) * smoothstep(0.35, 0.05, light.sun.z) * 0.75
+        let clouds = clouded
+        // A broken layer washes it more than so little of a deck would, and more as it closes: left to its deck, a
+        // layer over most of the sky was that rust-brown and maroon again.
+        let wash = (layered ? 0.4 + 0.5 * layer : Double(clouds.deck * clouds.cover)) * smoothstep(0.35, 0.05, light.sun.z) * 0.75
         let throughDeck = light.sunAtCloud * (1 - wash) + Sky.Vector(repeating: light.sunAtCloud.sum() / 3) * wash
         cloudSun.vectorFloat3Value = SIMD3<Float>(throughDeck)
         photoCloudSun.vectorFloat3Value = SIMD3<Float>(light.sunAtCloud * 0.18)
@@ -406,7 +408,7 @@ class WeatherScene: SKScene, BatteryPaced {
         let sunOnLand = light.sunColour * (1 - low) + Sky.Vector(1.08, 1, 0.86) * (light.sunColour * Sky.Vector(0.2126, 0.7152, 0.0722)).sum() * low
         var sunlit = light.ambient + sunOnLand * direct(light.sun) + moonDirect * direct(light.moon)
         // Under a deck of cloud the light is grey, even, and about half the day's.
-        let overcast = conditions.cloudiness, global: Sky.Vector = light.ambient + light.sunColour * max(light.sun.z, 0)
+        let overcast = conditions.cloudiness + shade, global: Sky.Vector = light.ambient + light.sunColour * max(light.sun.z, 0)
         let grey = Sky.Vector(repeating: global.sum() / 3 * 0.5 * exp(-0.4 * (Double(clouds.thickness) - 1))) + skyglow * 0.4
         sunlit = sunlit * (1 - overcast) + grey * overcast
         // The eye adapts to the land as well as the sky: facing a sunset the hills go dark, but not black.
@@ -838,7 +840,7 @@ class WeatherScene: SKScene, BatteryPaced {
     /// How many cumulus the sky holds for the cloud there is: 6 to 20 when it's partly cloudy, 1 to 7 on a mainly
     /// clear day with some.
     private var cloudsWanted: Int {
-        let cover = conditions.cloudCover / 100
+        let cover = conditions.brokenSky?.lower ?? conditions.cloudCover / 100
         return conditions.kind == .partlyCloudy ? 6 + Int(cover * 14) : conditions.kind == .clear && cover > 0.08 ? 1 + Int(cover * 6) : 0
     }
 
@@ -1471,19 +1473,60 @@ class WeatherScene: SKScene, BatteryPaced {
     private var fallen = SIMD3<Double>.zero
     /// The ground's haze per km as it's drawn just now, easing toward the report's; 0.05 is clear air.
     private var haze = 0.05
+    /// How much of a broken layer stands behind the cumulus as it's drawn just now, 0…1 (`Conditions.brokenSky`),
+    /// easing toward the report's as the photographed sky does (`PhotoSky.drift`), so the light changes with it.
+    private var layer = 0.0
+    /// Whether the sky wears a broken layer just now: from the report that first has one until the last of it has
+    /// opened to nothing (`relayer`, `settle`).
+    private var layered: Bool { photoSky?.broken == true }
+    /// The cloud layer as it's drawn just now: the weather's, with a broken layer as far in as it has eased.
+    private var clouded: (cover: Float, base: Float, thickness: Float, deck: Float, cirrus: Float) {
+        var clouds = conditions.clouds
+        if layered { (clouds.cover, clouds.thickness, clouds.deck) = WeatherLive.layerClouds(layer) }
+        return clouds
+    }
+    /// How much more even the light is under that layer than the cumulus alone make it (`Conditions.cloudiness`).
+    private var shade: Double { layered ? 0.55 * layer : 0 }
+    /// The sky's sprite, the shader it has with the layer of noise, and where the sprite starts, kept so that a
+    /// broken layer can come and go in it with nothing built again.
+    private var skySprite: SKSpriteNode?, plainSky: SKShader?, skyBottom = 0.0
+
+    /// Gives the sky's sprite the shader its weather wears: the photographed sky's in place of the layer of noise's
+    /// (`PhotoSky.shader`); then, for rain and snow by their rate, with a thick veil that is the deck's grey
+    /// (`WeatherLive.veiled`), and a broken layer with a soft edge (`WeatherLive.softEdged`).
+    private func dressSky() {
+        guard let sky = skySprite, let plain = plainSky else { return }
+        sky.shader = photoSky?.shader(bottom: skyBottom, uniforms: plain.uniforms) ?? plain
+        if fall != nil || layered, let worn = sky.shader, let source = worn.source {
+            sky.shader = SKShader(source: WeatherLive.softEdged(fall == nil ? source : WeatherLive.veiled(source)), uniforms: worn.uniforms)
+        }
+    }
+
+    /// The photographed sky's cover for the weather just taken. A broken layer the sky had none of comes in from
+    /// nothing in the sky's own sprite, and one the weather has no more of opens to nothing before the sprite gets
+    /// back the shader it had (`settle`): either way nothing is built again, and the cumulus stay where they are.
+    private func relayer() {
+        if let look = skyLook, look.cover < 1, photoSky == nil {
+            photoSky = PhotoSky(.init(photo: look.photo, strength: look.strength, cover: WeatherLive.layerCover(0)), toward: conditions.windToward)
+            dressSky()
+        }
+        photoSky?.cover = skyLook?.cover ?? (layered ? WeatherLive.layerCover(0) : 1)
+    }
     private let rainStreaks = SKUniform(name: "u_rate", vectorFloat4: .zero), rainLook = SKUniform(name: "u_fall", vectorFloat4: .zero)
     private let rainSheets = SKUniform(name: "u_sheet", vectorFloat4: .zero), flakes = SKUniform(name: "u_flake", vectorFloat4: .zero)
 
     /// `c` with any numbers pinned for a picture, or to show a look without waiting for the weather, in place of its
-    /// own: `weather.rate` (mm of rain an hour, or cm of snow), `weather.temperature` (°C) and `weather.visibility`
-    /// (km). Only tests, snapshots and `defaults write` set them, and they count only while a live look is offered.
+    /// own: `weather.rate` (mm of rain an hour, or cm of snow), `weather.temperature` (°C), `weather.visibility`
+    /// (km) and `weather.cover` (% of the sky under cloud, as low cloud). Only tests, snapshots and `defaults write`
+    /// set them, and they count only while a live look is offered.
     private static func pinned(_ c: Conditions) -> Conditions {
-        guard offers(.rate) || offers(.haze) else { return c }
+        guard offers(.rate) || offers(.haze) || offers(.cover) else { return c }
         func pin(_ name: String) -> Double? { UserDefaults.standard.object(forKey: "weather." + name) as? Double }
         var c = c
         if let rate = pin("rate") { (c.rain, c.showers, c.snowfall, c.precipitationTotal) = (rate / 4, 0, rate / 4, rate / 4) }
         if let air = pin("temperature") { c.temperature = air }
         if let km = pin("visibility") { c.visibility = km * 1000 }
+        if let cover = pin("cover") { (c.cloudCover, c.lowCloud, c.midCloud) = (cover, nil, nil) }
         return c
     }
 
@@ -1519,6 +1562,14 @@ class WeatherScene: SKScene, BatteryPaced {
     /// ease toward the report's, the wind swings up to its gusts and back, and the rain's or snow's shader is told.
     private func settle(_ dt: Double) {
         let ease = 1 - exp(-dt / 20)
+        let wanted = conditions.brokenSky?.layer ?? 0, moving = abs(wanted - layer) > 1e-4
+        if layered, moving || skyLook == nil {
+            layer = moving ? layer + (wanted - layer) * ease : 0
+            if !moving { photoSky = nil; dressSky() } // the last of a layer has gone: the sky it was
+            let clouds = clouded
+            cloudLayer.vectorFloat4Value = SIMD4<Float>(clouds.cover, clouds.base, clouds.thickness, clouds.deck)
+            if let lit { light(by: lit) }
+        }
         if looks.haze, abs(air.haze - haze) > 1e-6 {
             haze += (air.haze - haze) * ease
             groundHaze.floatValue = Float(haze)
@@ -1546,6 +1597,24 @@ class WeatherScene: SKScene, BatteryPaced {
 }
 
 private extension WeatherScene.Conditions {
+    /// A sky of broken cloud, where this weather has one and it is offered (`Unfinished.cover`, on the photographed
+    /// skies): codes 2 and 3, partly cloudy and overcast, which are only a threshold on the cloud cover at 50 and 80%.
+    /// `lower` is the cloud below the cirrus as a share of the sky, the report's low and middle cloud together where
+    /// it has them and all its cloud where it hasn't; `layer` how much of a broken layer stands behind the cumulus,
+    /// nothing up to half the sky and all of it at 95%. From 95% it is the solid deck it always was, and a code 3
+    /// that is high cloud alone (8% of overcast hours over 92 days, docs/weather/live.md) is cirrus over a few cumulus.
+    var brokenSky: (lower: Double, layer: Double)? {
+        guard WeatherScene.offers(.cover), WeatherScene.offers(.skies), code == 2 || code == 3 else { return nil }
+        var lower = cloudCover / 100
+        if let low = lowCloud, let mid = midCloud { lower = min(1 - (1 - low / 100) * (1 - mid / 100), lower) }
+        return lower < 0.95 ? (lower, min(max((lower - 0.5) / 0.45, 0), 1)) : nil
+    }
+
+    /// The photographed sky a broken layer is drawn from, or nil where there is none of it.
+    var brokenLook: PhotoSky.Look? {
+        brokenSky.flatMap { $0.layer > 0 ? .init(photo: .stratocumulus, strength: 1.2, cover: WeatherLive.layerCover($0.layer)) : nil }
+    }
+
     /// Whether nothing is falling and there's no fog: the weather whose haze goes by the reported visibility.
     var dry: Bool { [.clear, .partlyCloudy, .overcast].contains(kind) }
 
@@ -1615,7 +1684,7 @@ private extension WeatherScene.Conditions {
     var kind: Kind {
         switch code {
         case 0, 1: .clear
-        case 3: .overcast
+        case 3: brokenSky == nil ? .overcast : .partlyCloudy // mostly cloudy, while that sky is offered
         case 45, 48: .fog
         case 51...57: .drizzle
         case 61...67, 80...82: .rain
@@ -1631,7 +1700,10 @@ private extension WeatherScene.Conditions {
     var clouds: (cover: Float, base: Float, thickness: Float, deck: Float, cirrus: Float) {
         let cirrus = Float(min(highCloud / 100, 1) * 0.7)
         switch kind {
-        case .clear, .partlyCloudy: return (0, 1.4, 1, 0, cirrus) // the cumulus are photos; see addPhotoClouds
+        case .clear, .partlyCloudy: // the cumulus are photos; see addPhotoClouds
+            guard brokenLook != nil, let layer = brokenSky?.layer else { return (0, 1.4, 1, 0, cirrus) }
+            let behind = WeatherLive.layerClouds(layer) // and a broken layer behind them (`brokenSky`)
+            return (behind.cover, 1.4, behind.thickness, behind.deck, cirrus)
         case .overcast: return (0.97, 1.0, 1.3, 0.75, 0)
         case .fog: return (1, 0.3, 0.6, 1, 0)
         case .drizzle: return (1, 0.5, 1.25, 0.95, 0)
@@ -1701,7 +1773,7 @@ private extension WeatherScene.Conditions {
         case .rain: .init(photo: .nimbostratus, strength: 1.6)
         case .snow: .init(photo: .nimbostratus, strength: 1.1)
         case .storm: .init(photo: .base, strength: 3)
-        default: nil
+        default: brokenLook
         }
     }
 }

@@ -5,15 +5,15 @@ looks draw the numbers that come with the code. Dave picked them from the mock-u
 love the higher fidelity skies"; `docs/weather.md`, Dave's feedback and decisions).
 
 **Hidden as unfinished.** Each look is drawn only while the `unfinished` default is set and `WeatherScene.offers` says
-so (`WeatherScene.Unfinished`: `rate`, `haze`, and later `cover` and `showers`). Without it Weather draws pixel for pixel
+so (`WeatherScene.Unfinished`: `rate`, `haze`, `cover`, and later `showers`). Without it Weather draws pixel for pixel
 as it did, lists the same Settings rows and asks the report for the same fifteen numbers (Checking it, below).
-`defaults write com.dtanquary.atrium weather.without.rate -bool true` (or `.haze`) leaves one out alone.
+`defaults write com.dtanquary.atrium weather.without.rate -bool true` (or `.haze`, `.cover`) leaves one out alone.
 
 | Look | Gate | State |
 |---|---|---|
 | Rain and snow by how hard they fall | `rate` | built 2026-12-08 |
 | Haze by the reported visibility | `haze` | built 2026-12-08 |
-| A mostly cloudy sky (cumulus in front of a broken layer) | `cover` | not built yet |
+| A mostly cloudy sky (cumulus in front of a broken layer) | `cover`, on the photographed skies (`skies`) | built 2026-12-08 |
 | Sunshine and showers, with a rainbow | `showers` | not built yet |
 
 The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the two
@@ -36,19 +36,31 @@ shaders), one section of `Weather.swift` (`// MARK: - Live`, the scene's state),
   horizon. At 10 km the ridges are pale shapes, the sky is milky, the cumulus fade into it with distance, and a low
   Sun stands in a wide gold glow with the valley lit under it. Below 10 km the haze turns from the sky's colour to
   mist, and at 1 km the ground is drawn exactly as fog draws it. By night the stars and the Moon dim with it.
-- **A new report eases in** over about a minute: the streaks thicken, the hills fade, the haze deepens. Nothing is
-  built again and nothing jumps. Only another kind of weather (rain turning to snow, a storm arriving) crossfades to a
+- **A mostly cloudy sky.** The report's code is only a threshold on its cloud cover: "partly cloudy" from 50% and
+  "overcast" from 80%, so 50 to 79% was the same blue sky with the same dozen cumulus, and at 80% it jumped to a solid
+  grey ceiling. Now, from half the sky to 95%, a layer of broken cloud stands behind the cumulus: nothing of it at
+  50%, a wisp at 51, a first thin white patch by 55, bands of it with grey cores at 70, most of the sky with blue
+  showing between at 90. It is the photographed stratocumulus (`docs/weather/skies.md`), open where the photograph is
+  bright, and it drifts with the wind as that sky does. The hills stay sunlit under a little of it and go more
+  evenly lit as it closes. A low Sun lights it gold, sunset rose and then dusky, and by night it is a shade against
+  the stars, which show in its gaps. From 95% the sky is the solid deck it was. An "overcast" that is high cloud
+  alone (8% of overcast hours over 92 days, by the review's count) is no longer a low grey ceiling: it is the cirrus
+  with blue behind it, over a few cumulus.
+- **A new report eases in** over about a minute: the streaks thicken, the hills fade, the haze deepens, the layer
+  spreads or opens. Nothing is built again and nothing jumps. Only another kind of weather (rain turning to snow, a storm arriving) crossfades to a
   new scene, as before.
 
 ### To try it
-With `unfinished` set both looks are on. Settings → Weather → Drizzle, Rain, Thunderstorm or Snow shows each at a
-standard rate (below). Three numbers can be pinned to see the rest without waiting for the weather; they count only
-while a look is offered, and nothing in Settings sets them:
+With `unfinished` set the looks are on. Settings → Weather → Drizzle, Rain, Thunderstorm or Snow shows each at a
+standard rate (below), and Mostly cloudy, a new pick at the end of that menu, shows the broken layer at 75% (with
+Preview a time of day for its sunset and its night). Four numbers can be pinned to see the rest without waiting for
+the weather; they count only while a look is offered, and nothing in Settings sets them:
 
 ```sh
 defaults write com.dtanquary.atrium weather.rate -float 25        # mm of rain an hour (or cm of snow): 0.2, 2, 8, 25, 60
 defaults write com.dtanquary.atrium weather.temperature -float -12 # °C, for snow's flakes: -12, -6, -2, 0.5
 defaults write com.dtanquary.atrium weather.visibility -float 8   # km, on a clear or cloudy day: 40, 22, 10, 5, 2
+defaults write com.dtanquary.atrium weather.cover -float 60       # % of sky, at Mostly cloudy: 50, 52, 55, 60, 70, 80, 90, 94
 defaults delete com.dtanquary.atrium weather.rate                  # and the others, to go back to the report
 ```
 
@@ -134,18 +146,66 @@ defaults delete com.dtanquary.atrium weather.rate                  # and the oth
 - **Why the mock-up's haze cost 0.15 ms under cloud:** it paled the sky in the sky's shader, two more reads of the sky
   and the arithmetic for every pixel of sky. Baked, it costs the frame nothing (Cost, below).
 
+### A mostly cloudy sky (`Conditions.brokenSky`, `brokenLook`; `WeatherLive.layerCover`, `layerClouds`, `softEdged`)
+Built on the photographed sky's broken layer (`PhotoSky.Look.cover`; `docs/weather/skies.md`, For the mostly cloudy
+sky), so it needs the photographed skies offered too: without them (`weather.without.skies`) the sky is today's.
+
+- **Which skies.** Codes 2 and 3 whose **lower cloud** is under 95% of the sky. Lower cloud is the report's low and
+  middle cloud together, `1 − (1 − low)(1 − mid)`, and never more than its whole cover; a report without them (a pick
+  in Settings, the cover pin) counts all its cloud. How much layer there is runs from 0 at 50% to 1 at 95%
+  (`brokenSky.layer`). A code 3 under 95% is drawn as partly cloudy weather is (cumulus, cirrus, stars) with the layer
+  behind; from 95% it is the overcast kind, untouched. The cumulus are as many as the lower cloud asks, by the count
+  partly cloudy always used.
+- **Nothing at 50%.** The photographed sky opens its layer where the photograph is brighter than a level it takes
+  from the cover it is asked for. The cover asked is not the share wanted: with a soft edge cloud shows from well
+  above that level, so the covers were measured. Sixteen covers from −4 to 0.95 were rendered at noon in December and
+  in June, and the share of the sky's pixels (the top 42% of the picture) that the layer changed was counted, by 10
+  of 255 and by 40, the two averaged: 0 at −1.2, 0.02 at −0.9, 0.09 at −0.6, 0.23 at −0.4, 0.42 at −0.2, 0.57 at 0,
+  0.65 at 0.2, 0.73 at 0.5, 0.80 at 0.95 (the cumulus in front hide the rest). `layerCover` is the table of covers at
+  which that share is 0.8 of the layer wanted, and at no layer it asks for −1.9, where the level is under anything
+  the photograph holds: nothing is drawn. The table belongs to this edge and these lines of `PhotoSky`'s: change
+  either and it wants measuring again.
+- **A soft edge.** The photographed sky's broken layer came with an edge 0.12 of the photograph's structure wide, and
+  every patch was one flat grey with a bright line round it. `softEdged` rewrites that one expression in the sky's
+  shader source to 0.55 wide (from nothing 0.35 above the level to all of it 0.2 below), so a patch is thin and
+  white at its margins and grey only in its core. It is done to the source text, as `veiled` is, so
+  `WeatherSkies.swift` is untouched; a test fails if the expression it looks for is no longer there. The two lines
+  of `addSky` that dressed the sky in a photographed one and in the veil are now `dressSky`, so that the same
+  dressing can be done again when a layer comes or goes.
+- **Thin, then thicker** (`layerClouds`): the layer's thickness runs 0.5 to 0.9 and how much of a deck it is lit as
+  0.15 to 0.4, so a little of it is white heaps and most of it is nearer the grey of the deck it becomes. The
+  shader's own cover is only ever above 0 (0.01 at no layer), which is what has it draw a layer at all.
+- **No uniform added.** The broken sky's shader has the 30 it came with, and the land's is not touched.
+- **The light.** The scene keeps how much layer is drawn just now (`layer`) and eases it to the report's with the
+  20 s time constant the photographed sky eases its own cover by; while it moves the light is set again each frame
+  (0.07 ms more of CPU a frame for about three minutes after such a report). Under the layer the ground's light is
+  more even by 0.55 of it (`shade`), on top of the 0.2 of the cover that partly cloudy always had. A low Sun's light
+  on the layer is washed of its colour by 0.4 to 0.9 (times the 0.75 a deck's is): left as a thin deck's it was the
+  rust-brown at sunrise and maroon at sunset that the overcast sky was cured of.
+- **It comes and goes in place** (`relayer`, `dressSky`, `settle`). Up to half the sky of lower cloud the sky wears
+  the shader it always did and costs what it did. A report that first has a layer gives the sky's own sprite the
+  photographed sky's shader, with the layer at nothing, and it eases in from there; a report with none again eases
+  it out, and when the last of it has gone the sprite gets its shader back. Nothing is built again either way, so
+  the cumulus stay where they are: more of them form, or the oldest dissolve, as with any change of cover. Only
+  crossing 95% builds the scene again with a 4 s crossfade, as another kind of weather does: the solid deck is the
+  overcast kind, with no cumulus and no stars.
+
 ### The report
 - Rain and snow by rate keep the report's rain, showers, snowfall, precipitation and gusts (and the temperature in
   snow) through `drawn(_:)`, only in weather that is falling and only while the look is offered: a dry day's report
   that differs in those alone is still no change.
 - **Low and middle cloud** (`cloud_cover_low`, `cloud_cover_mid`; `Conditions.lowCloud`, `.midCloud`, nil where a
-  report has none) are asked for in the same one request, only while `offers(.cover)`. Nothing reads them yet: they
-  are for the mostly cloudy sky. Open-Meteo counts a request by its numbers, a tenth of a call for each beyond ten:
+  report has none) are asked for in the same one request, only while `offers(.cover)`, for the mostly cloudy sky's
+  lower cloud. Open-Meteo counts a request by its numbers, a tenth of a call for each beyond ten:
   the fifteen it always asked for are 1.5 calls, the seventeen are 1.7.
 
 ## Settings and stored values
-No new rows and no new stored settings. `weather.lock` keeps its meaning. `weather.rate`, `weather.temperature` and
-`weather.visibility` are the pins above, read only while a look is offered and written by nothing in the app.
+No new rows. `weather.lock` keeps its meanings, 0 to 8, and while the mostly cloudy sky or the showers are offered its
+menu has two more picks after them: **9, Mostly cloudy** (code 2 at 75% cover) and **10, Showers** (code 81 under 70%;
+until that look is built it is drawn as moderate rain). A 9 or 10 stored and then read with the looks hidden is held
+to the menu's last pick, Thunderstorm, as any knob's value is held to its range. `weather.rate`, `weather.temperature`,
+`weather.visibility` and `weather.cover` are the pins above, read only while a look is offered and written by nothing
+in the app.
 
 ## Cost
 Per frame at 3024 × 1964, `weatherLiveLooks` on 2026-12-08: medians of three, a debug build, other sessions at work on

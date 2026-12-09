@@ -14,6 +14,44 @@ enum WeatherLive {
         return a.row + (b.row - a.row) * ((x - a.at) / (b.at - a.at))
     }
 
+    /// The Weather menu's picks for the skies that are built here, after the eight it has, so that a stored pick
+    /// keeps its meaning: 9 a mostly cloudy sky (partly cloudy, 75% cover) and 10 sunshine and showers (moderate
+    /// showers under 70%). Both are listed while either is offered, and neither otherwise: a 9 or 10 stored while
+    /// they were then reads as the menu's last, Thunderstorm, as a knob's value is held to its range.
+    static var picks: [String] { WeatherScene.offers(.cover) || WeatherScene.offers(.showers) ? ["Mostly cloudy", "Showers"] : [] }
+
+    // MARK: A mostly cloudy sky
+
+    /// The cover to ask of the photographed stratocumulus (`PhotoSky.Look.cover`) for a broken layer that is `layer`
+    /// of the way from nothing to all there is of it. `PhotoSky` opens the layer where the photograph is brighter
+    /// than a level it takes from the cover, on lines through the six it was measured at (50 to 95%) and on down the
+    /// first of them; with the soft edge a broken layer has here (`softEdged`) cloud shows from well above that
+    /// level, so the covers are measured, not worked out: the share of the sky's pixels the layer changed, by 10 of
+    /// 255 and by 40, in renders at 16 covers at noon in December and in June (docs/weather/live.md, A mostly cloudy
+    /// sky), which comes to 0.8 with all of it there. These are the covers where that share is 0.8 of `layer`, and the
+    /// first is under the photograph's darkest with the edge taken off: nothing at all.
+    static func layerCover(_ layer: Double) -> Double {
+        between(zip([0, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1],
+                    [-1.9, -1, -0.82, -0.65, -0.5, -0.39, -0.3, -0.22, -0.12, -0.01, 0.17, 0.46, 0.95]).map { (at: $0, row: SIMD2($1, 0)) }, layer)[0]
+    }
+
+    /// The sky shader's numbers for that layer: its cover (only ever above 0, which is what has the shader draw a
+    /// layer at all; how much shows is the photograph's, `layerCover`), its thickness and how much of a deck it is
+    /// lit as. Thin and heaped while there is little of it, so its patches are white; thicker and flatter as it
+    /// closes, toward the grey of the solid deck it becomes at 95%.
+    static func layerClouds(_ layer: Double) -> (cover: Float, thickness: Float, deck: Float) {
+        (Float(max(layer * 0.9, 0.01)), Float(0.5 + 0.4 * layer), Float(0.15 + 0.25 * layer))
+    }
+
+    /// A photographed sky's shader with its broken layer's edge made soft. In the photograph's structure, which is
+    /// spread 0.21 about 1, the layer thickens from nothing 0.35 above its level to all of it 0.2 below: a patch is
+    /// thin and white at its margins and grey only in its core, as broken cloud is. At 0.08 and 0.04, the widths it
+    /// comes with, every patch was one flat grey with a bright line round it.
+    static func softEdged(_ shader: String) -> String {
+        shader.replacingOccurrences(of: hardEdge, with: "smoothstep(u_photoMove[2].z + 0.35, u_photoMove[2].z - 0.2, raw)")
+    }
+    static let hardEdge = "smoothstep(u_photoMove[2].z + 0.08, u_photoMove[2].z - 0.04, raw)"
+
     // MARK: Rain
 
     /// How rain of `mmPerHour` is drawn, laid out as the rain shader's uniforms take it. The shader has five layers of
