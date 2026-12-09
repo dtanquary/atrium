@@ -67,6 +67,42 @@ ground.
   between them: near black in winter, green if it snows on green grass. `snowEven` 0.3 takes a little of the
   blades' own shading off the white.
 
+## Its wind map
+
+`weather-ground-flint-wind.png`, 2048 × 1058, 1,514,359 bytes (the place is 2.59 MB with it), baked as
+`docs/weather/wind.md` says with the script's own distances, and named on the entry (`wind:`). SHA-256
+`7186c8aea1b042b691a3ec6d44bed0f31592e301e9d72881d2d4328d7152e19d`.
+
+```sh
+sips -s format png Sources/Atrium/Resources/weather-ground-flint.heic --out <work>/ground.png
+python3 -P docs/weather/windmap.py Sources/Atrium/Resources/weather-ground-flint-aux.png <work>/ground.png \
+  Sources/Atrium/Resources/weather-ground-flint-wind.png <work>/preview.jpg
+```
+
+It printed no trees and 19,652 tufts: the grass of the nearest two fifths of the land, to a ragged edge about
+180 m out. Looked at on clear noon without the wind and at 15, 30 and 50 km/h, at 30 km/h under overcast, snow, a
+low Sun, in winter and on end, in a 3 s film at 30 km/h (frames 0.6 s apart at 1:1, and one row of pixels from every
+frame stacked down the page), and beside the same frames without the map:
+
+- **The near grass trembles.** At 30 km/h its tufts move by under a pixel, each on its own: the stacked rows waver
+  by a pixel at most, and the foot of the frame changes by 0.64 grey levels from frame to frame at 15 fps where the
+  middle ground changes by 0.09. Nothing is torn at 1:1 and nothing rings. It is a tremble, not the sway that grass
+  this close would have in such a wind.
+- **The bands are stronger and finer with it:** the gusts cross the middle ground as pale streaks, and at 15 km/h
+  (a locked kind's own wind) they lie on the far hills as faint soft patches. Without the map they are a soft veil
+  at 0.57 of the strength and nothing moves.
+- **Weakest, the far hills in a strong wind:** their faces look at the camera, so the waves laid on them show from
+  above, as `docs/weather/wind.md` records of Fort Ord's steep slope at 50 km/h. Here it is plain at 30 km/h: pale
+  patches with streaks running up the face, and on a screen on end, where the hills are drawn larger, a row of pale
+  bars. The map does not make them (the bands lie the same way without it), but it shows them at full strength
+  where a ground without one has 0.57 of it. Not seen moving: the film was looked at near by and in the middle
+  ground only.
+- **Next weakest:** on the nearest grass, the bottom fifth of the screen, the gusts' ripples draw as thin pale
+  ribbons lying across the upright stems, since the scene lays them on the ground and the stems stand up from it.
+  At 50 km/h a long blade shows small steps where it crosses several tufts, seen at twice life size.
+- If any of these reads wrong on a display, taking `wind:` off the entry puts back the soft veil.
+- None of it shows under snow, as at Fort Ord.
+
 ## What this place added to shared code
 
 - `docs/weather/bake.py --balance r,g,b`: the photograph's values multiplied by these before anything else is done
@@ -134,7 +170,7 @@ and `low-5-drizzle` at 1:1.
 - **The photograph's own light** is still that of a low Sun from the left: long shadows lie in the draws and on the
   hills' east sides at noon too. The colour is mended; the shadows are not.
 - **The shrubs are not trees to the scene:** green all winter, never bare, flat dark shapes under snow at 1:1, and
-  nothing a wind map would move.
+  still in a wind (the wind map found no trees, there being no tree mask).
 - **The far hills are a little soft** at 1:1 (the morning's haze), which reads as distance.
-- **Not seen moving or on a display.** Checked in stills from the tests only.
+- **Not seen on a display,** and moving only in the wind's 3 s film. Checked in stills from the tests otherwise.
 - **Thin snow** (under 5 cm, which only a live report gives) was not rendered.

@@ -85,8 +85,9 @@ struct WeatherPlace: Sendable, Equatable {
     /// The Flint Hills, Kansas, in July: tallgrass prairie in flower, shrubs along a draw, and low grass hills to a
     /// ridge about 3 km off (Greg Kramos, U.S. Fish and Wildlife Service, public domain). Photographed in the warm
     /// light of a low Sun, which the bake takes out (`--balance`): the scene lights the grass itself. Deep snow
-    /// leaves the dark between the stems bare, so the grass and the shrubs stand out of it.
-    static let flint = WeatherPlace(name: "Flint Hills", file: "weather-ground-flint", top: 0.40, level: 0.151, brightness: 1.12,
+    /// leaves the dark between the stems bare, so the grass and the shrubs stand out of it. Its wind map moves the
+    /// near grass in tufts; it has no trees to move.
+    static let flint = WeatherPlace(name: "Flint Hills", file: "weather-ground-flint", wind: "weather-ground-flint-wind.png", top: 0.40, level: 0.151, brightness: 1.12,
                                     mist: (0.52, 0.07), green: (rg: 0.81, bg: 0.20), year: .grass, snowEven: 0.3, snowBare: 0.25)
 
     /// Every place, in the order the Place menu stores them by: a new one goes at the end.
