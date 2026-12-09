@@ -275,8 +275,30 @@ private func scratch() throws -> URL {
     }
 }
 
+/// The live satellite (docs/wind/satellite.md) takes its view from the map as drawn, so it follows a place: the
+/// Caribbean, Hawaii and the Great Plains get a picture at both zooms, from the satellite on their side of the
+/// Americas, and the places the GOES satellites can't see get yesterday's satellite, which stands in. No place is
+/// too close for it, having no town. Patagonia is 66° from GOES-East against the 70° it sees to, so it isn't held here.
+@MainActor @Test func windPlacesUnderTheLiveSatellite() {
+    let size = CGSize(width: 1512, height: 982)
+    let seen = [5: "GOES-East", 6: "GOES-West", 10: "GOES-East"], unseen = [1, 2, 3, 7, 8, 9]
+    for (index, place) in WindPlace.all.enumerated() {
+        for (zoom, centre) in [(2, place.wide), (1, place.close)] {
+            let live = LiveClouds(WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: size, pixels: 2))
+            #expect(live != .tooClose, "\(place.name)")
+            if let satellite = seen[index + 1] {
+                guard case .picture(let picture) = live else { Issue.record("\(place.name) at zoom \(zoom) has no live picture"); continue }
+                #expect(picture.satellite == satellite, "\(place.name)")
+            } else if unseen.contains(index + 1) {
+                #expect(live == .outOfSight, "\(place.name)")
+            }
+        }
+    }
+}
+
 /// With `WIND_PLACES_LIST` naming a file, writes what a look at every place needs fetched, a line each: the map's
-/// tiles (`tile`, its address, where the app keeps it) for Earth by day on a 14-inch display, and a trial request for
+/// tiles (`tile`, its address, where the app keeps it) for Earth by day on a 14-inch display, the live satellite's
+/// picture of the view where the GOES satellites see it (`live`, likewise), and a trial request for
 /// its first forecast (`forecast`, the address, where the place keeps it) on the first look's grid, or the one
 /// `WIND_PLACES_GRID` gives (`24x16`). The request is this test's, for trials outside the app: the nine variables
 /// Wind's heights and isobars ask for, 48 hours, GFS.
@@ -291,6 +313,10 @@ private func scratch() throws -> URL {
         for (zoom, centre) in [(2, place.wide), (1, place.close)] {
             let map = WindMap(centre: centre, kmAcross: WindField.spans[zoom], size: CGSize(width: 1512, height: 982), pixels: 2)
             lines += map.earthTiles(Imagery.layers(2)).map { "tile\t\($0.remote.absoluteString)\t\($0.file.path)" }
+            // and the live satellite's picture of the view, where the GOES satellites see it (docs/wind/satellite.md)
+            if case .picture(let picture) = LiveClouds(map) {
+                lines.append("live\t\(picture.address.absoluteString)\t\(WindField.folder.appending(path: "wind-live/\(picture.name)").path)")
+            }
             let points = WindField.points(around: centre, zoom: zoom, grid: grid)
             var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
             url.queryItems = [
@@ -326,7 +352,13 @@ private func scratch() throws -> URL {
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .shared
     let frames = Int((Double(env["SNAPSHOT_SECONDS"] ?? "") ?? 8) * 30)
-    defer { NSApplication.shared.appearance = nil }
+    // with `WIND_CACHE`, the live satellite's pictures are that folder's too, not the app's
+    let live = LiveClouds.folder
+    if env["WIND_CACHE"] != nil { LiveClouds.folder = WindField.folder.appending(path: "wind-live") }
+    defer {
+        NSApplication.shared.appearance = nil
+        LiveClouds.folder = live
+    }
 
     for look in looks.split(separator: ";") {
         let parts = look.split(separator: ":", maxSplits: 1), name = String(parts[0])
