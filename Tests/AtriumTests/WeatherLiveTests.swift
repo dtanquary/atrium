@@ -58,12 +58,33 @@ private func report(_ text: Substring) -> LiveWeather.Conditions? {
     #expect(without.lowCloud == nil && without.midCloud == nil)
 }
 
+/// The first uniform of that name among a scene's own sprites' shaders: the sky's, the ground's, the rain's.
+@MainActor private func uniform(_ name: String, in scene: SKScene) -> SKUniform? {
+    scene.children.lazy.compactMap { ($0 as? SKSpriteNode)?.shader?.uniformNamed(name) }.first
+}
+
+private let small = CGSize(width: 320, height: 200)
+
 /// With the `unfinished` default unset nothing of these looks shows: Settings lists the rows it always has, none of
-/// the looks is offered, and the report is asked for the fifteen numbers it always was.
-@MainActor @Test func weatherLiveIsHiddenUnlessUnfinished() {
+/// the looks is offered, the report is asked for the fifteen numbers it always was, and the scene is the one it was:
+/// rain by its code with the shader it had, and nothing pinned.
+@MainActor @Test func weatherLiveIsHiddenUnlessUnfinished() throws {
     let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
-    defer { defaults.set(before, forKey: "unfinished") }
+    defer {
+        defaults.set(before, forKey: "unfinished")
+        defaults.removeObject(forKey: "weather.rate")
+    }
     defaults.removeObject(forKey: "unfinished")
+    defaults.set(40.0, forKey: "weather.rate")
+    var heavy = LiveWeather.Conditions(code: 65, cloudCover: 100, wind: 10, windFrom: 250)
+    (heavy.rain, heavy.precipitationTotal) = (6, 6)
+    let rain = WeatherScene(size: small, conditions: heavy)
+    #expect(uniform("u_rate", in: rain) == nil && uniform("u_precip", in: rain)?.vectorFloat4Value.x == 0.95)
+    #expect(uniform("u_fog", in: rain)?.floatValue == 0.25)
+    let built = rain.children
+    heavy.code = 61
+    rain.take(heavy) // another strength of rain is another scene, as it was
+    #expect(built.allSatisfy { $0.parent == nil })
     #expect(WeatherScene.Unfinished.allCases.allSatisfy { !WeatherScene.offers($0) })
     let rows = WeatherScene.settings("weather") // afresh: `WeatherScene.knobs` is as the default stood when first read
     #expect(rows.map(\.key) == ["weather.lock", "weather.cloudSpeed", "weather.previewTime", "weather.previewHour",
@@ -75,16 +96,72 @@ private func report(_ text: Substring) -> LiveWeather.Conditions? {
     #expect(LiveWeather.asked.hasSuffix(",cloud_cover_low,cloud_cover_mid") && LiveWeather.asked.split(separator: ",").count == 17)
 }
 
+/// Rain by its rate: the harder it falls the more streaks there are and the longer, wider and brighter they are,
+/// drizzle has none of the long ones and a downpour comes in sheets; the hills fade behind it, Settings' Drizzle
+/// (0.3 mm an hour) as they did; and the gusts in it are whole at the hour's wrap.
+@Test func weatherLiveRainGoesByItsRate() {
+    let rates = [0.2, 2, 8, 25, 60].map(WeatherLive.rain)
+    for (light, heavy) in zip(rates, rates.dropFirst()) {
+        #expect(heavy[5] > light[5] && heavy[6] > light[6] && heavy[7] > light[7] && heavy[3] + heavy[4] > light[3] + light[4])
+    }
+    #expect(rates[0][3] == 0 && rates[0][4] == 0 && rates[0][8] == 0 && rates[4][8] == 1)
+    #expect(WeatherLive.rain(0.01) == rates[0] && WeatherLive.rain(500) == rates[4])
+    let veils = stride(from: -1.0, through: 2, by: 0.1).map { WeatherLive.rainVeil(pow(10, $0)) }
+    #expect(zip(veils, veils.dropFirst()).allSatisfy { $1 > $0 } && veils[0] > 0.1 && veils.last! < 2.3)
+    #expect(abs(WeatherLive.rainVeil(0.3) - 0.25) < 0.02)
+    #expect((0..<3600).allSatisfy { (0...1).contains(WeatherLive.gust(Double($0))) })
+    #expect(abs(WeatherLive.gust(0) - WeatherLive.gust(3600)) < 1e-9 && (0..<60).contains { WeatherLive.gust(Double($0)) > 0.8 })
+}
+
+/// Snow by its rate and the cold: fine powder, slow and plentiful, in hard cold and big wet flakes at freezing, more
+/// of either the harder it snows, and a veil that leaves the far ridge in flurries and never whites the hills out
+/// (heavy snow's was 0.35, and fog's bank begins at 0.5).
+@Test func weatherLiveSnowGoesByItsRateAndTheCold() {
+    let powder = WeatherLive.snow(1, air: -12), wet = WeatherLive.snow(1, air: 0.5)
+    #expect(powder.size < 0.6 && wet.size > 1.2 && powder.speed < wet.speed && powder.amount > wet.amount)
+    #expect(WeatherLive.snow(1, air: -30).size == powder.size && WeatherLive.snow(1, air: 3).size == wet.size)
+    #expect(abs(WeatherLive.snow(1.2, air: -2).speed - 1) < 0.1) // Settings' Snow falls as it did
+    let amounts = [0.05, 0.1, 0.5, 1.5, 4, 8].map { WeatherLive.snow($0, air: -3).amount }
+    #expect(zip(amounts, amounts.dropFirst()).allSatisfy { $1 >= $0 } && amounts[0] > 0.25 && amounts.last! < 1.5)
+    let veils = [0.05, 0.1, 0.5, 1.5, 4, 8, 20].map(WeatherLive.snowVeil)
+    #expect(zip(veils, veils.dropFirst()).allSatisfy { $1 >= $0 } && veils[0] == 0.12 && veils.last! == 0.55)
+}
+
+/// Offered, a report of harder rain builds nothing again and moves nothing at once: the streaks and the veil ease
+/// to it over the next minute.
+@MainActor @Test func weatherLiveEasesToAnotherReport() throws {
+    let defaults = UserDefaults.standard, before = defaults.object(forKey: "unfinished")
+    defer { defaults.set(before, forKey: "unfinished") }
+    defaults.set(true, forKey: "unfinished")
+    var light = LiveWeather.Conditions(code: 61, cloudCover: 100, wind: 10, windFrom: 250)
+    (light.rain, light.precipitationTotal, light.visibility) = (0.25, 0.25, 3000)
+    let scene = WeatherScene(size: small, conditions: light), built = scene.children
+    let streaks = try #require(uniform("u_rate", in: scene)), look = try #require(uniform("u_fall", in: scene))
+    let fog = try #require(uniform("u_fog", in: scene)), was = (streaks.vectorFloat4Value, look.vectorFloat4Value, fog.floatValue)
+    #expect(abs(Double(was.2) - WeatherLive.rainVeil(1)) < 1e-6)
+    var heavy = light
+    (heavy.code, heavy.rain, heavy.precipitationTotal) = (65, 6, 6)
+    scene.take(heavy)
+    #expect(scene.children.count == built.count && zip(scene.children, built).allSatisfy { $0 === $1 })
+    #expect(streaks.vectorFloat4Value == was.0 && fog.floatValue == was.2)
+    for frame in 0...600 { scene.update(Double(frame) / 10) } // a minute
+    #expect(scene.children.count == built.count && zip(scene.children, built).allSatisfy { $0 === $1 })
+    #expect(streaks.vectorFloat4Value.w > was.0.w + 0.3 && look.vectorFloat4Value.y > was.1.y + 0.1 && fog.floatValue > was.2 + 0.5)
+    #expect(Double(fog.floatValue) < WeatherLive.rainVeil(24))
+}
+
 /// Renders Weather as each line of a file of looks asks, for judging a look and for proving that a change leaves the
 /// rest alone: `WEATHER_LIVE_LOOKS=<file> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLiveLooks`. A line is
 ///
-///     name; settings; report; moment; seconds; movie
+///     name; settings; report; moment; seconds; movie; fps; then
 ///
 /// `settings` are defaults as the render test takes them (`unfinished=1,weather.seed=3`), `report` the weather
 /// (`code=63,cover=100,rain=0.5`; empty for what Settings picks, `weather.lock`), `moment` a local time at the tests'
-/// place (`2026-12-08T12:00`), `seconds` how far in the picture is taken (4), and `movie` how many seconds of frames
-/// follow it at 15 fps. Each look's picture is saved as a JPEG, and `looks.tsv` gets its name, the SHA-256 of its
-/// pixels and what a frame cost, so two runs of the same file compare pixel for pixel by their hashes.
+/// place (`2026-12-08T12:00`), `seconds` how far in the picture is taken (4), `movie` how many seconds of frames
+/// follow it at 15 fps, `fps` the rate the scene is stepped at (30), and `then` a second report, taken as the picture
+/// is, for a movie of the change. Each look's picture is saved as a JPEG, and `looks.tsv` gets its name, the SHA-256 of its
+/// pixels, what a frame cost (CPU and GPU, ms) and what building the scene and drawing its first frame took (ms), so
+/// two runs of the same file compare pixel for pixel by their hashes.
 @MainActor @Test func weatherLiveLooks() throws {
     let env = ProcessInfo.processInfo.environment
     guard let file = env["WEATHER_LIVE_LOOKS"] else { return }
@@ -107,29 +184,35 @@ private func report(_ text: Substring) -> LiveWeather.Conditions? {
         let parts = line.split(separator: ";", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces)[...] }
         guard parts.count >= 4, let moment = moments.date(from: parts[3] + ":00-06:00") else { Issue.record("not a look: \(line)"); continue }
         let name = String(parts[0]), seconds = parts.count > 4 ? Double(parts[4]) ?? 4 : 4, movie = parts.count > 5 ? Double(parts[5]) ?? 0 : 0
+        let fps = parts.count > 6 ? Double(parts[6]) ?? 30 : 30, then = parts.count > 7 ? report(parts[7]) : nil
         let settings = parts[1].split(separator: ",").map { $0.split(separator: "=") }.filter { $0.count == 2 }
+        let stood = settings.map { UserDefaults.standard.object(forKey: String($0[0])) }
         for pair in settings { UserDefaults.standard.set(Double(pair[1]) ?? 0, forKey: String(pair[0])) }
-        defer { for pair in settings { UserDefaults.standard.removeObject(forKey: String(pair[0])) } }
+        defer { for (pair, value) in zip(settings, stood) { UserDefaults.standard.set(value, forKey: String(pair[0])) } }
 
-        let renderer = SKRenderer(device: device)
-        renderer.scene = WeatherAt(size: size, conditions: report(parts[2]), at: moment)
+        let began = CFAbsoluteTimeGetCurrent()
+        let renderer = SKRenderer(device: device), scene = WeatherAt(size: size, conditions: report(parts[2]), at: moment)
+        renderer.scene = scene
+        let build = CFAbsoluteTimeGetCurrent() - began
         // As the render test runs a scene: every frame at 30 fps, the last 30 before the picture timed.
-        let frames = Int(seconds * 30), clock = ProcessInfo.processInfo.systemUptime + 1
+        let frames = Int(seconds * fps), every = Int(fps / 15), clock = ProcessInfo.processInfo.systemUptime + 1
         WallpaperTime.restart()
-        var cpu = 0.0, gpu = 0.0
-        for frame in 0...frames + Int(movie * 30) {
+        var cpu = 0.0, gpu = 0.0, first = 0.0
+        for frame in 0...frames + Int(movie * fps) {
             let start = CFAbsoluteTimeGetCurrent()
-            WallpaperTime.set(clock + Double(frame) / 30)
-            renderer.update(atTime: clock + Double(frame) / 30)
+            WallpaperTime.set(clock + Double(frame) / fps)
+            renderer.update(atTime: clock + Double(frame) / fps)
             let buffer = try #require(queue.makeCommandBuffer())
             renderer.render(withViewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: buffer, renderPassDescriptor: pass)
             buffer.commit()
             buffer.waitUntilCompleted()
+            if frame == 0 { first = CFAbsoluteTimeGetCurrent() - start }
             if frame > frames - 30, frame <= frames {
                 gpu += buffer.gpuEndTime - buffer.gpuStartTime
                 cpu += CFAbsoluteTimeGetCurrent() - start - (buffer.gpuEndTime - buffer.gpuStartTime)
             }
-            guard frame == frames || (frame > frames && (frame - frames) % 2 == 0) else { continue }
+            if frame == frames, let then { scene.take(then) }
+            guard frame == frames || (frame > frames && (frame - frames) % every == 0) else { continue }
             var pixels = [UInt32](repeating: 0, count: w * h)
             texture.getBytes(&pixels, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
             let data = Data(bytes: pixels, count: w * h * 4)
@@ -138,14 +221,14 @@ private func report(_ text: Substring) -> LiveWeather.Conditions? {
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                                 provider: CGDataProvider(data: data as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
             let still = frame == frames
-            let url = dir.appendingPathComponent(still ? "\(name).jpg" : String(format: "%@-%03d.jpg", name, (frame - frames) / 2))
+            let url = dir.appendingPathComponent(still ? "\(name).jpg" : String(format: "%@-%03d.jpg", name, (frame - frames) / every))
             let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
             CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
             CGImageDestinationFinalize(destination)
             guard still else { continue }
             #expect(Set(stride(from: 0, to: pixels.count, by: 997).map { pixels[$0] }).count > 20, "\(name) rendered as a flat image")
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            table += String(format: "%@\t%@\t%.2f\t%.2f\n", name, hash, cpu / 30 * 1000, gpu / 30 * 1000)
+            table += String(format: "%@\t%@\t%.2f\t%.2f\t%.0f\t%.0f\n", name, hash, cpu / 30 * 1000, gpu / 30 * 1000, build * 1000, first * 1000)
             print(String(format: "%@: cpu≈%.2f ms, gpu %.2f ms per frame", name, cpu / 30 * 1000, gpu / 30 * 1000))
         }
     }

@@ -1,0 +1,141 @@
+import Foundation
+import simd
+
+/// Weather's skies from the numbers in the live report, where it went by the weather code alone: rain and snow by
+/// how hard they are falling (docs/weather/live.md). Here are the mappings from the
+/// report's numbers to what is drawn and the shaders for rain and snow drawn so; `WeatherScene` keeps the state
+/// (`// MARK: - Live` in Weather.swift). From Dave's picks of 2026-12-08, hidden as unfinished until he says.
+enum WeatherLive {
+    /// The row of `table` at `x`: between the two rows round it, and held at the table's ends.
+    static func between<Row: SIMD>(_ table: [(at: Double, row: Row)], _ x: Double) -> Row where Row.Scalar == Double {
+        guard let i = table.firstIndex(where: { $0.at >= x }) else { return table[table.count - 1].row }
+        guard i > 0 else { return table[0].row }
+        let (a, b) = (table[i - 1], table[i])
+        return a.row + (b.row - a.row) * ((x - a.at) / (b.at - a.at))
+    }
+
+    // MARK: Rain
+
+    /// How rain of `mmPerHour` is drawn, laid out as the rain shader's uniforms take it. The shader has five layers of
+    /// streaks, each a size of drop at a distance, from fine slow dashes to long fast streaks, and a layer's grid and
+    /// speed never change, so a change of rate moves no streak: it only changes how many there are. The first five
+    /// numbers are the share of each layer's cells that hold a streak, finest first; then a streak's length as a
+    /// share of its cell, and its width and brightness as multiples of plain rain's; then how much the rain comes
+    /// in sheets, 0…1. Drizzle is all fine dashes, a downpour mostly long bright streaks: Marshall and Palmer's
+    /// drops have a median of 0.9·R^0.21 mm by volume at R mm/h, and a drop D mm across falls at 3.78·D^0.67 m/s
+    /// (Atlas and Ulbrich 1977), so harder rain is bigger drops falling faster. The numbers themselves are a look.
+    static func rain(_ mmPerHour: Double) -> SIMD16<Double> { between(rains, log10(max(mmPerHour, 0.05))) }
+
+    private static let rains: [(at: Double, row: SIMD16<Double>)] = [
+        //            streaks in each layer             length width bright  sheets
+        (log10(0.2), [0.75, 0.35, 0.05, 0.00, 0.00,     0.35, 0.80, 0.90,   0.00, 0, 0, 0, 0, 0, 0, 0]),
+        (log10(2.0), [0.35, 0.50, 0.30, 0.05, 0.00,     0.45, 0.90, 1.10,   0.00, 0, 0, 0, 0, 0, 0, 0]),
+        (log10(8.0), [0.30, 0.50, 0.50, 0.30, 0.05,     0.50, 1.00, 1.40,   0.40, 0, 0, 0, 0, 0, 0, 0]),
+        (log10(25.0), [0.30, 0.50, 0.55, 0.42, 0.18,    0.62, 1.10, 1.70,   0.85, 0, 0, 0, 0, 0, 0, 0]),
+        (log10(60.0), [0.30, 0.50, 0.60, 0.52, 0.32,    0.72, 1.20, 1.90,   1.00, 0, 0, 0, 0, 0, 0, 0]),
+    ]
+
+    /// What light loses to rain of `mmPerHour`, per km: 0.25·R^0.63, the visibility in widespread rain that Atlas
+    /// (1953) gives, 11.6·R^-0.63 km, turned back into an extinction. Taken from the mock-up's reading of a thesis
+    /// that quotes the paper, not from the paper.
+    static func rainExtinction(_ mmPerHour: Double) -> Double { 0.25 * pow(max(mmPerHour, 0), 0.63) }
+
+    /// The fog the sky and the ground draw for rain of `mmPerHour` (`u_fog`; the ground loses 0.45 of it per km): all
+    /// of a little rain's own extinction, and never more than 1 a km, which leaves the near slopes in a downpour
+    /// where the true number left a blank grey screen.
+    static func rainVeil(_ mmPerHour: Double) -> Double { (1 - exp(-rainExtinction(mmPerHour))) / 0.45 }
+
+    /// How hard the wind blows `seconds` into the hour, from 0 at its mean to 1 at the reported gusts: a gust every
+    /// twelve seconds or so, some of them missed. Whole numbers of swings to the hour, so the clock's wrap is no jump.
+    static func gust(_ seconds: Double) -> Double {
+        max(sin(seconds * 2 * .pi * 300 / 3600) * sin(seconds * 2 * .pi * 137 / 3600 + 1), 0)
+    }
+
+    /// Rain by its rate: `u_rate` is the share of the first four layers' cells that hold a streak, `u_fall` the fifth's
+    /// and a streak's length, width and brightness (`rain(_:)`), `u_sheet` how much it comes in sheets, the film of
+    /// rain too far off to see as streaks, how far the sheets have crossed, and the lean.
+    static let rainShader = """
+    // One layer of rain: streaks one to a cell of a grid that falls at its own speed, sheared by the wind. `fi` is
+    // the layer, 0 the finest and slowest; `share` how many of its cells hold a streak; `look` a streak's length as
+    // a share of its cell and its width as a multiple. Fine drops fall slower, so the wind leans them further.
+    float streaks(vec2 pts, float t, float fi, float share, float lean, vec2 look) {
+        float cell = 5.0 + fi * (2.0 + fi * 1.45);
+        vec2 g = vec2(cell, cell * (3.0 + fi * (1.25 + 0.19 * fi)));
+        vec2 p = pts + vec2(pts.y * lean * (1.8 - 0.2 * fi), 0.0);
+        p.y += t * (200.0 + fi * (150.0 + 56.0 * fi));
+        vec2 id = floor(p / g);
+        vec4 h = hash42(id + fi * 17.0);
+        vec2 f = p / g - id;
+        float x = abs(f.x - 0.15 - 0.7 * h.x) * cell / ((0.5 + fi * 0.45) * look.y);
+        float y = f.y - h.y * (1.0 - look.x);
+        return smoothstep(h.z, h.z + 0.06, share) * exp(-x * x) * smoothstep(0.0, 0.3 * look.x, y) * smoothstep(look.x, 0.4 * look.x, y)
+            * (0.09 + 0.03 * fi);
+    }
+
+    void main() {
+        vec2 pts = v_tex_coord * u_size;
+        float t = u_clock;
+        // Heavier rain comes in sheets: bands of more of it that cross with the wind.
+        float band = noise(vec2(pts.x * 0.0021 - u_sheet.z, pts.y * 0.0007 + t / 18.0));
+        float sheet = 1.0 + u_sheet.x * (smoothstep(0.3, 0.7, band) * 1.5 - 0.6);
+        float rain = streaks(pts, t, 0.0, u_rate.x * sheet, u_sheet.w, u_fall.yz) + streaks(pts, t, 1.0, u_rate.y * sheet, u_sheet.w, u_fall.yz)
+            + streaks(pts, t, 2.0, u_rate.z * sheet, u_sheet.w, u_fall.yz) + streaks(pts, t, 3.0, u_rate.w * sheet, u_sheet.w, u_fall.yz)
+            + streaks(pts, t, 4.0, u_fall.x * sheet, u_sheet.w, u_fall.yz);
+        float a = clamp(rain * u_fall.w, 0.0, 1.0);
+        // Rain too far off to see as streaks is a film over everything, thicker in the sheets.
+        a += (1.0 - a) * clamp(u_sheet.y * sheet, 0.0, 0.6);
+        // A stroke of lightning lights the rain in the air as it lights the cloud.
+        a = clamp(a * (1.0 + 1.5 * u_flash), 0.0, 1.0);
+        gl_FragColor = vec4((min(u_rainCol * 1.2, vec3(1.0)) + vec3(0.85, 0.76, 0.86) * u_flash * 0.35) * a, a);
+    }
+    """
+
+    // MARK: Snow
+
+    /// How snow of `cmPerHour` is drawn in air at `air` °C: the share of the flakes' cells that hold one (1 is the
+    /// heavy snow the shader was written for), and a flake's size and fall speed as multiples of that snow's. Flakes
+    /// are 2 mm crystals in hard cold, 5 mm aggregates a little under freezing and 8 mm wet clumps at it (Stewart
+    /// et al. 2015, as `GlassWeather.flakeSize`), and wet clumps fall about twice as fast as crystals. The same
+    /// water as smaller flakes is more of them.
+    static func snow(_ cmPerHour: Double, air: Double) -> (amount: Double, size: Double, speed: Double) {
+        let size = between([(-12, SIMD2(0.55, 0)), (-6, SIMD2(0.7, 0)), (-2.5, SIMD2(0.9, 0)), (0.5, SIMD2(1.3, 0))], air).x
+        let amount = min(max(0.45 + 0.5 * log10(max(cmPerHour, 0.02) / 0.1), 0.3), 1.4) * (1.45 - 0.45 * size)
+        return (amount, size, 0.6 + 0.78 * (size - 0.4))
+    }
+
+    /// The fog the sky and the ground draw for snow of `cmPerHour`. A look, not a measurement: observers grade snow
+    /// by a visibility of a kilometre and less, which drawn true is a white screen at every rate. This runs from
+    /// flurries that leave the far ridge plain to heavy snow that takes it and half of the middle one.
+    static func snowVeil(_ cmPerHour: Double) -> Double {
+        between([(-1, SIMD2(0.12, 0)), (log10(0.5), SIMD2(0.22, 0)), (log10(1.5), SIMD2(0.32, 0)), (log10(4), SIMD2(0.45, 0)),
+                 (log10(8), SIMD2(0.55, 0))], log10(max(cmPerHour, 0.02))).x
+    }
+
+    /// Snow by its rate and the air's temperature: `u_flake` is a flake's size as a multiple, how far the snow has
+    /// fallen and drifted (so its speed and the wind can change without a jump), and the share of cells that hold one.
+    static let snowShader = """
+    void main() {
+        vec2 pts = v_tex_coord * u_size;
+        float t = u_clock;
+        // Five depths of flakes swaying down, the near ones big, soft and out of focus. Each stays inside its cell,
+        // or it's clipped into a square.
+        float snow = 0.0;
+        for (int i = 0; i < 5; i++) {
+            float fi = float(i);
+            float cell = 14.0 + fi * 16.0;
+            vec2 p = pts + vec2(-u_flake.z * (2.0 + fi), u_flake.y * (18.0 + fi * 14.0));
+            vec2 id = floor(p / cell);
+            vec4 h = hash42(id + fi * 31.0);
+            float r = max((0.8 + fi * fi * 0.35) * u_flake.x, 0.65);
+            float blur = 0.3 + fi * 0.12;
+            float room = max(0.5 - r * (1.0 + blur) / cell - 0.08, 0.0);
+            vec2 f = (fract(p / cell) - 0.5 - (h.xy - 0.5) * 2.0 * room * vec2(0.6, 1.0)) * cell;
+            f.x += sin(t * (0.6 + h.z) + h.w * 6.28) * cell * room * 0.4;
+            float d = length(f) / r;
+            snow += smoothstep(h.w, h.w + 0.06, u_flake.w * (0.7 - fi * 0.1)) * smoothstep(1.0 + blur, 1.0 - blur, d) * (0.8 - fi * 0.12);
+        }
+        float b = clamp(snow, 0.0, 1.0);
+        gl_FragColor = vec4(u_snowCol * b, b);
+    }
+    """
+}
