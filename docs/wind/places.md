@@ -14,6 +14,8 @@ Wind somewhere else. A Place menu at the top of Wind's Map section, with **My lo
 | `wind.placeZoom` | Zoom | 0 Region, 1 Half the continent | 1 | shown while a place is picked, in place of Wind's own Zoom |
 | `wind.zoom` | Zoom | as before: My town, My region, Half the continent | as before | shown while Place is My location; untouched by a visit to a place |
 
+Height and Isobars (`docs/wind/data.md`), where they are offered, are listed while Wind's own Zoom is not My town, at a place too: the rows know one setting to go by, and it is `wind.zoom` (Still open).
+
 The labels are short, as Wind's other menus are: "North Atlantic" for the North Atlantic and the British Isles, "Patagonia" for Patagonia and the Drake Passage, "Hawaii" for Hawaii and the trade winds.
 
 ### What Zoom means at a place
@@ -38,18 +40,22 @@ Each place has two centres: one for half the continent, set so that the wind it 
 ## How it works
 - **One field a place.** `WindField.shared` is now the field of the place picked (`WindPlace.field`): where you are, or one of the ten, each a `WindField` of its own with its own forecasts and its own last try, kept for the run of the app. So what one place fetched and when it last asked are never another's. The place left lets go of its forecasts in memory (`forget`); they are on disk.
 - **Where a place is** is one value handed in: `WindField.centre(zoom)` gives the place's centre for the zoom, or `Location.shared.coordinate` at home, and `poll`, the made-up breeze and the map all take it from there. The map is drawn at the forecast's centre, as at home, so a place needs nothing of its own in `WindMap`.
-- **The cache's file name** is one small function: `WindPlace.file(_:place:)` turns home's `wind-<zoom>-2.json` into `wind-<zoom>-2-p<n>.json` for place n, beside it in `~/Library/Caches/com.dtanquary.atrium/`. `WindField.file(zoom)` is what `poll`, `updated` and `forecast` read and write.
-- **What to ask** is `WindField.wanted(zoom:force:)`, lifted out of `poll` so a test can count calls without a network: the points it would fetch now, or nil while what it has is still good.
-- **A first look is coarser.** A place picked within the last 30 minutes (`WindPlace.settle`) asks on 18 × 12 points (`WindPlace.first`), 216 calls where the full 24 × 16 is 384. The parser takes either grid (by the reply's count). A place that was already picked when the app launched, or one refreshed by hand (Refresh Now), asks on the zoom's own grid. A first look serves as long as any forecast, 6 hours, and then the full grid replaces it. On the North Atlantic the two were compared from the same hour: the same lows, fronts and calm, with points 247 km apart in place of 183 (`/private/tmp/claude-501/s/760746316462/scratchpad/wind-places/ab/`).
-- **Never an empty picture.** A place with no forecast yet shows the made-up breeze, as home does, at the place's centre; south of the equator it is mirrored north to south, so its low turns clockwise as lows do there (`WindPlace.southern`). The map is the place's own from the first frame. The scene asks again every 5 seconds while a place is on show, and the field answers at most every 90 seconds (`WindPlace.retry`) until something real has landed, where home waits 10 minutes: a first forecast can be refused by Open-Meteo's limit of 600 calls a minute while stepping through the menu.
+- **The cache's file name** is one small function: `WindPlace.file(_:place:)` turns home's `wind-<zoom>-3.plist` into `wind-<zoom>-3-p<n>.plist` for place n, beside it in `~/Library/Caches/com.dtanquary.atrium/`. `WindField.file(zoom)` is what `poll`, `updated` and `forecast` read and write.
+- **What to ask** is `WindField.wanted(zoom:force:)`, lifted out of `poll` so a test can count calls without a network: the points it would fetch now, or nil while what it has is still good, it asked too lately, or Wind's share of the allowance is spent.
+- **One count of calls.** Every place's field counts on the one `WindCalls` beside the forecasts (`wind-calls.json`, `docs/wind/data.md`), which refuses a fetch past 8,000 calls in a day or 4,000 in an hour and holds each request until the minute has had no more than 400. Nothing of the kind is built here.
+- **A first look is coarser.** A place picked within the last 10 minutes (`WindPlace.settle`) asks on a town's grid, 12 × 8 (`WindPlace.first`): 96 calls in one request, where the zoom's own grid is 384 at the region and 1,457 at half the continent. It is kept on disk as the place's forecast, on its own grid (a place's cache is read back on whichever grid it was asked on; home's only on the zoom's own). Once the place has stayed, the look counts as stale and the place asks in full, exactly as home does: the same grid, the same requests a minute apart at half the continent, and the first of them, the whole view on 24 × 16, takes over from the look as it lands. A place that was already picked when the app launched, or one refreshed by hand (Refresh Now), asks in full at once. Why 12 × 8 and not finer: Open-Meteo lets 600 calls a minute through and Wind keeps to 400, so four looks of 96 fit a minute, where a look of 384 (what half the continent's grid was until 2026-12-08, and still the first request of its fetch) would be one place a minute, with the made-up breeze over every place flipped to sooner than that.
+- **Never an empty picture.** A place with no forecast yet shows the made-up breeze, as home does, at the place's centre; south of the equator it is mirrored north to south, so its low turns clockwise as lows do there (`WindPlace.southern`). The map is the place's own from the first frame. The scene asks the field for the forecast every 5 seconds while a place is on show (the forecast alone: the map's tiles and the live satellite keep to their five minutes), and the field tries at most every 90 seconds (`WindPlace.retry`) until something real has landed, where home waits 10 minutes, and never while a request of its own is still waiting its turn in the minute.
 - **One model.** A place asks for `models=gfs_global` at both zooms (see Which model).
-- **What counts as strong.** The streaks' colour and brightness are scaled against the strongest wind in the forecast (`u_ref`). At home that is its one strongest cell at any hour. At a place it is the speed that all but a hundredth of the forecast stays under (`WindPlace.strong`): in the Bay of Bengal on 2026-12-08 the strongest cell was a squall of 27 m/s on the grid's bottom row, off the screen, and the monsoon's 8 m/s across the whole bay was drawn dim under it. Across the ten places that night the strongest cell was 11 to 150% above that speed. The field's own encoding still runs to the very strongest, so no streak's speed or direction changes.
+- **What counts as strong.** The streaks' colour and brightness are scaled against a strong wind (`u_ref`). At home that is the forecast's strongest (`WindField.texels`, which for half the continent's finer grid takes the strongest that four neighbouring points share). At a place it is the speed that all but a hundredth of the forecast's first day stays under, at the height on show (`WindPlace.strong`, counted in steps of a quarter of a metre a second): in the Bay of Bengal on 2026-12-08 the strongest cell was a squall of 27 m/s on the grid's bottom row, off the screen, and the monsoon's 8 m/s across the whole bay was drawn dim under it. Across the ten places that night the strongest cell was 11 to 150% above that speed. The field's own encoding still runs to the very strongest, so no streak's speed or direction changes.
 - **Refresh Now** and the line that says when the forecast arrived (`Refresh.wind` in Scenes.swift) follow the place and the zoom in force.
 
 ### With the live satellite
 Satellite, live (`docs/wind/satellite.md`) takes its view from the map as drawn, so it follows a place with nothing done for it. On a 14-inch display the Caribbean, the Great Plains and Patagonia get GOES-East's picture and Hawaii GOES-West's, at both zooms; the other six are out of the satellites' sight and show yesterday's satellite, and `LiveClouds.status` gives the line under the Background menu that says so. No place is too close for it, having no town. `windPlacesUnderTheLiveSatellite` holds the clear cases; Patagonia is 66° from GOES-East against the 70° it sees to, so a change to that limit could drop it, and the test leaves it out.
 
 Looked at on 2026-12-08 with that night's pictures, fetched for these four views: the cloud lies under the wind it belongs to at all four, at both zooms, in Dark Mode and Light Mode. By night a place with few city lights (Patagonia, the open sea round Hawaii) is cloud and streaks with no coast to say where the land is, which is the live picture's nature at night and not a place's.
+
+### With the heights, the isobars and the palettes
+All three (`docs/wind/data.md`) work at a place with nothing done for them: a place's request asks for what home's does (`WindField.variables`), its look included, so a Height or the isobars picked show from the first look on. Looked at on 2026-12-08 over that night's forecasts: Cloud level and Jet stream over the North Atlantic, the jet over Japan (one straight river from Korea to the Pacific) and over Patagonia, isobars over the North Atlantic, Patagonia, Greenland and Iceland's region with their highs and lows marked where the spirals are, Ember over the Caribbean, Aurora over Greenland and Brass in Light Mode at the Cape; and all of them at once over the live satellite at the Great Plains, the Caribbean and Patagonia. Two things seen that are the looks' own and not a place's: Cloud level over the Bay of Bengal is dim, since a wind is counted strong there at 18 m/s and the tropics' wind at 850 hPa is no stronger than at the sea; and isobars drawn from a first look's twelve columns marked one high twice.
 
 ### The date line
 The map is mended and the forecast needed nothing. A view that reached past 180° asked NASA for tile columns that don't exist and skipped them, leaving a bare strip; they now come from the map's other edge and keep their own numbers to be drawn by (`WindMap.earthTiles`), as the shaded relief's already did. The forecast's grid was already asked for inside ±180° and its middle found across the jump. `windMapCrossesTheDateLine` checks both, and a render centred at 41° S 178° E shows New Zealand with the Chatham Islands in place east of the line. This is for anyone who lives there: none of the ten places reaches the line. Hawaii comes nearest, its grid's west edge at 177.2° W.
@@ -59,7 +65,7 @@ Open-Meteo's page on its models (https://open-meteo.com/en/docs, read 2026-12-08
 
 So a place's region under `best_match` would be UKMO's 2 km model over Ireland, DMI HARMONIE over Iceland, JMA MSM over Honshu, one or two of Europe's over Sicily, the North American model over the High Plains, and a blend of three global models over the Strait of Magellan, the Cape and the head of the Bay of Bengal. The page doesn't say where "North America" ends, so Hawaii and Hispaniola could be either. Ten places, at least six different sources, each with its own way of reading a coast or a lake. Wind already found what a join between models and a fine model's lone lake cell do to half a continent (`docs/wind.md`, Open-Meteo), and a place's two zooms should show the same weather. So a place asks for GFS alone at the region too: NOAA's global model, "0.11° (~13 km)" at the surface, run "Every 6 hours" (https://open-meteo.com/en/docs/gfs-api), the whole world from one source with no borders. Home's region is as it was, `best_match`.
 
-What that costs: a region's points are 42 km apart on the full grid, so GFS's 13 km is finer than the grid at both zooms, and what a 2 km model would add over GFS (a sea breeze, a valley's own wind) mostly falls between the points anyway.
+What that costs: a region's points are 42 km apart on the full grid and half the continent's 90 km, so GFS's 13 km is finer than the grid at both zooms, and what a 2 km model would add over GFS (a sea breeze, a valley's own wind) mostly falls between the points anyway.
 
 **Not checked by a fetch:** what `best_match` looks like across a region abroad. The allowance went on the places themselves. Another builder's probe of five single points (US, UK, Japan, Sydney, Paris, in the shared folder) shows `best_match` answering at each with nothing missing, which says nothing about joins.
 
@@ -72,44 +78,48 @@ What that costs: a region's points are 42 km apart on the full grid, so GFS's 13
 ## Cost
 
 ### Calls to Open-Meteo
-Every point of a grid is a call against 10,000 a day, 5,000 an hour and 600 a minute.
+Every point of a grid is a call against 10,000 a day, 5,000 an hour and 600 a minute, of which Wind keeps to 8,000, 4,000 and 400 (`WindCalls`).
 
-| | Calls |
-|---|---|
-| A place first shown, either zoom | 216 (18 × 12) |
-| Stepping through all ten in one sitting | 2,160 |
-| A day at home, region or continent, Wind on screen all day | 1,536 (384 every 6 hours) |
-| The first day at one place | at most 1,368 (216, then 384 three times) |
-| Any later day at one place | 1,536, as at home |
-| Coming back to a place within 6 hours | 0 |
-| Stepping through all ten at both zooms | 4,320 |
+| | Region | Half the continent |
+|---|---|---|
+| A place first shown: its look, 12 × 8 in one request | 96 | 96 |
+| Stepping through all ten in one sitting | 960 | 960 |
+| A place that has stayed 10 minutes: the zoom's grid in full | 384 | 1,457, in four requests a minute apart |
+| A day at home, Wind on screen all day | 1,536 (384 every 6 hours) | 2,914 (1,457 every 12 hours) |
+| A day at a place the app was launched on, or any day after the one it was picked on | 1,536 | 2,914 |
+| The day a place is picked | 1,632 | 3,010 |
+| Coming back to a place while its forecast is good (6 hours, 12 hours) | 0 | 0 |
 
-- **Stepping through every place costs under 4,000**, and `windPlacesCostLessThanADayAtHome` counts it, by asking each place's field what it would fetch: 2,160 at either zoom. Trying both zooms at every place is 4,320, over that line; the count of the day's calls that `wind-data` is adding is what stops a day that runs away.
-- **A day at one place costs no more than a day at home**: the same test walks a day at a place, fetch by fetch, and compares.
-- **Coming back fetches nothing** while the place's forecast is under 6 hours old (`windPlacesKeepTheirOwnForecasts`).
-- **By the minute:** two first looks fit Open-Meteo's 600 a minute and a third inside the same minute is refused (seen in the replies' headers: `X-RateLimit-Remaining` 600, 384, 168). A refused place shows the made-up breeze and asks again 90 seconds after its last try.
-- **`wind-data`'s grid of 47 × 31** for half the continent makes a full fetch 1,457 calls. A first look stays 216, so stepping through stays 2,160; the day's arithmetic is theirs and has to be checked again once both are on main (Still open).
+- **Stepping through every place costs under 4,000:** 960 at either zoom and 1,920 at both, counted by `windPlacesCostLessThanADayAtHome`, which asks each place's field what it would fetch.
+- **A day at a place is a day at home, and the day it is picked has its look on top.** A place that has stayed asks for home's grid on home's schedule, call for call (the same test). The look is 96 more on the day of the pick: a thirtieth of the day at half the continent, a sixteenth at a region. So the rule "a day spent on any one place costs no more than a day at home" is met from the second day and missed by the look on the first. The other way was weighed and not taken: a first look that is the first request of the place's own fetch (384 calls on 24 × 16, the rest going on from it once the place has stayed) makes the day exactly home's, and makes stepping through the menu 3,840 calls at one place a minute, with the hour's share gone by the tenth.
+- **Coming back fetches nothing** while the place's forecast is good (`windPlacesKeepTheirOwnForecasts`).
+- **By the minute:** four looks fit Wind's 400 a minute; a fifth waits its turn, up to a minute, over the made-up breeze. Flipping through all ten as fast as the menu allows has them all real in a little over two minutes. A look picked while another place's fetch in full is on its way (three minutes of every 12 hours it has stayed) can wait behind that fetch's requests.
+- **By the hour:** every place's look and two fetches in full are 3,874. A third place stayed on in the same hour keeps its look until the hour has room.
 
 ### Disk
-- **Forecasts:** at most twenty files, one for each place and zoom, `wind-<zoom>-2-p<n>.json`. On the request Wind makes today (two variables, 25 hours) a first look is 224 KB and a full grid 398 KB, measured by cutting a real reply down to those: at most 8 MB. Each is deleted once it is two days old (`WindPlace.keep`: its hours ran out a day before), whenever any forecast of Wind's lands (`WindPlace.prune`, `windPlacesForecastsAreDeletedAfterTwoDays`). If Wind is never shown again they stay until macOS clears the caches, still twenty at most.
+- **Forecasts:** at most twenty files, one for each place and zoom, `wind-<zoom>-3-p<n>.plist`, in the cache's own format (`WindField.Forecast.kept`): four bytes a value. A look is 38 KB (96 points, 49 hours, east and north), a region in full 77 KB and half the continent in full 571 KB, so ten places settled on at both zooms are 6.5 MB; with the heights and the isobars offered each file holds seven grids for two, 23 MB in all (an 18 × 12 trial forecast with all seven measured 297 KB). Each is deleted once it is two days old (`WindPlace.keep`: its hours have run out by then), whenever any forecast of Wind's lands (`WindPlace.prune`, `windPlacesForecastsAreDeletedAfterTwoDays`, `windPlacePollsThroughToDisk`). If Wind is never shown again they stay until macOS clears the caches, still twenty at most.
 - **Map tiles** go in the tile cache Wind already has, which `EarthTiles.prune` holds to 200 MB. Earth by day for all ten places at both zooms on a 14-inch display is 677 tiles, 14 MB.
+- **The live satellite's pictures** are the satellite look's own, bounded there (`docs/wind/satellite.md`): a place is one more view.
 
 ### Each frame
-Nothing is added: a place is the same shader over another map. Measured in a debug build at 1512 × 982 points, two pixels a point, by `windShots`:
+Nothing is added: a place is the same shader over another map. Measured in a debug build at 1512 × 982 points, two pixels a point, by `windShots`, on 2026-12-08 after the merges:
 
 | | GPU a frame | CPU a frame | Building the scene |
 |---|---|---|---|
-| Home, ten looks, before this work | 1.11–1.53 ms | 0.38–0.48 ms | |
-| Home, the same ten looks, after | 1.09–1.50 ms | 0.38–0.47 ms | 200–280 ms half the continent, 100–110 ms a region |
-| The ten places, half the continent | 1.01–1.47 ms | 0.37–0.53 ms | 150–290 ms |
-| Places at the region | 1.44–1.61 ms | 0.40–0.53 ms | 90–160 ms |
+| Home on main, seventeen looks | 1.29–1.66 ms | 0.51–1.34 ms | 41–806 ms |
+| Home on this branch, the same seventeen | 1.28–1.89 ms | 0.41–0.53 ms | 29–440 ms |
+| The ten places, half the continent | 1.12–1.59 ms | 0.42–0.51 ms | 164–267 ms |
+| Places at the region | 1.54–1.62 ms | 0.43–0.47 ms | 101–141 ms |
+| A place with isobars | 1.54–1.60 ms | 0.42–0.49 ms | 260–403 ms |
+| A place with the live satellite, isobars, a height and a new palette | 1.24–1.55 ms | 0.43–0.49 ms | 200–258 ms |
 
-Building a place is building home somewhere else: nearly all of it is drawing the map from its tiles. Every 5 seconds a place also sorts its forecast's speeds for the scale, 6.6 ms in a debug build for a day of a full grid (`windPlacesScaleToTheirWindNotOneSquall` prints it). Not measured in a release build, nor with `LIVE_COST`.
+The two rows for home drew the same seventeen pictures to the byte; main's run had another session's work beside it, which is the whole of the difference in its CPU and building times, and the one look at 1.89 ms was 1.62 on main. Building a place is building home somewhere else: nearly all of it is drawing the map from its tiles, and the isobars' lines where they are on. Every 5 seconds a place also counts its forecast's speeds for the scale, 6.9 ms in a debug build for a day of half the continent's grid, 36,425 of them (`windPlacesScaleToTheirWindNotOneSquall` prints it). Not measured in a release build, nor with `LIVE_COST`.
 
 ## Checking it
 ```sh
 ./test.sh WindPlaces                      # the Place menu's tests
 SNAPSHOT_SCENE=Wind ./test.sh WindTests   # Wind's own
+./test.sh WindT WindPlaces WindSatellite WindData   # Wind's, with the looks beside it
 ./test.sh shared                          # Scenes.swift is touched (Refresh.wind)
 ```
 - **Pictures of the places**, several looks in one queued run, each saved as `<name>.jpg` with its cost and a hash of its pixels:
@@ -118,33 +128,37 @@ SNAPSHOT_SCENE=Wind ./test.sh WindTests   # Wind's own
   WIND_SHOTS="japan:unfinished=1,wind.place=3;japan-region-light:unfinished=1,wind.place=3,wind.placeZoom=0,appearance=light" \
   ./test.sh --filter windShots
   ```
-  - `WIND_CACHE` names a folder to use in place of the app's caches, for forecasts (`wind-2-2-p3.json`), tiles (`earth/day/6/…`) and, in this test, the live satellite's pictures (`wind-live/…`). The tests never fetch, so a place with nothing in that folder renders as the made-up breeze over a plain ground.
+  - `WIND_CACHE` names a folder to use in place of the app's caches, for forecasts (`wind-2-3-p3.plist`), the count of calls, tiles (`earth/day/6/…`) and, in this test, the live satellite's pictures (`wind-live/…`). The tests never fetch, so a place with nothing in that folder renders as the made-up breeze over a plain ground. An Open-Meteo reply saved beside where a place keeps its forecast, as `wind-2-3-p3.json`, is kept as that forecast before the first picture, on whichever grid its points make (12 × 8, 18 × 12, 24 × 16 or the zoom's own).
   - `WIND_SEED` fixes the streaks' noise, so two renders of the same wind and map are the same to the byte.
-- **What a look at every place needs fetched:** `WIND_PLACES_LIST=/some/file.tsv ./test.sh --filter windPlacesList` writes a line for each tile (its address and where the app keeps it), for the live satellite's picture of each view the satellites see, and a trial request for each place's first forecast (`WIND_PLACES_GRID=24x16` for another grid). The trial request is the test's own, with the nine variables the heights and isobars may want; nothing in the app sends it.
-- **Hidden means unchanged:** hash ten of home's looks with `windShots` at the commit before this work and after it, with `unfinished` unset: the same ten hashes (2026-12-08, and again after main was merged in). The same again with `unfinished` set and Place at My location, and with a place left in the settings while `unfinished` is unset or `wind.without.places` is set. `windPlacesStayHiddenUntilOffered` holds the rows and the field to it.
-- **Alone and together:** a place's picture with `wind.without.satellite` set and with the live satellite offered beside it (another Background picked) is the same to the byte, at four looks. A place's forecast blends by the clock, so its hash only repeats from a forecast whose hours have all passed: the check used copies of that night's replies with their times set ten days back.
+- **What a look at every place needs fetched:** `WIND_PLACES_LIST=/some/file.tsv ./test.sh --filter windPlacesList` writes a line for each tile (its address and where the app keeps it), for the live satellite's picture of each view the satellites see, and a trial request for each place's first look with where to save its reply (`WIND_PLACES_GRID=24x16` for another grid). The trial request is the test's own, with the nine variables the heights and isobars may want; nothing in the app sends it.
+- **Hidden means unchanged:** seventeen of home's looks were hashed with `windShots` on main's own Wind.swift and Scenes.swift (with the noise's seed as its one change and this look's file taken out) and on this branch: the same seventeen hashes (2026-12-08, against main at d8e8ccd). Ten are with `unfinished` unset; seven with it set and Place at My location, among them a Height, the isobars, the live satellite and a new palette picked. A place left in the settings while `unfinished` is unset, or with `wind.without.places` set, draws the standard picture to the byte. `windPlacesStayHiddenUntilOffered` holds the rows and the field to it. The pictures are of home and were deleted; only the hashes were kept.
+- **Alone and together:** a place's picture with every other look left out (`wind.without.height`, `.isobars`, `.satellite`, `.palettes`) and with all of them offered and none picked is the same to the byte, at four looks, and so is each of them left out singly. A place's forecast blends by the clock, so its hash only repeats from a forecast whose hours have all passed: the check used copies of that night's replies with their times set ten days back.
 - **In the app** (Dave): `defaults write com.dtanquary.atrium unfinished -bool true`, relaunch, Settings → Wind → Place.
-- **The trial replies** are in `/private/tmp/claude-501/s/760746316462/scratchpad/shared/`, named `wind-place-<place>-<continent or region>-gfs_global-<grid>-49h-9vars-2026-12-09T0342Z.json` with each one's headers beside it: all ten at half the continent on 18 × 12, the North Atlantic again on 24 × 16, and Hawaii's and Iceland's regions. 2,977 calls of the 3,000 allowed.
+- **The trial replies** are in `/private/tmp/claude-501/s/760746316462/scratchpad/shared/`, named `wind-place-<place>-<continent or region>-gfs_global-<grid>-49h-9vars-2026-12-09T0342Z.json` with each one's headers beside it: all ten at half the continent on 18 × 12, the North Atlantic again on 24 × 16, and Hawaii's and Iceland's regions. 2,977 calls of the 3,000 allowed, all spent before half the continent's grid grew and the first look shrank: the pictures of 2026-12-08 are drawn from those, and a first look was seen only as a stand-in, a saved forecast read off at the look's 96 points.
 
 ## Shortcuts
-- **The first look's grid is one size** for both zooms, 18 × 12. Fine while a full grid is 24 × 16; if a full grid grows many times finer, the step from first look to full will show as the picture sharpening after six hours, and the first look should be replaced sooner (Still open).
-- **When a place was picked is kept in memory** (`WindPlace.pickedAt`). A relaunch counts as settled and asks on the full grid, so relaunching at each of ten places in a row would cost ten full fetches. Nobody does that; the day's count is the stop.
-- **`WindPlace.strong` sorts** the forecast's speeds every 5 seconds (`ponytail:` in the code). Kept with the forecast, or counted into a histogram, if a much finer grid makes it a dropped frame.
+- **The first look's grid is one size** for both zooms, 12 × 8. It is soft: over Japan on 2026-12-08 a low south of Honshu showed as a bend in the flow where 18 × 12 drew its spiral. Ten minutes on, the full grid replaces it.
+- **When a place was picked is kept in memory** (`WindPlace.pickedAt`). A relaunch counts as settled and asks in full, so relaunching at each of ten places in a row would cost ten full fetches. Nobody does that; the day's count is the stop.
+- **A fetch begun for a place carries on after the place is left**, its look or its full grid, and is kept for coming back to. Stopping it would mean the field knowing what Settings holds.
 - **The places' files are pruned only as a forecast lands.** If that ever leaves them too long, prune at launch too.
-- **The retry is a fixed 90 seconds**, with no back-off. While Open-Meteo is down, a place with nothing to show asks once every 90 seconds it is on screen.
+- **The retry is a fixed 90 seconds**, with no back-off. While Open-Meteo is down, a place with nothing to show asks once every 90 seconds it is on screen; with the hour's or the day's share spent it asks the count every 5 seconds, a file under a kilobyte.
 
 ## Still open
-- **`wind-data` had not landed** when this was finished, so the Place menu has been checked with the live satellite and Weather's two looks beside it, and not with the new forecast. At its merge: the day's count has to be one count for every place's field (a `WindField` is now one of eleven), checked right after `wanted`; the cache's name goes through `WindPlace.file`; the parser has to keep taking the first look's grid; a place's scale (`WindPlace.strong`) has to read the height on show; and the table of calls above wants working again.
-- **A first look serves for 6 hours.** If `wind-data` makes forecasts last longer or grids much finer, a place somebody has settled on should get its full grid sooner, and the rule that a day at a place costs no more than a day at home then needs the first look counted against it.
+- **The day a place is picked costs its look more than a day at home** (Cost): 96 calls. Said plainly because the rule this was built to says "no more than". If Dave or the lead wants the letter, the first look becomes the first request of the place's own fetch, at one place a minute.
+- **Neither the 12 × 8 look nor the 47 × 31 grid has been fetched for a place.** The allowance was spent before `wind-data` changed the grid. What a place draws after its 10 minutes is home's own fetch at another centre, which `wind-data` checked at the stand-in place; the look's request is that same request with 96 points. The first real pick in the app is the first real look.
+- **Ten minutes to the full grid** is a guess at when flipping through the menu is over. Shorter spends the hour's share faster on someone browsing slowly; longer leaves a place soft for longer.
+- **Height and Isobars are hidden at a place while Wind's own Zoom is My town**, and what is stored for them still applies there. A row can be shown by one setting, and theirs is `wind.zoom`; mending it needs a row that two settings can show, in Settings.swift.
+- **Cloud level is dim in the tropics** and a first look's isobars can mark a high twice (With the heights, the isobars and the palettes): both are for `docs/wind/data.md`.
 - **Pale land under a dark map.** Greenland's ice sheet is a large mid-grey slab in Dark Mode, and the Sahara a lighter band along the Mediterranean's foot. Both centres were moved to show less of them. The remedy, if Dave minds, is in the map's shader, which is Wind's and not this look's: a ceiling on the land's brightness in Dark Mode.
-- **The made-up breeze at a region** is a bright, even haze that hides the map, as it is at home. A place shows it for the few seconds its first forecast takes, or up to 90 when refused.
+- **The made-up breeze at a region** is a bright, even haze that hides the map, as it is at home. A place shows it for the second or two its first look takes, or up to a minute when it has to wait its turn.
 - **Wind's line in Settings** still says "The live wind around you", which is not so at a place (Scenes.swift, left alone).
 - **`best_match` across a region abroad** was not fetched (Which model).
 - **Only Earth by day was seen at every place.** Shaded relief was seen at the Mediterranean, Earth at night at Japan, Terrain and sea floor at the Mediterranean and Patagonia, Satellite, live at the four places it reaches, and Satellite, yesterday at none (the six places the live one can't see fall back to it).
 - **The line under Background at a place** (the live satellite's) was read in the code and not seen in Settings: a capture of the page would have fetched a picture into the app's own caches.
 - **Regions with real wind** were seen at Hawaii and Iceland only; the other eight were looked at for their framing, over the made-up breeze.
+- **Nothing was watched moving.** Every check is a still.
 - **No pictures were made for the README or the site,** and none of My location were kept.
-- **Colours at home** are still scaled to the forecast's one strongest cell. The Bay of Bengal's squall says home would be better for the same change, one line in `showField`; it is left because home is to draw exactly as before.
+- **Colours at home** are scaled to the forecast's strongest still. The Bay of Bengal's squall says home would be better for a place's rule; it is left because home is to draw exactly as before.
 
 ## Sources and licences
 - **Open-Meteo** (the forecasts): "API data are offered under Attribution 4.0 International (CC BY 4.0)" (https://open-meteo.com/en/licence). Its free service allows "Less than 10'000 API calls per day, 5'000 per hour and 600 per minute" and "You may only use the free API services for non-commercial purposes" (https://open-meteo.com/en/terms). Already credited in Settings → About for Wind; a place asks for nothing new.

@@ -104,53 +104,76 @@ private func scratch() throws -> URL {
 }
 
 /// A place keeps its own forecast: what one place has fetched is never shown or counted as another's or as home's,
-/// a place come back to while its forecast is still good asks for nothing, and one whose forecast has aged asks
-/// again, on the coarser grid if it has only just been picked and on the zoom's own once it has stayed, at launch,
-/// or with Refresh Now.
-@MainActor @Test func windPlacesKeepTheirOwnForecasts() throws {
+/// and a place come back to while its forecast is still good asks for nothing. One only just picked asks for a first
+/// look, a town's grid in one request, and keeps it; once it has stayed the look counts as stale and it asks in full,
+/// in the requests home's forecast comes in, as it does at launch or with Refresh Now.
+@MainActor @Test func windPlacesKeepTheirOwnForecasts() async throws {
     let folder = try scratch(), settled = WindPlace.pickedAt
     defer {
         try? FileManager.default.removeItem(at: folder)
         WindPlace.pickedAt = settled
     }
-    let first = WindPlace.first.cols * WindPlace.first.rows, japan = try #require(WindPlace.all.firstIndex { $0.name == "Japan" }) + 1
+    let look = WindPlace.first.cols * WindPlace.first.rows, japan = try #require(WindPlace.all.firstIndex { $0.name == "Japan" }) + 1
+    var asked: [Int] = []
+    /// A field for a place whose requests are answered here, and counted.
+    func field(_ place: Int) -> WindField {
+        let field = WindField(place: place, folder: folder)
+        field.transport = { points, _ in
+            asked.append(points.count)
+            return try? JSONDecoder().decode([WindField.Point].self, from: reply(points))
+        }
+        return field
+    }
     for zoom in [1, 2] {
         let full = WindField.grid(zoom).cols * WindField.grid(zoom).rows, centre = try #require(WindPlace.centre(japan, zoom: zoom))
         WindPlace.pickedAt = Date()
-        var field = WindField(place: japan, folder: folder)
-        // nothing fetched yet: the made-up breeze, over Japan, and a first forecast wanted on the coarser grid
-        #expect(field.forecast(zoom: zoom).times == [0] && field.forecast(zoom: zoom).centre.longitude == centre.longitude)
-        let asked = try #require(field.wanted(zoom: zoom))
-        #expect(asked.count == first && first <= full)
-        #expect(asked.map(\.longitude).min()! < centre.longitude && asked.map(\.longitude).max()! > centre.longitude)
-        #expect(field.wanted(zoom: zoom, force: true)?.count == full) // Refresh Now asks in full
+        var place = field(japan)
+        // nothing fetched yet: the made-up breeze, over Japan, and a first look wanted on the coarser grid
+        #expect(place.forecast(zoom: zoom).times == [0] && place.forecast(zoom: zoom).centre.longitude == centre.longitude)
+        let first = try #require(place.wanted(zoom: zoom))
+        #expect(first.count == look && look < full)
+        #expect(first.map(\.longitude).min()! < centre.longitude && first.map(\.longitude).max()! > centre.longitude)
+        #expect(place.wanted(zoom: zoom, force: true)?.count == full) // Refresh Now asks in full
 
-        // its reply lands: a new field for the place reads it, centred there, and asks for nothing more
-        try reply(asked).write(to: field.file(zoom))
-        field = WindField(place: japan, folder: folder)
-        let kept = field.forecast(zoom: zoom)
+        // the look lands in one request and is kept: a new field for the place reads it, centred there, and asks for nothing more
+        asked = []
+        #expect(await place.fetch(first, zoom: zoom, into: place.file(zoom)) != nil && asked == [look])
+        place = field(japan)
+        let kept = place.forecast(zoom: zoom)
         #expect(kept.cols == WindPlace.first.cols && kept.rows == WindPlace.first.rows && kept.times.count == 3)
         #expect(abs(kept.centre.latitude - centre.latitude) < 0.01 && abs(kept.centre.longitude - centre.longitude) < 0.01)
         #expect(abs(kept.u[1][0] - 10) < 0.01 && abs(kept.v[1][0]) < 0.01)
-        #expect(field.wanted(zoom: zoom) == nil && field.updated(zoom: zoom) != nil)
+        #expect(place.wanted(zoom: zoom) == nil && place.updated(zoom: zoom) != nil)
 
         // another place, and home, have nothing of it
         for other in [0, japan + 1] {
             let elsewhere = WindField(place: other, folder: folder)
             #expect(elsewhere.forecast(zoom: zoom).times == [0] && elsewhere.updated(zoom: zoom) == nil && elsewhere.wanted(zoom: zoom) != nil)
-            #expect(elsewhere.file(zoom) != field.file(zoom) && elsewhere.file(zoom).deletingLastPathComponent().path == folder.path)
+            #expect(elsewhere.file(zoom) != place.file(zoom) && elsewhere.file(zoom).deletingLastPathComponent().path == folder.path)
         }
 
-        // aged past its term: asked again, coarse while the place has only just been picked, in full once it has stayed
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -WindField.every - 60)], ofItemAtPath: field.file(zoom).path)
-        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == first)
+        // once the place has stayed its look is stale: asked in full, as home's forecast is, and kept in the look's place
         WindPlace.pickedAt = Date(timeIntervalSinceNow: -WindPlace.settle - 60)
-        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == full)
-        WindPlace.pickedAt = nil // picked before launch
-        #expect(WindField(place: japan, folder: folder).wanted(zoom: zoom)?.count == full)
-        // and a reply on the zoom's own grid reads as well as the first look's did
-        try reply(WindField.points(around: centre, zoom: zoom)).write(to: field.file(zoom))
-        #expect(WindField(place: japan, folder: folder).forecast(zoom: zoom).cols == WindField.grid(zoom).cols)
+        let whole = try #require(place.wanted(zoom: zoom))
+        asked = []
+        #expect(whole.count == full && whole[0].latitude == first[0].latitude) // the same view
+        // and where it comes in several requests, the first of them, the view at half the detail, takes over from the look
+        var shown: [Int] = []
+        let watch = NotificationCenter.default.addObserver(forName: WindField.changed, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { shown.append(place.forecast(zoom: zoom).cols) }
+        }
+        #expect(await place.fetch(whole, zoom: zoom, into: place.file(zoom)) != nil && asked == WindField.requests(zoom).map(\.count))
+        NotificationCenter.default.removeObserver(watch)
+        #expect(zoom == 1 || shown.contains(24)) // (other tests' forecasts land meanwhile, so not a count of them)
+        place = field(japan)
+        #expect(place.forecast(zoom: zoom).cols == WindField.grid(zoom).cols && place.wanted(zoom: zoom) == nil)
+
+        // aged past its term: a look again if the place has only just been picked, in full if it was before launch
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -WindField.schedule(zoom).every - 60)], ofItemAtPath: place.file(zoom).path)
+        WindPlace.pickedAt = Date()
+        #expect(field(japan).wanted(zoom: zoom)?.count == look)
+        WindPlace.pickedAt = nil
+        #expect(field(japan).wanted(zoom: zoom)?.count == full)
     }
     // home asks on its own grid whatever was just picked, as it did before there were places
     WindPlace.pickedAt = Date()
@@ -159,6 +182,30 @@ private func scratch() throws -> URL {
     // every place and zoom has a file of its own, twenty in all, beside home's
     let files = (0...WindPlace.all.count).flatMap { place in [1, 2].map { WindField(place: place, folder: folder).file($0).lastPathComponent } }
     #expect(Set(files).count == files.count && files.count == 2 * WindPlace.all.count + 2)
+}
+
+/// `poll` from end to end, with the network stood in for: a place only just picked asks for its look once, however
+/// many displays ask, keeps it, and as it lands the places' forecasts that have run out are deleted.
+@MainActor @Test func windPlacePollsThroughToDisk() async throws {
+    let folder = try scratch(), settled = WindPlace.pickedAt
+    defer {
+        try? FileManager.default.removeItem(at: folder)
+        WindPlace.pickedAt = settled
+    }
+    WindPlace.pickedAt = Date()
+    let field = WindField(place: 2, folder: folder), old = WindField(place: 4, folder: folder).file(2)
+    try Data(count: 10).write(to: old)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -WindPlace.keep - 60)], ofItemAtPath: old.path)
+    var asked: [Int] = []
+    field.transport = { points, _ in
+        asked.append(points.count)
+        return try? JSONDecoder().decode([WindField.Point].self, from: reply(points))
+    }
+    field.poll(zoom: 2)
+    field.poll(zoom: 2)
+    for _ in 0..<500 where FileManager.default.fileExists(atPath: old.path) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(asked == [WindPlace.first.cols * WindPlace.first.rows] && !FileManager.default.fileExists(atPath: old.path))
+    #expect(field.forecast(zoom: 2).cols == WindPlace.first.cols && field.updated(zoom: 2) != nil && field.wanted(zoom: 2) == nil)
 }
 
 /// What the places keep on disk is bounded: a place's forecast is deleted two days after it arrived, by when its
@@ -175,27 +222,38 @@ private func scratch() throws -> URL {
 }
 
 /// The rule the Place menu is built to (Open-Meteo counts every point as a call, and gives 10,000 a day): stepping
-/// through every place in one sitting costs under 4,000 calls at either zoom, and a day spent on any one place costs
-/// no more than a day at home.
+/// through every place in one sitting, at both zooms, costs under 4,000 calls, and a day's forecasts at a place are a
+/// day's at home, the same grid on the same schedule. The day a place is picked has its look on top, 96 calls. And
+/// every place's calls go on Wind's one count (`WindCalls`): with the hour's share spent no place asks, nor home.
 @MainActor @Test func windPlacesCostLessThanADayAtHome() throws {
     let folder = try scratch(), settled = WindPlace.pickedAt
     defer {
         try? FileManager.default.removeItem(at: folder)
         WindPlace.pickedAt = settled
     }
-    let fetches = Int(86400 / WindField.every) // a day's, at home or anywhere
+    let look = WindPlace.first.cols * WindPlace.first.rows
+    var sitting = 0
     for zoom in [1, 2] {
-        let full = WindField.grid(zoom).cols * WindField.grid(zoom).rows
+        let full = WindField.grid(zoom).cols * WindField.grid(zoom).rows, day = Int(86400 / WindField.schedule(zoom).every) * full
         WindPlace.pickedAt = Date() // each place as it is picked, with nothing kept for it
         let steps = try (1...WindPlace.all.count).map { try #require(WindField(place: $0, folder: folder).wanted(zoom: zoom)).count }
-        #expect(steps.reduce(0, +) < 4000, "stepping through the places at zoom \(zoom) costs \(steps.reduce(0, +)) calls")
-        // the first day on a place: its first look, then the day's other forecasts in full. Every day after, and a
-        // day on a place the app was launched on, is the same forecasts as home's
-        #expect(steps.allSatisfy { $0 + (fetches - 1) * full <= fetches * full })
-        WindPlace.pickedAt = nil
-        #expect(try (1...WindPlace.all.count).allSatisfy { try #require(WindField(place: $0, folder: folder).wanted(zoom: zoom)).count == full })
-        print("windPlaces: stepping through \(steps.count) places at zoom \(zoom) costs \(steps.reduce(0, +)) calls; a day at home \(fetches * full)")
+        #expect(steps.allSatisfy { $0 == look })
+        sitting += steps.reduce(0, +)
+        // a place that has stayed, or that the app was launched on, asks for what home does, when home would
+        for pickedAt in [Date(timeIntervalSinceNow: -WindPlace.settle - 60), nil] {
+            WindPlace.pickedAt = pickedAt
+            #expect(try (1...WindPlace.all.count).allSatisfy { try #require(WindField(place: $0, folder: folder).wanted(zoom: zoom)).count == full })
+        }
+        print("windPlaces: at zoom \(zoom) a look is \(look) calls and stepping through \(steps.count) places \(steps.reduce(0, +)); a day at a place or at home \(day), the day a place is picked \(day + look)")
     }
+    #expect(sitting < 4000, "stepping through every place at both zooms costs \(sitting) calls")
+
+    WindPlace.pickedAt = Date()
+    let calls = WindCalls(file: folder.appending(path: "wind-calls.json"))
+    calls.add(WindCalls.limits.hour - look)
+    #expect(WindField(place: 3, folder: folder).wanted(zoom: 2)?.count == look) // the last look the hour has room for
+    calls.add(1)
+    #expect((0...WindPlace.all.count).allSatisfy { WindField(place: $0, folder: folder).wanted(zoom: 2) == nil })
 }
 
 /// A place with no forecast yet is never an empty picture: it shows the made-up breeze, as home does, centred on the
@@ -238,12 +296,17 @@ private func scratch() throws -> URL {
     forecast.u[0][5] = 27
     #expect(WindPlace.strong(forecast) == 8 && WindField.texels(forecast, at: Date(timeIntervalSince1970: 0)).vmax == 27)
     #expect(WindPlace.strong(WindField.Forecast(centre: forecast.centre, cols: 0, rows: 0)) == 0)
-    // what it costs, every 5 s: a day of a full grid
-    let day = (0..<25).map { hour in (0..<384).map { Float(($0 * 7 + hour * 13) % 23) } }
-    let full = WindField.Forecast(centre: forecast.centre, cols: 24, rows: 16, times: (0..<25).map { Double($0) * 3600 }, u: day, v: day)
+    // the forecast's first day alone, as far as a forecast ran before 2026-12-08: a gale two days off doesn't dim tonight
+    let later = WindField.Forecast(centre: forecast.centre, cols: 18, rows: 12, times: (0..<27).map { Double($0) * 3600 },
+                                   u: [[Float]](repeating: steady[0], count: 25) + [[Float]](repeating: [Float](repeating: 40, count: 216), count: 2),
+                                   v: [[Float]](repeating: none[0], count: 27))
+    #expect(WindPlace.strong(later) == 8)
+    // what it costs, every 5 s: a day of half the continent's grid
+    let (cols, rows) = WindField.grid(2), day = (0..<25).map { hour in (0..<cols * rows).map { Float(($0 * 7 + hour * 13) % 23) } }
+    let full = WindField.Forecast(centre: forecast.centre, cols: cols, rows: rows, times: (0..<25).map { Double($0) * 3600 }, u: day, v: day)
     let began = CFAbsoluteTimeGetCurrent()
     #expect(WindPlace.strong(full) > 22)
-    print(String(format: "windPlaces: the scale of a day's forecast, 9,600 speeds, took %.2f ms", (CFAbsoluteTimeGetCurrent() - began) * 1000))
+    print(String(format: "windPlaces: the scale of a day's forecast, %d speeds, took %.2f ms", 25 * cols * rows, (CFAbsoluteTimeGetCurrent() - began) * 1000))
 }
 
 /// A map across the date line has every column of tiles: those past the last come from the map's other edge, each
@@ -299,9 +362,9 @@ private func scratch() throws -> URL {
 /// With `WIND_PLACES_LIST` naming a file, writes what a look at every place needs fetched, a line each: the map's
 /// tiles (`tile`, its address, where the app keeps it) for Earth by day on a 14-inch display, the live satellite's
 /// picture of the view where the GOES satellites see it (`live`, likewise), and a trial request for
-/// its first forecast (`forecast`, the address, where the place keeps it) on the first look's grid, or the one
-/// `WIND_PLACES_GRID` gives (`24x16`). The request is this test's, for trials outside the app: the nine variables
-/// Wind's heights and isobars ask for, 48 hours, GFS.
+/// its first look (`forecast`, the address, and where `windShots` reads the reply from: beside where the place keeps
+/// its forecast, as `.json`) on the first look's grid, or the one `WIND_PLACES_GRID` gives (`24x16`). The request is
+/// this test's, for trials outside the app: the nine variables Wind's heights and isobars ask for, 48 hours, GFS.
 /// With `WIND_CACHE` naming a folder too, the files are in it and not in the app's caches (docs/wind/places.md).
 @MainActor @Test func windPlacesList() throws {
     let env = ProcessInfo.processInfo.environment
@@ -327,7 +390,7 @@ private func scratch() throws -> URL {
                 URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
                 URLQueryItem(name: "cell_selection", value: "nearest"), URLQueryItem(name: "models", value: "gfs_global"),
             ]
-            lines.append("forecast\t\(url.url!.absoluteString)\t\(WindField(place: index + 1).file(zoom).path)")
+            lines.append("forecast\t\(url.url!.absoluteString)\t\(WindField(place: index + 1).file(zoom).deletingPathExtension().appendingPathExtension("json").path)")
         }
     }
     try Data((Set(lines).sorted().joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: list))
@@ -338,7 +401,8 @@ private func scratch() throws -> URL {
 /// is saved to `SNAPSHOT_DIR` as `<name>.jpg` at a pixel a point, after `SNAPSHOT_SECONDS` (8), with its cost per
 /// frame over the last second, how long the scene took to build, and a hash of its pixels at full size: with
 /// `WIND_SEED` set, two renders of the same wind and map are the same to the byte, so equal hashes say a change left
-/// the picture alone.
+/// the picture alone. With `WIND_CACHE`, a place's reply saved beside where it keeps its forecast (`windPlacesList`)
+/// is first kept as that forecast, as the app would have kept it, on whichever grid its points make.
 ///
 ///     WIND_SEED=1 WIND_SHOTS="standard:;night:wind.map=3;paper:appearance=light" SNAPSHOT_DIR=/some/dir ./test.sh --filter windShots
 @MainActor @Test func windShots() throws {
@@ -358,6 +422,18 @@ private func scratch() throws -> URL {
     defer {
         NSApplication.shared.appearance = nil
         LiveClouds.folder = live
+    }
+    if env["WIND_CACHE"] != nil {
+        for place in 1...WindPlace.all.count {
+            for zoom in [1, 2] {
+                let file = WindField(place: place).file(zoom)
+                guard let data = try? Data(contentsOf: file.deletingPathExtension().appendingPathExtension("json")),
+                      let points = try? JSONDecoder().decode([WindField.Point].self, from: data),
+                      let (cols, rows) = [WindPlace.first, (18, 12), (24, 16), WindField.grid(zoom)].first(where: { $0.cols * $0.rows == points.count }),
+                      let forecast = WindField.forecast(from: points, cols: cols, rows: rows) else { continue }
+                try forecast.kept.write(to: file)
+            }
+        }
     }
 
     for look in looks.split(separator: ";") {

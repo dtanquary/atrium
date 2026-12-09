@@ -57,12 +57,16 @@ struct WindPlace {
 
     // MARK: What a place costs
 
-    /// A place's first forecast is asked on this grid, not the zoom's own: Open-Meteo counts every point as a call,
-    /// and stepping through all ten places has to cost less than one day's forecasts at home.
-    static let first = (cols: 18, rows: 12)
-    /// How long a place stays picked before its forecasts are asked in full, how soon one with nothing real to show
-    /// asks again, and how long a place's forecast is kept on disk: its hours have run out by then.
-    static let settle: TimeInterval = 30 * 60, retry: TimeInterval = 90, keep: TimeInterval = 2 * 86400
+    /// A place's first look is asked on this grid, a town's, not the zoom's own. Open-Meteo counts every point as a
+    /// call, and half the continent's grid is 1,457 of them: stepping through all ten places at that would be nearly
+    /// two days' allowance. And it lets no more than 600 through in a minute, of which Wind takes 400 (`WindCalls`):
+    /// four looks of 96 fit a minute, where a look on the grid half the continent had before 2026-12-08, 384, was
+    /// one a minute, with the made-up breeze over every place flipped to sooner.
+    static let first = (cols: 12, rows: 8)
+    /// How long a place stays picked before its forecast is asked in full (flipping through the menu is over by
+    /// then, and the hour has room for two in full beside every place's look), how soon one with nothing real to
+    /// show asks again, and how long a place's forecast is kept on disk: its hours have run out by then.
+    static let settle: TimeInterval = 10 * 60, retry: TimeInterval = 90, keep: TimeInterval = 2 * 86400
 
     /// When the place on show was picked, if it was in this run of the app: one picked before launch is where the
     /// user has settled.
@@ -94,14 +98,14 @@ struct WindPlace {
 
     /// Where a place's forecast is kept, beside the one for where you are, whose name it takes.
     static func file(_ home: URL, place: Int) -> URL {
-        place == 0 ? home : home.deletingLastPathComponent().appending(path: home.deletingPathExtension().lastPathComponent + "-p\(place).json")
+        place == 0 ? home : home.deletingLastPathComponent().appending(path: home.deletingPathExtension().lastPathComponent + "-p\(place)." + home.pathExtension)
     }
 
     /// Deletes the places' forecasts that arrived over two days ago. Run as any forecast of Wind's lands, so what the
     /// places keep on disk is at most a file for each place and zoom, twenty, and none of them for long.
     static func prune(_ folder: URL, now: Date = Date()) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in files where file.lastPathComponent.wholeMatch(of: /wind-.*-p\d+\.json/) != nil {
+        for file in files where file.lastPathComponent.wholeMatch(of: /wind-.*-p\d+\.plist/) != nil {
             guard let landed = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                   now.timeIntervalSince(landed) > keep else { continue }
             try? FileManager.default.removeItem(at: file)
@@ -109,15 +113,19 @@ struct WindPlace {
     }
 
     /// What counts as strong at a place, for the streaks' colour and brightness: the speed that all but a hundredth of
-    /// its forecast stays under, every point and hour. Where you are takes the very strongest; at a place that was one
-    /// cell of a squall on the grid's edge, off the screen (27 m/s south of Sri Lanka in the forecast of 2026-12-08),
-    /// which left the monsoon's 8 m/s across the whole Bay of Bengal drawn dim under it.
-    /// `ponytail:` sorts the forecast's speeds each time the field is shown, every 5 s: one for each point and hour,
-    /// 9,600 for 24 × 16 points over 25 hours, 6.6 ms in a debug build. Kept with the forecast, or counted into a
-    /// histogram, if a grid several times finer makes that a dropped frame.
+    /// its forecast's first day stays under, every point and hour, to a quarter of a metre a second. Where you are
+    /// takes the strongest (`WindField.texels`); at a place that was one cell of a squall on the grid's edge, off the
+    /// screen (27 m/s south of Sri Lanka in the forecast of 2026-12-08), which left the monsoon's 8 m/s across the
+    /// whole Bay of Bengal drawn dim under it. Counted, not sorted: it is asked every 5 s, of 36,000 speeds.
     static func strong(_ forecast: WindField.Forecast) -> Float {
-        let speeds = zip(forecast.u, forecast.v).flatMap { zip($0, $1).map { hypot($0, $1) } }.sorted()
-        return speeds.isEmpty ? 0 : speeds[speeds.count * 99 / 100]
+        var counts = [Int](repeating: 0, count: 401)
+        for (u, v) in zip(forecast.u, forecast.v).prefix(25) { for (u, v) in zip(u, v) { counts[min(Int(hypot(u, v) * 4), 400)] += 1 } }
+        var above = counts.reduce(0, +) / 100
+        for step in counts.indices.reversed() {
+            above -= counts[step]
+            if above < 0 { return Float(step) / 4 }
+        }
+        return 0
     }
 
     /// The made-up breeze for a place south of the equator, mirrored north to south: its low turns clockwise, as

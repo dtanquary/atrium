@@ -25,6 +25,8 @@ import CoreLocation
         var temperature = 15.0 // °C at 2 m
         var humidity = 70.0   // percent at 2 m
         var dewPoint = 10.0   // °C at 2 m
+        var lowCloud: Double? // percent: cloud and fog up to 3 km; nil, like `midCloud`, where the report has none
+        var midCloud: Double? // percent: cloud from 3 to 8 km
     }
 
     /// The last report, or nil before the first one lands.
@@ -45,8 +47,7 @@ import CoreLocation
         // 0.01° (about a kilometre) is finer than the forecast, and says no more than that about where you are
         url.queryItems = [URLQueryItem(name: "latitude", value: String(format: "%.2f", spot.latitude)),
                           URLQueryItem(name: "longitude", value: String(format: "%.2f", spot.longitude)),
-                          URLQueryItem(name: "current", value: "weather_code,cloud_cover,cloud_cover_high,wind_speed_10m,wind_direction_10m,wind_gusts_10m,snow_depth,visibility,"
-                                           + "precipitation,rain,showers,snowfall,temperature_2m,relative_humidity_2m,dew_point_2m")]
+                          URLQueryItem(name: "current", value: Self.asked)]
         Task {
             let time = Date().formatted(date: .omitted, time: .shortened)
             guard let (data, _) = try? await URLSession.shared.data(from: url.url!), let report = Self.conditions(from: data) else {
@@ -62,6 +63,15 @@ import CoreLocation
         }
     }
 
+    /// What each report is asked for. Low and middle cloud only while Weather's mostly cloudy sky, which is drawn from
+    /// them, is being built (`WeatherScene.Unfinished.cover`): Open-Meteo counts a request of more than ten numbers as
+    /// more than one call, a tenth for each (1.5 for these fifteen, 1.7 with the two).
+    static var asked: String {
+        "weather_code,cloud_cover,cloud_cover_high,wind_speed_10m,wind_direction_10m,wind_gusts_10m,snow_depth,visibility,"
+            + "precipitation,rain,showers,snowfall,temperature_2m,relative_humidity_2m,dew_point_2m"
+            + (WeatherScene.offers(.cover) ? ",cloud_cover_low,cloud_cover_mid" : "")
+    }
+
     /// Conditions from an Open-Meteo `current` reply.
     static func conditions(from reply: Data) -> Conditions? {
         struct Forecast: Decodable {
@@ -70,12 +80,13 @@ import CoreLocation
                 // Not every weather model has these.
                 let windFrom: Double?, gusts: Double?, highCloud: Double?, snowDepth: Double?, visibility: Double?, precipitation: Double?, rain: Double?
                 let showers: Double?, snowfall: Double?, temperature: Double?, humidity: Double?, dewPoint: Double?
+                let lowCloud: Double?, midCloud: Double?
                 // Spelled out: .convertFromSnakeCase turns wind_speed_10m into windSpeed10M.
                 enum CodingKeys: String, CodingKey {
                     case weatherCode = "weather_code", cloudCover = "cloud_cover", windSpeed = "wind_speed_10m"
                     case windFrom = "wind_direction_10m", gusts = "wind_gusts_10m", highCloud = "cloud_cover_high", snowDepth = "snow_depth", visibility
                     case precipitation, rain, showers, snowfall, temperature = "temperature_2m", humidity = "relative_humidity_2m"
-                    case dewPoint = "dew_point_2m"
+                    case dewPoint = "dew_point_2m", lowCloud = "cloud_cover_low", midCloud = "cloud_cover_mid"
                 }
             }
             let current: Current
@@ -87,7 +98,7 @@ import CoreLocation
                           visibility: now.visibility ?? standard.visibility, precipitationTotal: now.precipitation ?? 0,
                           rain: now.rain ?? 0, showers: now.showers ?? 0, snowfall: now.snowfall ?? 0,
                           temperature: now.temperature ?? standard.temperature, humidity: now.humidity ?? standard.humidity,
-                          dewPoint: now.dewPoint ?? standard.dewPoint)
+                          dewPoint: now.dewPoint ?? standard.dewPoint, lowCloud: now.lowCloud, midCloud: now.midCloud)
     }
 
     /// Where the weather is for, as 42.18°N 88.41°W.
