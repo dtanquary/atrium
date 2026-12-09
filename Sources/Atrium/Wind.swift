@@ -405,6 +405,12 @@ final class WindScene: SKScene, BatteryPaced {
     private var forecasts: [Int: Forecast] = [:]
     private var lastTry: [Int: Date] = [:]
     private var calls: WindCalls
+    /// What a fetch that failed part of the way had landed, and when its first reply came: the next fetch for the
+    /// same points goes on from there, since those calls are spent (1,100 of them by half the continent's fourth
+    /// request).
+    private var landed: [Int: (first: CLLocationCoordinate2D, replies: [[Point]], at: Date)] = [:]
+    /// What answers a request in place of Open-Meteo, in a test.
+    var transport: (([CLLocationCoordinate2D], Int) async -> [Point]?)?
 
     init(calls: WindCalls = WindCalls()) { self.calls = calls }
 
@@ -441,12 +447,23 @@ final class WindScene: SKScene, BatteryPaced {
 
     /// Asks Open-Meteo for a zoom's points, a request at a time as `requests` splits them, and keeps the forecast, in
     /// memory and on disk. Half the continent takes a little over three minutes, its requests a minute apart. Gives
-    /// up at a request that fails, and the next poll starts again. Returns the replies as one, for a test to keep.
+    /// up at a request that fails, keeping what had landed, and the next fetch for the same points within three
+    /// hours goes on from there: a lid closed or an hour's allowance spent part of the way doesn't cost the calls
+    /// twice. Returns the replies as one, for a test to keep.
     @discardableResult func fetch(_ points: [CLLocationCoordinate2D], zoom: Int, into file: URL) async -> [Point]? {
         let requests = Self.requests(zoom), (cols, rows) = Self.grid(zoom)
-        var replies: [[Point]] = []
-        for request in requests {
-            guard let reply = await ask(request.map { points[$0] }, zoom: zoom) else { return nil }
+        var replies: [[Point]] = [], began = Date()
+        if let had = landed[zoom], had.first.latitude == points[0].latitude, had.first.longitude == points[0].longitude,
+           abs(Date().timeIntervalSince(had.at)) < 3 * 3600 {
+            (replies, began) = (had.replies, had.at)
+        }
+        landed[zoom] = nil
+        for request in requests.dropFirst(replies.count) {
+            let asked = request.map { points[$0] }
+            guard let reply = if let transport { await transport(asked, zoom) } else { await ask(asked, zoom: zoom) } else {
+                if !replies.isEmpty { landed[zoom] = (points[0], replies, began) }
+                return nil
+            }
             replies.append(reply)
             // nothing real to show yet: the first of several requests is the whole view on a grid half as fine
             if forecasts[zoom] == nil, requests.count > 1, let coarse = Self.forecast(from: reply, cols: (cols + 1) / 2, rows: (rows + 1) / 2) {
@@ -473,10 +490,22 @@ final class WindScene: SKScene, BatteryPaced {
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 
-    /// The replies to a zoom's `requests` as one reply, in the grid's order.
+    /// The replies to a zoom's `requests` as one reply, in the grid's order and on the first reply's hours. A
+    /// reply's hours run from the hour it was asked in, so one asked after the hour has turned (one fetch in twenty
+    /// of half the continent's straddles it, and one that went on from an earlier try may be hours on) starts later:
+    /// each of its values is moved to the hour it is for, or its points would be drawn an hour ahead of the rest.
     nonisolated static func gathered(_ replies: [[Point]], from requests: [[Int]]) -> [Point] {
         var merged = [Point?](repeating: nil, count: requests.joined().count)
-        for (request, reply) in zip(requests, replies) { for (place, point) in zip(request, reply) { merged[place] = point } }
+        let start = replies.first?.first?.hourly["time"]?.first ?? nil
+        for (request, reply) in zip(requests, replies) {
+            let own = reply.first?.hourly["time"]?.first ?? nil
+            let late = start.flatMap { start in own.map { Int((($0 - start) / 3600).rounded()) } } ?? 0
+            for (place, point) in zip(request, reply) {
+                merged[place] = late == 0 ? point : Point(latitude: point.latitude, longitude: point.longitude, hourly: point.hourly.mapValues { hours in
+                    hours.indices.map { hours[min(max($0 - late, 0), hours.count - 1)] }
+                })
+            }
+        }
         return merged.compactMap { $0 }
     }
 

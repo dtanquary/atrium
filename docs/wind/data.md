@@ -20,7 +20,7 @@ Stored as numbers, like every menu. Nothing else is stored for these: no default
 
 - **47 × 31 points for half the continent** (`WindField.grid`), 90 km apart, from NOAA's GFS alone; a region keeps 24 × 16 and a town 12 × 8 from Open-Meteo's best model for the place.
 - **Twice a day, 48 hours ahead** (`schedule`): 2,914 calls a day, a point being a call. A region and a town are fetched every 6 hours with 24 ahead, 1,536 and 384 calls a day.
-- **Four requests a minute apart** (`requests`), the first of them the old 24 × 16 grid, shown at once when there is nothing real to show. A fetch takes 3 minutes 23 s.
+- **Four requests a minute apart** (`requests`), the first of them the old 24 × 16 grid, shown at once when there is nothing real to show. A fetch takes 3 minutes 23 s. One that loses a request part of the way keeps what landed and the next goes on from there, and replies asked for either side of the hour are lined up by the hour (`gathered`).
 - **The count** (`WindCalls`): no fetch that would take Wind past 8,000 calls in a day or 4,000 in an hour, no request that would take it past 400 in 65 s.
 - **The cache** is a property list of the values as they sit in memory (`Forecast.kept`), `wind-<zoom>-3.plist`.
 

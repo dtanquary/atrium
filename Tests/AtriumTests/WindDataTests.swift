@@ -219,3 +219,37 @@ private let rowsToday = ["wind.zoom", "wind.map", "wind.mapOpacity", "wind.mapBr
     let plain = try #require(WindField.forecast(from: reply(points, places: Array(points.indices), hours: 25) { _ in (5, 270) }, cols: 24, rows: 16))
     #expect(plain.aloft.isEmpty && !plain.held.isSuperset(of: asked) && WindField.Forecast(kept: plain.kept)?.aloft.isEmpty == true)
 }
+
+/// A fetch of half the continent that loses a request part of the way keeps what had landed, and the next fetch for
+/// the same points asks only for the rest: the calls are spent either way. And a reply asked for after the hour has
+/// turned, whose hours start an hour later, is moved onto the first reply's hours, so no point is drawn an hour
+/// ahead of its neighbours.
+@MainActor @Test func windFetchGoesOnFromWhatLanded() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "atrium-wind-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let field = WindField(calls: WindCalls(file: folder.appending(path: "calls.json")))
+    let points = WindField.points(around: CLLocationCoordinate2D(latitude: 40, longitude: -90), zoom: 2), requests = WindField.requests(2)
+    // Open-Meteo, but its third answer is lost and its later ones come after the hour has turned. The wind at every
+    // point blows from the west at as many m/s as hours have passed since 1000 s.
+    var asked: [Int] = []
+    field.transport = { some, _ in
+        asked.append(some.count)
+        guard asked.count != 3 else { return nil }
+        let late = asked.count > 3 ? 1.0 : 0
+        return some.map { WindField.Point(latitude: $0.latitude, longitude: $0.longitude, hourly: [
+            "time": (0..<49).map { 1000 + 3600 * (Double($0) + late) }, "wind_speed_10m": (0..<49).map { Double($0) + late },
+            "wind_direction_10m": [Double?](repeating: 270, count: 49),
+        ]) }
+    }
+    #expect(await field.fetch(points, zoom: 2, into: folder.appending(path: "wind.plist")) == nil && asked == [384, 358, 358])
+    #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "wind.plist").path))
+    let reply = try #require(await field.fetch(points, zoom: 2, into: folder.appending(path: "wind.plist")))
+    #expect(asked == [384, 358, 358, 358, 357] && reply.count == 1457) // the two that had landed weren't asked again
+    let forecast = try #require(WindField.Forecast(kept: Data(contentsOf: folder.appending(path: "wind.plist"))))
+    #expect(forecast.times.first == 1000 && forecast.times.count == 49)
+    let early = requests[0][7], later = requests[3][7] // a point of the first reply, and one of a reply that came after the hour
+    #expect(forecast.u[5][early] == 5 && forecast.u[5][later] == 5 && forecast.u[48][later] == 48)
+    #expect(forecast.u[0][early] == 0 && forecast.u[0][later] == 1) // before its first hour, its first
+    // the third fetch starts from nothing
+    #expect(await field.fetch(points, zoom: 2, into: folder.appending(path: "wind.plist")) != nil && asked.count == 9)
+}
