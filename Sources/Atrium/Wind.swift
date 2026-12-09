@@ -683,8 +683,20 @@ final class WindScene: SKScene, BatteryPaced {
         return merged.compactMap { $0 }
     }
 
-    /// One request: the hourly wind at some points, sent once the minute has room for them (`WindCalls`). Tried a
-    /// second time if it fails, since Open-Meteo refused a connection now and then in the trial of 2026-12-03, and
+    /// A request's turn: waits until the minute has room for its points (`WindCalls`), then counts them and gives when;
+    /// or nil if by then the day or the hour has none. Asked here as each request goes and not only as its fetch began
+    /// (`wanted`): a fetch begun while another's requests were still waiting their turn (a place's, home's, the other
+    /// zoom's) saw the count without them, and together they would have passed it.
+    func turn(_ count: Int) async -> Date? {
+        while !calls.fits(count) { try? await Task.sleep(for: .seconds(5)) }
+        guard calls.allows(count) else { return nil }
+        let sent = Date()
+        calls.add(count, at: sent)
+        return sent
+    }
+
+    /// One request: the hourly wind at some points, sent at its `turn`, and not at all if the count has no room. Tried
+    /// a second time if it fails, since Open-Meteo refused a connection now and then in the trial of 2026-12-03, and
     /// nil if that fails too. Decoded off the main thread: a reply is up to a megabyte.
     private func ask(_ points: [CLLocationCoordinate2D], zoom: Int) async -> [Point]? {
         var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
@@ -696,9 +708,7 @@ final class WindScene: SKScene, BatteryPaced {
             URLQueryItem(name: "wind_speed_unit", value: "ms"), URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "cell_selection", value: "nearest"),
         ] + (zoom == 2 || place != 0 ? [URLQueryItem(name: "models", value: "gfs_global")] : []) // one model for half a continent, see the type's note, and for a place's region
-        while !calls.fits(points.count) { try? await Task.sleep(for: .seconds(5)) }
-        let sent = Date()
-        calls.add(points.count, at: sent)
+        guard let sent = await turn(points.count) else { return nil }
         for wait in [0, 20] {
             try? await Task.sleep(for: .seconds(wait))
             guard let (data, response) = try? await URLSession.shared.data(from: url.url!), (response as? HTTPURLResponse)?.statusCode == 200,
