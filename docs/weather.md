@@ -185,7 +185,7 @@ What changed from it:
   - **More places:** all eight, where the page had recommended three: Illinois fields, Denali valley, the Sonoran Desert, Thunder Basin, the Olympic coast, Vermilion Cliffs, the Flint Hills and Midewin prairie. The page said water doesn't work, so the Olympic coast is his to judge once it is built.
   - **Left to the page's picks, his to change:** the gentler motion for the photographed skies; the stronger bands of gust, once the pale ring round the bushes is mended, and always a little wind, with a Wind setting as Canopy has; an ordinary day as the page's 40 km column (the reported visibility doubled); snow by its rate not as the mock-up drew it (the flake's size by the temperature kept, the veil on a gentler curve).
   - Each is built hidden as unfinished (`WeatherScene.Unfinished`) and unhidden on his word.
-  - **Built so far, each with a doc of its own:** the photographed skies ([weather/skies.md](weather/skies.md), merged 2026-12-08, 0.149.1; nobody has watched them move on a desktop yet, and its doc's In motion says what to look for).
+  - **Built so far, each with a doc of its own:** the photographed skies ([weather/skies.md](weather/skies.md), merged 2026-12-08, 0.149.1; nobody has watched them move on a desktop yet, and its doc's In motion says what to look for); wind you can see ([weather/wind.md](weather/wind.md), merged 2026-12-08, 0.149.2: gusts crossing the grass at the stronger of the two strengths with the pale ring mended, the oaks' sprays and the near tufts each moving on its own, and a Wind menu as Canopy has; judged from frames and measurements, not yet by anyone watching it).
 
 ## Ideas / next steps
 - An optional temperature readout with a °F/°C setting, which Dave was offered.
