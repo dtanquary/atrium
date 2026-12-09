@@ -229,7 +229,7 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
 `docs/weather/skies.md`, merged from main on 2026-12-08. A grey day's sky is then a photograph, drawn by a shader of
 its own that shares the veil's line with the sky it replaces, so `WeatherLive.veiled` is applied to whichever shader
 the sky wears, after it is chosen (`addSky`). The test that counts the two veiled shaders runs with the skies on.
-- **Together** (`unfinished` set, 49 looks): drizzle shows the photographed stratus whole over plain hills. At 2 mm/h
+- **Together** (`unfinished` set, 51 looks): drizzle shows the photographed stratus whole over plain hills. At 2 mm/h
   its structure shows in the top of the sky only. At 8 mm/h and up the veil covers it and the sky is an even grey:
   three quarters veiled at the top of the picture, about what 1.4 km of that rain on the way up to a cloud base comes
   to. Snow keeps the photograph in sight up to 4 cm/h. A storm has its photographed dark base, the veil it always
