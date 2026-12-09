@@ -168,6 +168,7 @@ def main():
     p.add_argument("--band", type=int, default=14, help="px either side of the coarse skyline, at the photo's width, matted by colour")
     p.add_argument("--solid", help="'x0,y0,x1,y1 / …': boxes that are land whatever their colour, drawn tight (a pale wall on the skyline, the colour of the sky behind it)")
     p.add_argument("--holes", help="'tol,x0,y0,x1,y1 / …': sky the cut left as land (seen through trees, in a notch of a ridge, a wisp of cloud on a far crest): within each box, pixels within tol (about 0.08) of the colour of the sky already cut there are cut too")
+    p.add_argument("--fill", type=int, help="sky the cut left inside the land is land: every patch of it up to this many px (at the photo's width) that the land encloses, not joined to the sky above (snow on a far rim, the colour of the cloud behind it; a pale stone at the photo's foot or side, where the cut's band meets the edge)")
     p.add_argument("--patch", help="'x0,y0,x1,y1,dx / …': retouch: each box is covered by the picture dx px to its side, feathered (a post, a pole)")
     p.add_argument("--trees", type=float, default=1, help="scales the tree mask's texture threshold (0 no trees, 2 twice as keen)")
     p.add_argument("--trees-above", type=float, help="a source row: the trees are whatever stands above it, and nothing below it (a far tree line is too fine for its texture to be found, and a crop's leaves have a tree's)")
@@ -222,6 +223,13 @@ def main():
     coarse[floor:] = False
     alpha, colour = cut_sky(rgb, coarse, o.band)
     alpha[floor:], colour[floor:] = 1, rgb[floor:]
+    for level in (0.5, 0.9) if o.fill else ():   # holes, then the dimples that are left: a hole's soft rim, a faint one
+        pockets, _ = ndi.label(alpha < level)
+        inside = np.bincount(pockets.ravel()) <= o.fill
+        inside[np.unique(pockets[0])] = False   # the sky itself
+        inside[0] = False                       # and the land
+        mend = ndi.binary_dilation(inside[pockets], iterations=2) if level == 0.5 else inside[pockets]
+        alpha[mend], colour[mend] = 1, rgb[mend]
     for spec in (o.solid or "").split("/"):
         if spec.strip(): alpha[box(spec.split(","))], colour[box(spec.split(","))] = 1, rgb[box(spec.split(","))]
     for spec in (o.holes or "").split("/"):   # ponytail: a colour key in a box; crowns that matter are matted against the sky's own colour by hand
