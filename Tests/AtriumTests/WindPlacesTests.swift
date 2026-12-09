@@ -82,3 +82,21 @@ import UniformTypeIdentifiers
         print(String(format: "windShots %@: hash %@, cpu≈%.2f ms, gpu %.2f ms per frame → %@", name, hash, cpu / 30 * 1000, gpu / 30 * 1000, url.path))
     }
 }
+
+/// A map across the date line has every column of tiles: those past the last come from the map's other edge, each
+/// keeping its own number to be drawn by, where there was a bare strip.
+@MainActor @Test func windMapCrossesTheDateLine() {
+    let size = CGSize(width: 1512, height: 982)
+    for longitude in [178.0, -178, 180] {
+        let map = WindMap(centre: CLLocationCoordinate2D(latitude: -41, longitude: longitude), kmAcross: 3500, size: size)
+        let tiles = map.earthTiles(Imagery.layers(2)), columns = Set(tiles.map(\.column)).sorted(), rows = Set(tiles.map(\.row))
+        #expect(tiles.allSatisfy { $0.level == 5 } && tiles.count == columns.count * rows.count)
+        #expect(columns == Array(columns.first!...columns.last!) && columns.count >= 5) // 9° tiles, 46° of longitude across
+        #expect(columns.first! < 0 || columns.last! > 39) // past the map's edge, as numbered
+        let named = Set(tiles.map { Int($0.remote.deletingPathExtension().lastPathComponent)! })
+        #expect(named.isSubset(of: Set(0...39)) && named.contains(0) && named.contains(39) && named.count == columns.count)
+        // drawn where they belong: the tile numbered one past the edge sits to the right of the last
+        let west = { (column: Int) in map.point(Double(column) * 9 - 180, -41).x }
+        #expect(zip(columns, columns.dropFirst()).allSatisfy { west($1) > west($0) })
+    }
+}

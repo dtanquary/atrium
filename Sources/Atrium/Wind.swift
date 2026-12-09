@@ -601,9 +601,11 @@ struct WindMap {
         var found: [(Int, Int, Int, Bool, URL, URL)] = []
         for (k, layer) in layers.enumerated() where k == 0 || layer.over || wanted > layers[k - 1].finest {
             let level = min(layer.sharp ? sharp : wanted, layer.finest), degrees = 288 / pow(2, Double(level))
-            let span = tiles(degrees), last = (columns: Int(ceil(360 / degrees)) - 1, rows: Int(ceil(180 / degrees)) - 1)
-            for j in span.rows where j <= last.rows { for i in span.columns where i >= 0 && i <= last.columns {
-                let tile = layer.tile(level: level, row: j, column: i)
+            let span = tiles(degrees), count = (columns: Int(ceil(360 / degrees)), rows: Int(ceil(180 / degrees)))
+            // a view across the date line takes its columns from the map's other edge, and keeps their own numbers to
+            // be drawn by: from level 2 up, well below any zoom's, the columns fill 360° exactly
+            for j in span.rows where j < count.rows { for i in span.columns {
+                let tile = layer.tile(level: level, row: j, column: (i % count.columns + count.columns) % count.columns)
                 found.append((level, i, j, k == 0, tile.remote, tile.file))
             } }
         }
