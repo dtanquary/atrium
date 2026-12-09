@@ -174,7 +174,7 @@ The licence, from https://polyhaven.com/license:
 
 They are credited all the same, in Settings → About → Weather, which lists `Resources/weather-credits.tsv`.
 
-The originals, the 8k Radiance files, are not in the repo. They were fetched from `https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/<name>` and are kept in `/private/tmp/claude-501/s/760746316462/scratchpad/weather-skies/originals/` (a scratch folder: fetch them again by these hashes if it is gone), with the pages as read beside them in `pages/`:
+The originals, the 8k Radiance files, are not in the repo. They were fetched from `https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/<name>` and are kept in `~/Development/atrium-weather-sources/skies/` (outside the repo, moved there from the build's scratch folder on 2026-12-08; fetch them again by these hashes if it is gone), with the pages as read beside them in `pages/`:
 
 | File | Bytes | SHA-256 |
 |---|---|---|
