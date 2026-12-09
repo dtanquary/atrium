@@ -151,6 +151,7 @@ A look is `name:key=value,…`. `hour` (12), `seconds` before the picture (4; 2.
 ## Dave's feedback
 
 - 2026-12-08, of overcast on his desktop (0.149.1), minutes after it was put there: "tested the new overcast, looking great". He didn't say how long he watched it, nor anything of the storm, the rain or the night. Still hidden: unhiding waits on his word.
+- 2026-12-08, an hour later: "unhide the skies once the rest of weather is in". So the skies are unhidden (`.skies` taken out of `WeatherScene.Unfinished`, the hidden half of its test with it, a minor version) when the rest of his Weather picks have reached main: the mostly cloudy sky and the showers, and the six places still being built. The other looks stay hidden until he says so of each.
 
 ## Still open
 
