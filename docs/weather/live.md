@@ -13,8 +13,8 @@ as it did, lists the same Settings rows and asks the report for the same fifteen
 |---|---|---|
 | Rain and snow by how hard they fall | `rate` | built 2026-12-08 |
 | Haze by the reported visibility | `haze` | built 2026-12-08 |
-| A mostly cloudy sky (cumulus in front of a broken layer) | `cover` | not built: waits for the photographed skies |
-| Sunshine and showers, with a rainbow | `showers` | not built: waits for the photographed skies |
+| A mostly cloudy sky (cumulus in front of a broken layer) | `cover` | not built yet |
+| Sunshine and showers, with a rainbow | `showers` | not built yet |
 
 The code is `Sources/Atrium/WeatherLive.swift` (the mappings from the report's numbers to what is drawn, and the two
 shaders), one section of `Weather.swift` (`// MARK: - Live`, the scene's state), and a `haze` argument to
@@ -197,7 +197,10 @@ the Mac. "Off" is `unfinished` unset, the pictures as they were.
 
 ## Still open
 - Dave has not seen any of it on the desktop: it is judged from renders only.
-- Parts 1 and 2, the mostly cloudy sky and sunshine and showers, wait for the photographed skies to land.
+- Parts 1 and 2, the mostly cloudy sky and sunshine and showers, are not built. The photographed skies they stand
+  on reached main on 2026-12-08 and are merged here (below).
+- In rain of 8 mm/h and up the veil covers the photographed sky: an even grey, as heavy rain is, but the photograph
+  is then seen only in drizzle, light rain, snow and storms.
 - Whether Settings should offer how hard it rains (a row beside the Weather menu). Not built: the brief asked for a
   sensible standard for a kind picked by hand.
 - Haze under a mostly cloudy or showery sky, when those exist.
@@ -221,6 +224,23 @@ WEATHER_LIVE_LOOKS=<looks.txt> SNAPSHOT_DIR=<dir> ./test.sh --filter weatherLive
 - **The same at any frame rate:** rain at 8 mm/h after 4 s at 15, 30 and 60 fps differs by 0.015 of 255 a pixel on
   average (7 at most), at 15 and 60 by 0.027; snow at 15 and 60 fps by 0.11 (14 at most, single flakes a fraction of
   a pixel apart).
+
+## With the photographed skies
+`docs/weather/skies.md`, merged from main on 2026-12-08. A grey day's sky is then a photograph, drawn by a shader of
+its own that shares the veil's line with the sky it replaces, so `WeatherLive.veiled` is applied to whichever shader
+the sky wears, after it is chosen (`addSky`). The test that counts the two veiled shaders runs with the skies on.
+- **Together** (`unfinished` set, 49 looks): drizzle shows the photographed stratus whole over plain hills. At 2 mm/h
+  its structure shows in the top of the sky only. At 8 mm/h and up the veil covers it and the sky is an even grey:
+  three quarters veiled at the top of the picture, about what 1.4 km of that rain on the way up to a cloud base comes
+  to. Snow keeps the photograph in sight up to 4 cm/h. A storm has its photographed dark base, the veil it always
+  had, and streaks by its rate. Mist (a dry code under 10 km) lies under the photographed stratocumulus. At a low
+  Sun, dawn, a summer evening and night, rain at 2, 8 and 25 mm/h is dark and even, with no pillar.
+- **Mine alone** (`weather.without.skies`): 36 looks have the pixels this branch had before the merge.
+- **Where the photographed sky draws nothing** (clear, partly cloudy, fog: 17 looks) the pixels are the same with it
+  on as left out.
+- **Hidden:** the thirty looks have today's pixels on the merge too.
+- **Cost together**, one run: rain 0.94 ms GPU, snow 1.14, a storm 0.89; 0.98, 1.16 and 0.95 with the skies left
+  out. Building the scene took the same (330 to 350 ms in a debug build).
 
 ## Sources and licences
 - **Open-Meteo** (the report; credited in Settings → About already). Its licence page,
