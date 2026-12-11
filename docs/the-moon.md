@@ -67,7 +67,7 @@ Linear normals at quality 0.7 lose about 0.013 of slope (RMS) to compression; a 
 | `moon.size` | Size | 0.4–1 | 0.8 | the disc against the screen's shorter side, at mean distance |
 | `moon.brightness` | Brightness | 0.5–2× | 1× | the sunlit side's exposure |
 | `moon.earthshine` | Earthshine | 0–3× | 1× | the dark side's earthshine |
-| `moon.preview` | Preview another day | toggle | off | `date` runs ahead |
+| `moon.preview` | Preview another day | toggle | off | `date` runs ahead; ends when Settings closes |
 | `moon.previewDays` | Days from now | 0–29.5 | 7 | how far ahead, shown while previewing |
 
 A change to any of these bakes the Moon on the next frame, so dragging a slider re-lights it live. Other UserDefaults changes don't: any of them used to (another scene's status line, the lock screen's still every 10 minutes), each a 17 ms bake on the main thread (found in the 1.0 review, 2026-10-08). The preview offset and picked phase are read at the bake, not each frame.

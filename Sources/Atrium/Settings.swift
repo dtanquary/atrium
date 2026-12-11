@@ -33,6 +33,18 @@ struct Knob {
         return min(max(stored, range.lowerBound), range.upperBound)
     }
 
+    /// A preview is for looking at while Settings is open: any switch or menu labelled "Preview …" (a time of day, a
+    /// storm, the weather). So the word is for nothing a user would leave on.
+    var isPreview: Bool { label.hasPrefix("Preview") }
+
+    /// Puts every wallpaper's previews back to off, as Settings closes and at launch: one left on stayed on the
+    /// desktop with nothing to say so (Night Sky at 1 pm for days, twice).
+    @MainActor static func endPreviews() {
+        for knob in allScenes.flatMap(\.knobs) where knob.isPreview && knob.value != knob.standard {
+            UserDefaults.standard.removeObject(forKey: knob.key)
+        }
+    }
+
     /// Whether a knob that others depend on counts as on, holding `value`: a switch that is on, or a menu at `pick`.
     static func on(_ value: Double, at pick: Double?) -> Bool { pick.map { value == $0 } ?? (value > 0.5) }
 
@@ -782,11 +794,11 @@ struct KnobRow: View {
     var body: some View {
         if knob.shows(gate: gate, hide: hide) {
             if knob.format == .toggle {
-                Toggle(knob.label, isOn: Binding(get: { value > 0.5 }, set: { value = $0 ? 1 : 0 }))
+                Toggle(isOn: Binding(get: { value > 0.5 }, set: { value = $0 ? 1 : 0 })) { title }
             } else if case .choice(let names) = knob.format {
-                Picker(knob.label, selection: Binding(get: { Int(value) }, set: { value = Double($0) })) {
+                Picker(selection: Binding(get: { Int(value) }, set: { value = Double($0) })) {
                     ForEach(knob.order ?? Array(names.indices), id: \.self) { Text(names[$0]).tag($0) }
-                }
+                } label: { title }
             } else {
                 LabeledContent(knob.label) {
                     HStack {
@@ -800,6 +812,12 @@ struct KnobRow: View {
                 .help(locked ? "Held at \(formatted) by \(locker?.label ?? "")" : "")
             }
         }
+    }
+
+    /// A switch's or a menu's name, and under a preview's how long it lasts (`Knob.endPreviews`).
+    @ViewBuilder private var title: some View {
+        Text(knob.label)
+        if knob.isPreview { Text("Ends when Settings closes") }
     }
 
     private static let day = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); f.timeZone = .gmt; return f }()

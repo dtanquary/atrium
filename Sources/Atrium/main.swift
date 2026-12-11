@@ -194,6 +194,7 @@ if let names = UserDefaults.standard.object(forKey: "solar.captions") as? Double
     UserDefaults.standard.removeObject(forKey: "solar.facts")
 }
 if UserDefaults.standard.string(forKey: "scene") == "Solar System" { UserDefaults.standard.set("Solar System Tour", forKey: "scene") }
+Knob.endPreviews() // one left on by an older version, or by a quit with Settings open
 if let skip = UserDefaults.standard.string(forKey: Shuffle.skipKey), skip.split(separator: ",").contains("Solar System") {
     UserDefaults.standard.set(skip.split(separator: ",").map { $0 == "Solar System" ? "Solar System Tour" : String($0) }.joined(separator: ","),
                               forKey: Shuffle.skipKey)
@@ -360,6 +361,7 @@ if !scenes.contains(where: { $0.name == current }) {
     }
 
     func windowWillClose(_ notification: Notification) {
+        Knob.endPreviews()
         window.contentViewController = nil
         NSApp.setActivationPolicy(.accessory)
     }

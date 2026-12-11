@@ -83,7 +83,7 @@ A thing `h` km tall at a row stands `h × d / cruise` pixels up the picture (`Ro
 - **Scenery** (`seat.scenery`): Changing, or held over Ocean (with the odd island), City, Countryside, Mountains, Desert or Snow.
 - **Clouds** (`seat.clouds`): Changing, Clear, Scattered, Broken or Overcast.
 - **Lightning in far-off storms** (`seat.lightning`, on by default).
-- **Preview a time of day** (`seat.previewTime`, `seat.previewHour`): shows today at that hour instead of now.
+- **Preview a time of day** (`seat.previewTime`, `seat.previewHour`): shows today at that hour instead of now. It ends when Settings closes (`Knob.endPreviews`, since 2026-12-11). So does the train's Preview the weather.
 
 ## Tuning constants
 - **Flight:** `cruise` 11 km, `deck` 2.4 km, `pace` 0.25 km/s.

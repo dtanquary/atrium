@@ -73,7 +73,7 @@ Sunlight through a tree onto a warm white plaster wall (komorebi), lit by the re
 | `dappled.wind` | Wind | As the weather has it, Still, Light, Breezy, Windy, Very windy | As the weather has it | the wind the motion takes: the weather's, none, or 2, 4.3, 8 or 12 m/s (Canopy's; shown as 10 at most) |
 | `dappled.time`, `dappled.holdHour` | Time of day, Time | Follow the real day and night; Day in Light Mode, night in Dark Mode; Hold a time (0–24 h) | the real day and night, 15:00 | `now`: Light Mode's is the afternoon moment the Sun is nearest 35° up (an hour past its highest where it never gets there), Dark Mode's the night at its lowest (`sunHour`) |
 | `dappled.night` | At night | Moonlight, Streetlight | Streetlight | the night source |
-| `dappled.previewEclipse` | Preview an eclipse | switch | off | a 70% partial eclipse |
+| `dappled.previewEclipse` | Preview an eclipse | switch | off | a 70% partial eclipse; ends when Settings closes |
 
 Time of day and Wind are Canopy's menus (2026-11-28), in place of Preview a time of day with its Time, and of Sway (0–3×): `dappled.sway` is no longer read. `dappled.previewTime=1` with `dappled.previewHour` still pins an hour, before the menu, for the tests and pictures (`site/media.sh` uses it), with no row in Settings.
 

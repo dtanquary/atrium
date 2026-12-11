@@ -40,3 +40,16 @@ import Testing
     }
     #expect(allScenes.filter { !$0.looks.isEmpty }.map(\.name) == ["Ant Colony", "Meander", "Space Tour"]) // a new one: look at its Settings page, then add it here
 }
+
+/// Every preview a wallpaper offers ends with Settings: each switch or menu labelled Preview goes back to off, the ones
+/// under another wallpaper's page among them, and no other setting is touched.
+@MainActor @Test func everyPreviewEndsWithSettings() {
+    let previews = allScenes.flatMap(\.knobs).filter(\.isPreview), kept = "sky.constellations"
+    #expect(Set(["city.previewTime", "weather.previewTime", "moon.preview", "seat.previewWeather"]).isSubset(of: previews.map(\.key)))
+    defer { (previews.map(\.key) + [kept]).forEach(UserDefaults.standard.removeObject) }
+    for knob in previews { UserDefaults.standard.set(knob.range.upperBound, forKey: knob.key) }
+    UserDefaults.standard.set(0.0, forKey: kept)
+    Knob.endPreviews()
+    for knob in previews { #expect(UserDefaults.standard.object(forKey: knob.key) == nil, "\(knob.key) is still on") }
+    #expect(UserDefaults.standard.object(forKey: kept) as? Double == 0)
+}

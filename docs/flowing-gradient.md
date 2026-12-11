@@ -54,7 +54,7 @@ In the shader (`FlowingGradient.source`):
 | gradient.grain | Amount | 0–1 | 0 | grain strength |
 | gradient.grainSize | Size | 1–4 | 1.5 | grain cell size in pixels |
 | gradient.followDay | Follow the day | 0–1 | 0.7 | how much golden, night and noon apply |
-| gradient.previewTime | Preview a time of day | toggle | off | use today at the preview hour instead of now |
+| gradient.previewTime | Preview a time of day | toggle | off | use today at the preview hour instead of now; ends when Settings closes |
 | gradient.previewHour | Time | 0–24 | 19:00 | preview hour (shown when previewing) |
 | gradient.cycleMinutes | Change colors every | 0–30 | 5 (0 = off) | colour cycle interval, shown only while Random |
 

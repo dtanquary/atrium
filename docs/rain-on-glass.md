@@ -144,7 +144,7 @@ Then:
 - **Weather → Follow the weather** (`rain.weather`, off): see above, with its status line under it. **Window** (`rain.window`, a menu, shown while following): Double glazed (0, standard) or Single pane.
 - **Drops → Drip speed** (`rain.speed`, 0.25-3×, 1×): everything in the water (lurches, runs, landings, misting) runs this much faster or slower. Dave likes the default.
 - **Look:** the shared grade sliders (`gradeKnobs("rain")`), live. Contrast pivots at 0.3 at night and 0.7 by day over the bokeh city, and 0.5 over photos.
-- **Preview → Preview the weather** (`rain.preview`, off): sets the glass by hand, whether following or not, to see a state without waiting for it. **Rain** (`rain.previewRain`, 0-1.6×, 1×; at 0 the drops left dry in real time), **Fog** (`rain.previewFog`, 0-1: 0.05·4000^x g/m², so white by 0.25, beads from 0.75), **Snow** (`rain.previewSnow`, 0-1, on glass at +2 °C), **Frost** (`rain.previewFrost`, 0-1 of its growth; above 0 the drops left are frozen and the rain stops).
+- **Preview → Preview the weather** (`rain.preview`, off): sets the glass by hand, whether following or not, to see a state without waiting for it. **Rain** (`rain.previewRain`, 0-1.6×, 1×; at 0 the drops left dry in real time), **Fog** (`rain.previewFog`, 0-1: 0.05·4000^x g/m², so white by 0.25, beads from 0.75), **Snow** (`rain.previewSnow`, 0-1, on glass at +2 °C), **Frost** (`rain.previewFrost`, 0-1 of its growth; above 0 the drops left are frozen and the rain stops). It ends when Settings closes (`Knob.endPreviews`, since 2026-12-11).
 
 Suggested knob, not built yet: **Glass height** (`rain.glass`, 12-35 cm, 20), one scale on `p` for every size.
 

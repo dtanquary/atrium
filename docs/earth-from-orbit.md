@@ -66,7 +66,7 @@ The whole Earth seen from high above the viewer's own location, like a geostatio
   - Each flash is an additive sprite, 14–34 pt, blue-white (0.8, 0.87, 1). The texture is a bright core with a soft glow, like lightning lighting a cloud from inside. It runs 1–3 strokes (0.03 s up, 0.06–0.15 s down to 15%), then a 0.3 s fade, then removes itself.
   - Strength is 1 on the night side and 0.3 by day (`dark` from the Sun direction, across ±0.1 of the terminator), since lightning is hard to see on sunlit cloud.
   - It's hidden if the spot is on the far side (`z < 0.05` in view space); cells ±20° around the viewer never are.
-- **Preview a storm overhead** (`earth.previewStorm`): adds `Storms.preview(around:)`, five made-up cells within about a degree of the viewer, to the real ones. Dave asked for a way to "fake a storm directly over my location to test".
+- **Preview a storm overhead** (`earth.previewStorm`): adds `Storms.preview(around:)`, five made-up cells within about a degree of the viewer, to the real ones. Dave asked for a way to "fake a storm directly over my location to test". It ends when Settings closes (`Knob.endPreviews`, since 2026-12-11).
 - `ponytail:` **a flash is a sprite, not light in the cloud.** It doesn't reveal cloud texture. The upgrade is flash positions as shader uniforms that brighten `cloud` locally.
 
 ## Time, live data and appearance
