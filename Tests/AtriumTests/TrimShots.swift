@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 ///
 ///     TRIM_SHOTS=/some/dir TRIM_SCENES="Nebula,Galaxy" swift test --filter trimShots
 ///     TRIM_SCALES="1,0.75,0.5" TRIM_STRIP=45 …   # the scales, and 3 s of strip
-///     TRIM_DEFAULTS="sky.previewTime=1,sky.previewHour=22" TRIM_DIR=night …   # with Settings values, into <scene>-night/
+///     TRIM_DEFAULTS="sky.date=2026-11-15T04:00:00Z" TRIM_DIR=night …   # with Settings values, into <scene>-night/
 ///     TRIM_BENCH=8 …   # and the GPU's work at each scale (bench.txt)
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["TRIM_SHOTS"] != nil))
 func trimShots() throws {

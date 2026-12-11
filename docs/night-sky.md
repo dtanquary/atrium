@@ -1,6 +1,6 @@
 # Night Sky
 
-The real sky above the viewer right now, looking toward the equator: 116,000 stars, the faintest of them sharp points down to magnitude 11, over a photograph of the whole sky (the Milky Way and its dust, the Magellanic Clouds, Andromeda, the Orion Nebula and the rest, each where it really is), constellation lines, the five naked-eye planets, the Moon in its true phase and tilt, the ISS when it's overhead and sunlit, and an occasional meteor. The sky fills the screen down to the horizon unless Settings puts a landscape under it. It's the sky with the daylight switched off: as dark at noon as at midnight, with the Sun drawn among the stars it hides, and a warm band low toward it around sunrise and sunset.
+The real sky above the viewer right now, looking toward the equator: 116,000 stars, the faintest of them sharp points down to magnitude 11, over a photograph of the whole sky (the Milky Way and its dust, the Magellanic Clouds, Andromeda, the Orion Nebula and the rest, each where it really is), constellation lines, the five naked-eye planets, the Moon in its true phase and tilt, the ISS when it's overhead and sunlit, and an occasional meteor. The sky fills the screen down to the horizon unless Settings puts a landscape under it. It's always a night sky: as dark at noon as at midnight, with no Sun in it and no glow at sunrise or sunset, so by day it shows the stars the daylight hides.
 
 - **Files:**
   - `Sources/Atrium/NightSky.swift`: the scene.
@@ -12,7 +12,7 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
   - `Sources/Atrium/Resources/sky-milky-way.heic`: the photograph of the whole sky, made by `docs/night-sky/sky.py`.
   - `Tests/AtriumTests/SkyTests.swift`.
 - **Entry:** `nightSky(size:)` builds `final class NightSky: SKScene`. Its entry in Scenes.swift is "Night Sky", icon `moon.stars.fill`, tint `.blue`, `knobs: NightSky.knobs`.
-- **Kind:** hybrid. The background and the Moon are SKShaders; stars, planets, the Sun, the ISS, labels and meteors are sprites; the landscape, when one is switched on, is a Core Graphics texture.
+- **Kind:** hybrid. The background and the Moon are SKShaders; stars, planets, the ISS, labels and meteors are sprites; the landscape, when one is switched on, is a Core Graphics texture.
 
 ## How it works
 - **Projection.** A stereographic projection centred on the horizon point the view faces: south, or north when latitude < 0 (`facingSouth`). Great circles through the centre stay straight, so the horizon is a straight line. `scale` gives about a 120° horizontal field of view; `horizonY` sits on the screen's bottom edge, so the sky fills the screen and nothing in it is below the horizon, or 12% up (`landHorizon`) while a landscape shows. `project()` returns nil for points behind the viewer (`1 + forward <= 0.2`). `place()` hides a node that's below the horizon (z < −0.01) or more than 30 pt off-screen.
@@ -27,15 +27,14 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
   - **The fainter stars** (`u_stars`, since 2026-11-14): the HYG catalogue's 113,000 from magnitude 5.3 to 11, drawn by the shader as points, so they are as sharp as the screen at any size. They come from Black Hole's file (`blackhole-stars.lzfse`, in that scene's frame; `NightSky.toStars` turns to it). The two are tied by a test, `starFileIsInNightSkysFrame`: if the file is ever baked for another view of Black Hole's, the 20 brightest stars are no longer where the turn puts them and it fails, and `docs/black-hole/sky.py` says so where the turn is set. Its own copy of the stars would cut the tie for 0.6 MB more. `starGrid()` lays them in a 2048 × 1024 grid the shader can find a star in: a row every 0.18° of latitude, each holding as many cells as keep them about 0.18° wide (bands of 32 rows share a count, from 2,048 round the middle to 200 by the poles), one star to a cell. A pixel looks in the two cells nearest it in each of the two rows nearest it, and adds each star it finds as a small bell 0.3 to 0.5 points in radius, brighter and larger for a brighter star, tinted by its B−V. The projection keeps shapes, so the stars are round everywhere. Sprites still draw the 2,887 brighter ones, which glow and twinkle.
     - Why not one plate carrée grid as Black Hole has: its cells narrow toward its poles, and a star can only shine as far as half a cell, so stars within 30° of either pole (an eighth of the sky) came out half size.
     - The shader has to count a row's cells exactly as `cells(row:)` does. It works from the band, a whole number, and none of the sixteen counts lies within a tenth of a whole number, so a GPU's cosine can't round the other way; `faintStarsKeepTheirCells` checks that.
-  - **The Sun's glow and the Moon's**, while each is up: e^(−angle ÷ 0.06) of warm light round the Sun and e^(−angle ÷ 0.036) of pale blue round the Moon, the Moon's by how much of it is lit (`u_moon`). They were sprites until 2026-11-14.
-  - A twilight band of warm light sits low in the sky, strongest toward the Sun's azimuth (`u_twilight`, `u_sun` in the same right/up/forward frame).
+  - **The Moon's glow**, while it's up: e^(−angle ÷ 0.036) of pale blue round it, by how much of it is lit (`u_moon`, in the same right/up/forward frame). It was a sprite until 2026-11-14.
   - ±½/255 dither against banding.
 - **Stars:** the brighter ones are sprites. `stars.txt` holds 2,887 stars to magnitude 5.5, as `RA Dec V B−V` in degrees, J2000.
   - Size is `max(2.2, 11 − 1.55·V)` points, colour comes from B−V (`starColour`), and alpha from V.
   - Stars brighter than V 2 twinkle with fade actions.
 - **Constellations:** one `SKShapeNode` path, rebuilt each refresh from `constellations.txt` polylines. A segment breaks where it dips below the horizon. SpriteKit strokes a shape node's whole path again every frame, path unchanged or not, so the path holds only the unbroken runs with a segment on screen, each run whole (cutting off just its off-screen segments moved pixels along the rest), and nothing while the lines are switched off.
 - **Planets:** `Sky.planet(_:_:)` gives Mercury to Saturn. Each is a glow sprite with a fixed size and colour and an "ISS"-style label as its child.
-- **Sun:** a 48 pt disc, blended toward orange below 12° altitude, in a wide warm glow that the sky shader draws. It's hidden below the horizon or out of view, and otherwise sits among the stars: in mid-November, in Libra.
+- **Sun:** never drawn (since 2026-12-11; before that a 48 pt disc among the stars, in a warm glow). `Sky.sun` still lights the Moon, and `Sky.sunLongitude` times the meteor showers.
 - **Moon:** a 46 pt disc (exaggerated; the real Moon is about 5 pt at this scale) drawn by a shader.
   - The shader treats the disc as a sphere lit from `u_light`, wearing NASA's map of the near side (`weather-moon.png`, Weather's, from LRO; since 2026-11-14, in place of 11 hand-placed blobs for the seas).
   - Its shading is `moonShade` (Shaders.swift, shared with Weather): McEwen's lunar-Lambert, as in The Moon, so the light fades toward the terminator instead of stopping at an edge. It's shown as its square root (light to display), over an opaque disc with a little blue earthshine on the dark side, faint enough that the seas only just show in it.
@@ -56,8 +55,8 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
   - Faint compass letters (SE, S, SW, or NW, N, NE) sit on the ground, or just above the bottom edge without one.
 
 ## Time, live data and appearance
-- **Time:** `skyDate` is `Date()`, or today at `sky.previewHour` while `sky.previewTime` is on.
-- **Daylight:** there is none. Nothing fades with the Sun's height; the one thing that follows it is the twilight glow, `smoothstep(−16, −4) · (1 − smoothstep(4, 14))` of its altitude in degrees.
+- **Time:** `skyDate` is `Date()`, or the moment `sky.date` names (ISO 8601 to the second, `2026-11-14T23:27:00Z`): a key for pictures, not in Settings.
+- **Daylight:** there is none, and no Sun. Nothing in the picture follows the Sun's height: the stars turn with the hour and that is all. Until 2026-12-11 the Sun was drawn among the stars by day, with a warm band low toward it at sunrise and sunset.
 - **Location:** `Location.shared`, from CoreLocation. It asks for When In Use permission on the first `start()`, from `didMove`. The last fix is saved in UserDefaults (`latitude`, `longitude`). Before the first fix, it falls back to 40°N and a longitude guessed from the standard time-zone offset (DST removed). It's read on every refresh.
 - **Network:** only the ISS. Polling starts in `didMove`, once a minute. See [earth-from-orbit.md](earth-from-orbit.md).
 - **Appearance:** one look. It ignores Light/Dark Mode, because the sky is dark.
@@ -86,8 +85,8 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 | `sky.planetLabels` | Labels | toggle | on | the planets' names, the names of things in the photo, and the meteor showers' radiants (it was Planet labels until 2026-11-14; the key kept its name) |
 | `sky.landscape` | Show a landscape | toggle | off | `ground.isHidden`, and `horizonY` (12% up, or the bottom edge) through `u_horizon` |
 | `sky.ground` | Landscape (shown while the switch is on) | menu | Pine ridge | which `Landscape` is painted, stored as its place in the list |
-| `sky.previewTime` | Preview a time of day | toggle | off | `skyDate` uses the preview hour |
-| `sky.previewHour` | Time (shown while previewing) | 0–24 h | 13:00 | the hour for `skyDate` |
+
+`sky.previewTime` and `sky.previewHour` (Preview a time of day) were cut on 2026-12-11. A value saved under them is ignored.
 
 `applySettings()` observes `UserDefaults.didChangeNotification` and calls `refresh()` every time, including for unrelated defaults writes. Each call places about 2,900 sprites, which is cheap but not free.
 
@@ -98,7 +97,7 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
   - size `11 − 1.55·V`, minimum 2.2 pt
   - alpha `1.2 − 0.14·V`, clamped between 0.35 and 1
   - bright stars twinkle to 60% over 0.15–0.5 s
-- **Sizes:** Moon 46 pt, Sun 48 pt. Their glows fall off as e^(−angle ÷ 2.1°) for the Moon and e^(−angle ÷ 3.4°) for the Sun, which is what the 220 and 360 pt sprites before them did.
+- **Sizes:** Moon 46 pt. Its glow falls off as e^(−angle ÷ 2.1°), which is what the 220 pt sprite before it did.
 
 ## Performance
 - About 0.55 ms CPU and 0.55 ms GPU per frame (debug build, 2x, 1512×982, measured 2026-11-14). The photo alone is one lookup, 0.19 ms; the fainter stars' four lookups and their arithmetic are the rest. With the drawn Milky Way it was 0.71 ms the same day.
@@ -122,11 +121,12 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 ## Dave's feedback and decisions
 - **Name.** He asked for Night Sky based on his real location; it became Live Sky once it followed the day, and Night Sky again on 2026-11-14 (below). The code, file, type, pictures and this doc were renamed each time, and a saved "Live Sky" (the wallpaper on the desktop, Settings' page, Shuffle's skipped list) is moved in main.swift.
 - **Daytime behaviour.** At first he chose to stay a night sky but react to the Sun: deep blue by day with only the brightest objects showing. On 2026-11-14 he asked whether Live Sky and Weather should be merged: "I feel like the live sky one is a bit redundant". They overlapped only by day, where Weather's physical sky does the same job far better, and a merge would have cost the star chart its 120° view, its lines and labels, and its sky on a cloudy night. He took the other way out, "move live sky back to night sky": always dark, the Sun drawn among the stars, so Weather is what's out the window and Night Sky is what's behind the daylight and the clouds. The warm band at sunrise and sunset stayed, as the one sign of the hour. The tag `night-sky-always-dark` is the first always-dark version, before any of this.
+- **Only a night sky (2026-12-11).** At 1:48 pm, with the Sun and a thin crescent Moon on his desktop in front of the Milky Way's center: "why do i see a sun and a moon and its night its just confusing". Told it was the real afternoon sky with the daylight off, he chose: "we need to adjust this wallpaper to be only a night sky, lets remove the sun entirely and just always show the sky as if it was night time where the user is, no time of day selection remove that". The Sun, its glow and the sunrise and sunset band are gone, and so is the preview. By day the stars are still the ones really overhead at that moment (my reading of "as if it was night time": the live sky, never a Sun in it, rather than tonight's sky shown early), so the Moon and the planets stay true, and a young Moon or Mercury can stand where the Sun would be. Don't bring back the Sun or any sign of the hour.
 - **Moon.** "Show the moon phase as it would from my location" meant that the Moon itself should be accurate. A bottom-left phase badge was added, then removed at his request as redundant. Don't bring back a HUD for this.
 - **Moon's terminator (2026-10-03).** In Weather he saw the half Moon end in a hard edge by day, where the real one fades into the sky, and asked for this one to be checked too. Both now share `moonShade`.
 - **Switches.** He asked for the constellation and planet-label switches.
 - **Landscape (2026-10-05).** He asked for a switch to turn the landscape off, and for more silhouettes to choose between. Off means no ground at all, not a flat one: the horizon drops to the bottom edge. Once he had the switch he asked for off to be the default ("i think we should default to no landscape", "it looks nice without a landscape there imo"), so the landscapes are an extra for those who want one.
-- **Preview.** Added so he could see the daytime look on demand; now it shows the sky of any hour today. It stays on until turned off, and that caught him out on 2026-11-14: at 6:42 pm he asked "why do I see both the sun and the moon on this?", with the preview still at 1 pm from earlier in the day, when both were up. Nothing on the desktop says a preview is showing.
+- **Preview.** Added so he could see the daytime look on demand; now it shows the sky of any hour today. It stays on until turned off, and that caught him out on 2026-11-14: at 6:42 pm he asked "why do I see both the sun and the moon on this?", with the preview still at 1 pm from earlier in the day, when both were up. Nothing on the desktop says a preview is showing. It was on again, still at 1 pm, when he asked on 2026-12-11, and went that day at his word (above). Pictures pin a moment with `sky.date` instead.
 - **The Sun's glow had rings (2026-11-14).** His screenshot showed them: the glow was a 16-pixel sprite stretched to 360 points, and its steps of brightness stood out on the dark sky. The Sun's glow and the Moon's are now worked out in the sky shader, where the dither hides the steps.
 - **Making it look really cool (2026-11-14).** With the move back to Night Sky he asked to "see if there is anything else we can do to enhance that experience, comets, nebula, whatever you can think of that would make it look really cool". The nebulae came as real ones: the photograph of the whole sky was already in the app for Space Tour (though that copy fades to black at its edges, which would cut a dark seam through Taurus, so this one is made from ESO's original). With it came names for what's in it, the Moon's real face, and meteors from the real showers.
 - **Sharpness (2026-11-14).** Seeing the first version he asked "is our milky way image we are using super high res? we need it to be as high quality as possible". It wasn't: 4096 pixels wide, half what his screen shows, with the photo's own soft stars in it. ESO publishes nothing larger than 6000 × 3000, so the answer was to stop drawing stars from a picture: the photo, at its full size and lossless, for the glow and the nebulae, and the catalogue for the stars.
@@ -164,8 +164,8 @@ A research agent compared drawn recipes, real skylines and traced photos, each a
 
 ## Checking it
 - `SNAPSHOT_SCENE="Night Sky" swift test` renders the current moment at the fallback location, because the test process has its own defaults domain.
-- **Its pictures** (the README's, Settings' still and the menu's tile) were rendered on 2026-11-14, and a preview hour means that hour on the day of the render: 17.45 is dusk with the Milky Way's center setting only in November. Rendered in another month, pick the hour again (in June the same sky is up around 1 am).
-- To render a set time: `SNAPSHOT_DEFAULTS="sky.previewTime=1,sky.previewHour=18.8" SNAPSHOT_SCENE="Night Sky" swift test`. Try 13 for the Sun among the stars, about 16.9 for a November sunset's glow at the test's fallback longitude of −90°, and 23 for night. To hide things, add `sky.constellations=0,sky.planetLabels=0,sky.landscape=0`.
+- **Its pictures** (the README's, Settings' still, the menu's tile and loop, the site's card and loop) were rendered on 2026-11-14 and show what was cut on 2026-12-11: the dusk ones a warm band along the bottom, and `night-sky-day.jpg` the Sun at three in the afternoon. Retake them before the next release, and give the README another fourth picture and caption.
+- To render a set moment: `SNAPSHOT_DEFAULTS="sky.date=2026-11-14T23:27:00Z" SNAPSHOT_SCENE="Night Sky" ./test.sh --filter everySceneRenders`. That one is the pictures' dusk (17:27 at the test's fallback longitude of −90°), with the Milky Way's center setting beside a crescent Moon: checked against the old still on 2026-12-11, the same stars, Moon and Saturn without the band. `2026-11-14T09:00:00Z` is three that morning, the winter picture's hour. To hide things, add `sky.constellations=0,sky.planetLabels=0,sky.landscape=0`.
 - A landscape: add `sky.landscape=1,sky.ground=1` (the number is its place in `Landscape`, 0 for the pines).
 - `swift test --filter SkyTests`:
   - positions matched against Horizons

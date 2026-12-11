@@ -3,9 +3,9 @@ import simd
 
 @MainActor func nightSky(size: CGSize) -> SKScene { NightSky(size: size) }
 
-/// The real sky above you right now, facing the equator, as it would be with the daylight switched off: stars, the
-/// Milky Way, constellations, planets, the Moon in its true phase, the ISS, and the odd meteor. It's dark at noon too,
-/// with the Sun drawn among the stars it hides, and a warm band low toward it around sunrise and sunset.
+/// The real sky above you right now, facing the equator, as it would be on a dark night: stars, the Milky Way,
+/// constellations, planets, the Moon in its true phase, the ISS, and the odd meteor. It's as dark at noon as at
+/// midnight and the Sun is never drawn, so by day these are the stars the daylight hides.
 final class NightSky: SKScene, BatteryPaced {
     /// 15 fps on battery, where the ISS, the fastest steady thing, moves up to 2.4 px a frame; the battery's rate
     /// while a meteor crosses, at 1,000 px a second, for its 0.7 s.
@@ -18,17 +18,12 @@ final class NightSky: SKScene, BatteryPaced {
              format: .toggle),
         Knob(key: "sky.ground", label: "Landscape", range: 0...Double(Landscape.allCases.count - 1), standard: 0,
              section: "Landscape", format: .choice(Landscape.allCases.map(\.name)), shownWhen: "sky.landscape"),
-        Knob(key: "sky.previewTime", label: "Preview a time of day", range: 0...1, standard: 0, section: "Preview",
-             format: .toggle),
-        Knob(key: "sky.previewHour", label: "Time", range: 0...24, standard: 13, section: "Preview", format: .clock,
-             shownWhen: "sky.previewTime"),
     ]
 
     private var stars: [(node: SKSpriteNode, position: Sky.Vector)] = []
     private var constellationLines: [[Sky.Vector]] = []
     private let constellations = SKShapeNode()
     private var planets: [(planet: Sky.Planet, node: SKSpriteNode)] = []
-    private let sun = SKSpriteNode()
     private let moon = SKSpriteNode(color: .white, size: CGSize(width: 46, height: 46))
     private let moonLight = SKUniform(name: "u_light", vectorFloat3: [0, 0, 1])
     private let iss = SKSpriteNode()
@@ -48,8 +43,6 @@ final class NightSky: SKScene, BatteryPaced {
     private var falling: [(radiant: Sky.Vector, hourly: Double)] = []
     private let photoFrame = SKUniform(name: "u_toPhoto", matrixFloat3x3: matrix_identity_float3x3)
     private let starFrame = SKUniform(name: "u_toStars", matrixFloat3x3: matrix_identity_float3x3)
-    private let twilightUniform = SKUniform(name: "u_twilight", float: 0)
-    private let sunUniform = SKUniform(name: "u_sun", vectorFloat3: [0, 0, 1])
     private let moonUniform = SKUniform(name: "u_moon", vectorFloat4: [0, 0, 1, 0]) // where it is, and how strongly it glows
 
     /// The horizon's height on screen: `landHorizon` with a landscape, and the bottom edge without one, so the sky
@@ -75,7 +68,6 @@ final class NightSky: SKScene, BatteryPaced {
         constellations.zPosition = 1
         addStars()
         addPlanets()
-        addSun()
         addMoon()
         iss.texture = glow
         iss.size = CGSize(width: 12, height: 12)
@@ -119,7 +111,7 @@ final class NightSky: SKScene, BatteryPaced {
         place(iss, at: look)
     }
 
-    /// Shows or hides the constellation lines, labels and landscape as Settings says, and redraws for a preview time.
+    /// Shows or hides the constellation lines, labels and landscape as Settings says.
     @objc private func applySettings() {
         constellations.isHidden = Self.knobs[0].value < 0.5
         for planet in planets { planet.node.children.forEach { $0.isHidden = Self.knobs[1].value < 0.5 } } // their labels
@@ -134,10 +126,9 @@ final class NightSky: SKScene, BatteryPaced {
         refresh()
     }
 
-    /// Now, or today at the preview hour while previewing a time of day.
+    /// Now, or the moment `sky.date` names (2026-11-14T23:27:00Z: for pictures, not in Settings).
     private var skyDate: Date {
-        guard Self.knobs[4].value > 0.5 else { return Date() }
-        return Calendar.current.startOfDay(for: Date()).addingTimeInterval(Self.knobs[5].value * 3600)
+        UserDefaults.standard.string(forKey: "sky.date").flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
     }
 
     // MARK: Projection
@@ -174,7 +165,7 @@ final class NightSky: SKScene, BatteryPaced {
         name.position.x = left ? -8 : 8
     }
 
-    /// Screen angle of the direction from one sky point toward another, e.g. from the Moon toward the Sun.
+    /// Screen angle of the direction from one sky point toward another, e.g. from the Moon toward the celestial pole.
     private func screenAngle(from a: Sky.Vector, toward b: Sky.Vector) -> CGFloat {
         let step = normalize(a + 0.01 * normalize(b - a * dot(a, b)))
         guard let p = project(a), let q = project(step) else { return 0 }
@@ -194,8 +185,6 @@ final class NightSky: SKScene, BatteryPaced {
         let jd = Sky.julianDate(skyDate)
         toHorizon = Sky.horizonMatrix(jd: jd, latitude: here.latitude, longitude: here.longitude)
 
-        let sunH = toHorizon * Sky.sun(jd)
-        let sunAltitude = asin(sunH.z) * 180 / .pi
         for star in stars { place(star.node, at: toHorizon * star.position) }
         for (planet, node) in planets { place(node, at: toHorizon * Sky.planet(planet, jd)) }
         for (sight, spot) in zip(Self.sights, sightNames.children) { place(spot, at: toHorizon * Sky.direction(sight.ra, sight.dec)) }
@@ -210,13 +199,6 @@ final class NightSky: SKScene, BatteryPaced {
             if hourly < 2 { ring.isHidden = true }
             return (radiant, hourly * max(0, radiant.z))
         }
-
-        // Sunrise and sunset glow peaks with the Sun just below the horizon.
-        twilightUniform.floatValue = Float(simd_smoothstep(-16, -4, sunAltitude) * (1 - simd_smoothstep(4, 14, sunAltitude)))
-        sunUniform.vectorFloat3Value = facingSouth ? [Float(-sunH.x), Float(sunH.z), Float(-sunH.y)]
-                                                   : [Float(sunH.x), Float(sunH.z), Float(sunH.y)]
-        place(sun, at: sunH)
-        sun.colorBlendFactor = CGFloat(1 - simd_smoothstep(0, 12, sunAltitude)) // redder near the horizon
 
         // SpriteKit strokes the whole path again every frame, so leave out the lines it can't show: each unbroken
         // run of a constellation goes in whole (cutting one changes the pixels of the rest) or not at all, when every
@@ -240,11 +222,11 @@ final class NightSky: SKScene, BatteryPaced {
         }
         constellations.path = path
 
-        // Moon: turn the disc so its north points to the celestial pole, then light it from the Sun. The light is
-        // measured from the Moon's north, so it holds however the disc is turned.
+        // Moon: turn the disc so its north points to the celestial pole, then light it from the Sun, which is never
+        // drawn itself. The light is measured from the Moon's north, so it holds however the disc is turned.
         let (moonH, poleH) = (toHorizon * Sky.moon(jd), toHorizon * Sky.Vector(0, 0, 1))
         let north = skyAngle(from: moonH, toward: poleH)
-        let toSun = skyAngle(from: moonH, toward: sunH) - north + .pi / 2
+        let toSun = skyAngle(from: moonH, toward: toHorizon * Sky.sun(jd)) - north + .pi / 2
         let lit = Sky.moonPhase(jd).lit
         let phase = acos(2 * lit - 1) // Sun–Moon–Earth angle
         moonLight.vectorFloat3Value = [Float(sin(phase) * cos(toSun)), Float(sin(phase) * sin(toSun)), Float(cos(phase))]
@@ -353,22 +335,6 @@ final class NightSky: SKScene, BatteryPaced {
         }
     }
 
-    /// The Sun: a bright disc among the stars, drawn only when it's up and in view. Its wide warm glow is the sky
-    /// shader's, as the Moon's is.
-    private func addSun() {
-        sun.texture = paint(CGSize(width: 48, height: 48)) { ctx in
-            let colours = [CGColor(red: 1, green: 1, blue: 0.96, alpha: 1), CGColor(red: 1, green: 0.95, blue: 0.82, alpha: 1),
-                           CGColor(red: 1, green: 0.9, blue: 0.7, alpha: 0)] as CFArray
-            ctx.drawRadialGradient(CGGradient(colorsSpace: nil, colors: colours, locations: [0, 0.75, 1])!,
-                                   startCenter: CGPoint(x: 24, y: 24), startRadius: 0,
-                                   endCenter: CGPoint(x: 24, y: 24), endRadius: 24, options: [])
-        }
-        sun.size = CGSize(width: 48, height: 48)
-        sun.color = NSColor(red: 1, green: 0.5, blue: 0.2, alpha: 1) // blended in as it nears the horizon
-        sun.zPosition = 4
-        addChild(sun)
-    }
-
     private func addMoon() {
         // NASA's map of the near side (Weather's), north up, on a sphere lit from u_light in the disc's frame.
         moon.shader = SKShader(source: moonShade + """
@@ -444,8 +410,7 @@ final class NightSky: SKScene, BatteryPaced {
 
     /// Dark sky, a little lighter toward the horizon, behind the real one turned to where it is now: a photograph
     /// for what's spread out (the Milky Way and its dust, the Magellanic Clouds, Andromeda, the nebulae) and the
-    /// catalogue's grid for the stars too faint for sprites. Around sunrise and sunset a warm band glows low toward
-    /// the Sun.
+    /// catalogue's grid for the stars too faint for sprites.
     private func addSkyBackground() {
         let sky = SKSpriteNode(color: .black, size: size)
         sky.anchorPoint = .zero
@@ -491,17 +456,10 @@ final class NightSky: SKScene, BatteryPaced {
                     }
                 }
 
-                // The Sun's glow and the Moon's, while each is up. They are wide and faint, so they belong here with
-                // the dither below: as sprites, their steps of brightness showed as rings on the dark sky.
-                colour += vec3(1.0, 0.85, 0.6) * 0.6 * exp(-acos(clamp(dot(d, u_sun), -1.0, 1.0)) / 0.06)
-                    * smoothstep(-0.02, 0.02, u_sun.y);
+                // The Moon's glow, while it's up: wide and faint, so it's worked out here, where the dither below
+                // hides the steps of brightness that a stretched sprite shows as rings on the dark sky.
                 colour += vec3(0.8, 0.85, 1.0) * u_moon.w * exp(-acos(clamp(dot(d, u_moon.xyz), -1.0, 1.0)) / 0.036)
                     * smoothstep(-0.02, 0.02, u_moon.y);
-
-                // Sunrise and sunset: a warm band low in the sky, strongest toward the Sun's azimuth.
-                float sunward = exp((dot(normalize(d.xz), normalize(u_sun.xz + vec2(0.0, 0.0001))) - 1.0) * 2.5);
-                float low = exp(-max(d.y, 0.0) * 6.0);
-                colour += u_twilight * low * (vec3(0.14, 0.07, 0.15) + vec3(0.95, 0.4, 0.1) * sunward);
 
                 colour += (hash(v_tex_coord * u_size) - 0.5) / 255.0; // dither away banding
                 gl_FragColor = vec4(colour, 1.0);
@@ -516,7 +474,7 @@ final class NightSky: SKScene, BatteryPaced {
                     grid.filteringMode = .nearest
                     return grid
                 }),
-                photoFrame, starFrame, twilightUniform, sunUniform, moonUniform,
+                photoFrame, starFrame, moonUniform,
             ])
         addChild(sky)
     }
