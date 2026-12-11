@@ -1,0 +1,106 @@
+# Constellation names and where each one sits, from d3-celestial (github.com/ofrohn/d3-celestial), its
+# data/constellations.json, BSD 3-Clause licence:
+# Copyright (c) 2015, Olaf Frohn
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+#
+# Columns: RA (deg, J2000), Dec (deg, J2000), then the name. Serpens is in two parts, so it has two.
+# Lepus is moved from d3-celestial's 88.5 -25, where it ran on from Canis Major's name.
+0.75 43 Andromeda
+156 -36 Antlia
+240 -74 Apus
+337.5 -5 Aquarius
+291 8 Aquila
+258 -56 Ara
+42 22 Aries
+82.5 37 Auriga
+223.5 35 Boötes
+73.5 -42 Caelum
+84 72 Camelopardalis
+128.25 27 Cancer
+192 43 Canes Venatici
+97.5 -26 Canis Major
+109.5 5 Canis Minor
+315 -22 Capricornus
+144 -66 Carina
+354 55.5 Cassiopeia
+199.5 -40 Centaurus
+337.5 71 Cepheus
+28.5 -5 Cetus
+189 -81 Chamaeleon
+217.5 -67 Circinus
+85.5 -39 Columba
+193.5 24 Coma Berenices
+282 -40 Corona Austrina
+238.5 32 Corona Borealis
+186 -19.5 Corvus
+174.75 -15 Crater
+193.5 -62 Crux
+307.5 50 Cygnus
+309 6 Delphinus
+76.5 -64 Dorado
+268.5 64 Draco
+320.25 11.5 Equuleus
+52.5 -18 Eridanus
+40.5 -28 Fornax
+107.25 23.5 Gemini
+342 -41.5 Grus
+253.5 35 Hercules
+51 -52 Horologium
+150 -22 Hydra
+34.5 -72 Hydrus
+318 -55.5 Indus
+342 47 Lacerta
+159 15 Leo
+157.5 30 Leo Minor
+82.5 -26.5 Lepus
+231 -26 Libra
+228.75 -35 Lupus
+121.5 49 Lynx
+279 30 Lyra
+82.5 -80 Mensa
+316.5 -37 Microscopium
+114.75 -6 Monoceros
+195 -73 Musca
+243 -52 Norma
+300 -80 Octans
+258 3 Ophiuchus
+84 13 Orion
+297 -62 Pavo
+334.5 16 Pegasus
+66 45 Perseus
+16.5 -43 Phoenix
+82.5 -50 Pictor
+19.5 15 Pisces
+333 -29 Piscis Austrinus
+111 -46 Puppis
+132 -24 Pyxis
+55.5 -61 Reticulum
+291 18 Sagitta
+292.5 -34 Sagittarius
+249 -38 Scorpius
+1.5 -33 Sculptor
+282 -12.5 Scutum
+232.5 5 Serpens Caput
+280.5 3 Serpens Cauda
+157.5 -7 Sextans
+54 15 Taurus
+277.5 -54 Telescopium
+27 34 Triangulum
+240 -67.5 Triangulum Australe
+348 -64 Tucana
+165 48 Ursa Major
+226.5 68 Ursa Minor
+143.25 -46 Vela
+199.5 -4 Virgo
+111 -73 Volans
+295.5 21 Vulpecula

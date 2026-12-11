@@ -1,13 +1,13 @@
 # Night Sky
 
-The real sky above the viewer right now, looking toward the equator: 116,000 stars, the faintest of them sharp points down to magnitude 11, over a photograph of the whole sky (the Milky Way and its dust, the Magellanic Clouds, Andromeda, the Orion Nebula and the rest, each where it really is), constellation lines, the five naked-eye planets, the Moon in its true phase and tilt, the ISS when it's overhead and sunlit, and an occasional meteor. The sky fills the screen down to the horizon unless Settings puts a landscape under it. It's always a night sky: as dark at noon as at midnight, with no Sun in it and no glow at sunrise or sunset, so by day it shows the stars the daylight hides.
+The real sky above the viewer right now, looking toward the equator: 116,000 stars, the faintest of them sharp points down to magnitude 11, over a photograph of the whole sky (the Milky Way and its dust, the Magellanic Clouds, Andromeda, the Orion Nebula and the rest, each where it really is), constellation lines and names, the brightest stars named, the five naked-eye planets, the Moon in its true phase and tilt, the ISS when it's overhead and sunlit, and an occasional meteor. The sky fills the screen down to the horizon unless Settings puts a landscape under it. It's always a night sky: as dark at noon as at midnight, with no Sun in it and no glow at sunrise or sunset, so by day it shows the stars the daylight hides.
 
 - **Files:**
   - `Sources/Atrium/NightSky.swift`: the scene.
   - `Sources/Atrium/SkyMath.swift`: `enum Sky`, the positional astronomy. Shared with Earth from Orbit, Weather and Flowing Gradient.
   - `Sources/Atrium/Location.swift`: `Location.shared`, the viewer's position. Shared with every live scene.
   - `Sources/Atrium/ISS.swift`: see [earth-from-orbit.md](earth-from-orbit.md).
-  - `Sources/Atrium/Resources/stars.txt` and `constellations.txt`.
+  - `Sources/Atrium/Resources/stars.txt`, `constellations.txt` and `constellation-names.txt`.
   - `Sources/Atrium/Resources/sky-*.txt`: the real skylines, made by `docs/night-sky/horizon.py`.
   - `Sources/Atrium/Resources/sky-milky-way.heic`: the photograph of the whole sky, made by `docs/night-sky/sky.py`.
   - `Tests/AtriumTests/SkyTests.swift`.
@@ -33,6 +33,10 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
   - Size is `max(2.2, 11 − 1.55·V)` points, colour comes from B−V (`starColour`), and alpha from V.
   - Stars brighter than V 2 twinkle with fade actions.
 - **Constellations:** one `SKShapeNode` path, rebuilt each refresh from `constellations.txt` polylines. A segment breaks where it dips below the horizon. SpriteKit strokes a shape node's whole path again every frame, path unchanged or not, so the path holds only the unbroken runs with a segment on screen, each run whole (cutting off just its off-screen segments moved pixels along the rest), and nothing while the lines are switched off.
+- **Constellation names** (`constellationNames`, since 2026-12-11): all 88, Serpens twice for its two parts, each where d3-celestial puts it (`constellation-names.txt`), in small spaced capitals in the lines' blue, so they read apart from the names of things. They show while the lines and the Labels switch are both on.
+  - A name gives way (it hides, at each refresh) to the Moon, a planet, a radiant, a compass letter or any other name within 10 points of it, and at the screen's edge, where it would be cut short. So Taurus goes unnamed while the Taurids' radiants are named beside it.
+  - Lepus is moved from d3-celestial's place, where it ran on from Canis Major's name on one line.
+- **Star names** (`named`, since 2026-12-11): the 21 first-magnitude stars, Sirius to Regulus, by the IAU's names, as the sights are named and under the same switch. A test checks each sits within 0.1° of a catalogue star brighter than V 1.8.
 - **Planets:** `Sky.planet(_:_:)` gives Mercury to Saturn. Each is a glow sprite with a fixed size and colour and an "ISS"-style label as its child.
 - **Sun:** never drawn (since 2026-12-11; before that a 48 pt disc among the stars, in a warm glow). `Sky.sun` still lights the Moon, and `Sky.sunLongitude` times the meteor showers.
 - **Moon:** a 46 pt disc (exaggerated; the real Moon is about 5 pt at this scale) drawn by a shader.
@@ -72,7 +76,8 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 
 ## Data and licences
 - `stars.txt`: Yale Bright Star Catalogue, 5th ed. (CDS V/50), public domain. Credit is in the file header.
-- `constellations.txt`: d3-celestial (Olaf Frohn), BSD 3-Clause. The full licence notice is kept in the header and must stay there.
+- `constellations.txt` and `constellation-names.txt`: d3-celestial (Olaf Frohn), BSD 3-Clause, the names and their places from its `data/constellations.json`. The full licence notice is kept in each header and must stay there.
+- The stars' names are the IAU's, with places from memory checked against the catalogue by a test.
 - `sky-milky-way.heic`: ESO/S. Brunier, "The Milky Way panorama" (eso0932a), CC BY 4.0, credited in About with what was changed (its stars and two planets removed). `docs/night-sky/sky.py` makes it from ESO's full-size original, a 6000 × 3000 TIFF; 1 MB.
 - The fainter stars: the HYG database v4.4 by David Nash, CC BY-SA 4.0, through Black Hole's `blackhole-stars.lzfse` (credited in `blackhole-credits.tsv`, the README and About).
 - The showers' dates, radiants and rates: the International Meteor Organization's 2026 Meteor Shower Calendar, table 5 (facts, credited in the README and beside the list in NightSky.swift).
@@ -82,7 +87,7 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 | key | label | range | default | drives |
 |---|---|---|---|---|
 | `sky.constellations` | Constellation lines | toggle | on | `constellations.isHidden` |
-| `sky.planetLabels` | Labels | toggle | on | the planets' names, the names of things in the photo, and the meteor showers' radiants (it was Planet labels until 2026-11-14; the key kept its name) |
+| `sky.planetLabels` | Labels | toggle | on | the planets' names, the first-magnitude stars', the names of things in the photo, the meteor showers' radiants and, while the lines show, the constellations' names (it was Planet labels until 2026-11-14; the key kept its name) |
 | `sky.landscape` | Show a landscape | toggle | off | `ground.isHidden`, and `horizonY` (12% up, or the bottom edge) through `u_horizon` |
 | `sky.ground` | Landscape (shown while the switch is on) | menu | Pine ridge | which `Landscape` is painted, stored as its place in the list |
 
@@ -114,6 +119,7 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 - `ponytail:` **no topocentric parallax for the Moon.** It can sit up to about 1° off its true place against the stars. `Sky.moon(_:latitude:longitude:)` has it now, if Night Sky wants it.
 - `ponytail:` **fixed planet sizes.** Real brightness swings (Mars from about magnitude −2.9 to +1.8).
 - `ponytail:` **fallback location.** The time-zone guess can be about 15° off in latitude until CoreLocation answers.
+- `ponytail:` **names can meet.** A planet passing a named star writes its name over the star's; only the constellations' names give way. And the Southern Cross is a jam, seen low in the south from the tropics: Acrux, Mimosa, Crux and the Coalsack are named within 4° (the Coalsack's name is hung on its eastern half to start clear of Acrux).
 - **Twinkle actions.** They set absolute alphas, so anything that fades the bright stars has to go through a parent node, not the star sprites themselves.
 - **Moon light and turned discs.** The Moon's light vector must be measured from the Moon's north, not from screen up, or it breaks when the disc is rotated.
 - **Render tests** never call `didMove`, so the snapshot has no ISS and no location request.
@@ -128,6 +134,7 @@ The real sky above the viewer right now, looking toward the equator: 116,000 sta
 - **Landscape (2026-10-05).** He asked for a switch to turn the landscape off, and for more silhouettes to choose between. Off means no ground at all, not a flat one: the horizon drops to the bottom edge. Once he had the switch he asked for off to be the default ("i think we should default to no landscape", "it looks nice without a landscape there imo"), so the landscapes are an extra for those who want one.
 - **Preview.** Added so he could see the daytime look on demand; now it shows the sky of any hour today. It stays on until turned off, and that caught him out on 2026-11-14: at 6:42 pm he asked "why do I see both the sun and the moon on this?", with the preview still at 1 pm from earlier in the day, when both were up. Nothing on the desktop says a preview is showing. It was on again, still at 1 pm, when he asked on 2026-12-11, and went that day at his word (above). Pictures pin a moment with `sky.date` instead.
 - **The Sun's glow had rings (2026-11-14).** His screenshot showed them: the glow was a 16-pixel sprite stretched to 360 points, and its steps of brightness stood out on the dark sky. The Sun's glow and the Moon's are now worked out in the sky shader, where the dither hides the steps.
+- **Names for the stars and constellations (2026-12-11).** His question that day began "help me understand what im seeing", and the lines had no names. Offered names for the constellations and the brightest stars, he said "implement your suggestions". All 88 constellations are named rather than the prominent ones only, since every figure drawn should say what it is; seen on six skies (noon and three in the morning at 40° N, dusk on his own landscape, spring, 15° N and 35° S) before it went in.
 - **Making it look really cool (2026-11-14).** With the move back to Night Sky he asked to "see if there is anything else we can do to enhance that experience, comets, nebula, whatever you can think of that would make it look really cool". The nebulae came as real ones: the photograph of the whole sky was already in the app for Space Tour (though that copy fades to black at its edges, which would cut a dark seam through Taurus, so this one is made from ESO's original). With it came names for what's in it, the Moon's real face, and meteors from the real showers.
 - **Sharpness (2026-11-14).** Seeing the first version he asked "is our milky way image we are using super high res? we need it to be as high quality as possible". It wasn't: 4096 pixels wide, half what his screen shows, with the photo's own soft stars in it. ESO publishes nothing larger than 6000 × 3000, so the answer was to stop drawing stars from a picture: the photo, at its full size and lossless, for the glow and the nebulae, and the catalogue for the stars.
 - **A made-up comet, tried and cut (2026-11-14).** Told that a real comet would be on screen a few weeks a year, he chose: "maybe we just fake comets based on a setting option, but if we fixed to be real then lets cut it (i think an option to fake them and just have them be there every so often would be cool)". It was built that way: a Comets (made up) switch, off unless turned on, and with it a comet for ten days in every 37, 45° to 75° from the Sun, with a greenish head, a straight blue gas tail and a curling dust tail streaming away from the real Sun. Seeing it on his desktop the same evening: "the comets do not look good, lets cut them entirely". It's gone, switch and all (commit 54e4333 has it, for the record). Don't bring a comet back without a look he has picked first.
@@ -154,7 +161,6 @@ A research agent compared drawn recipes, real skylines and traced photos, each a
 - Each shower's own activity curve and its radiant's drift (see the `ponytail:` on `hourly`), and their speeds: Leonids at 71 km/s are quick, Taurids at 27 slow and often bright.
 - Real comets, when one is bright enough (see the decisions above for the feed and what it would show). The made-up one was cut for how it looked, so a real one needs its picture settled first.
 - The Milky Way's finest structure is the photo's 17 pixels a degree. NASA's Deep Star Maps 2020 (public domain, from Gaia, up to 64K) has finer dust lanes but no nebulae: its detail could be laid into this photo's colours.
-- Names for the brightest stars, and for the constellations beside their lines.
 - Satellite flares and more satellites.
 - Stars that dim near the horizon (extinction).
 - Twinkling tied to how high a star sits.
@@ -178,4 +184,6 @@ A research agent compared drawn recipes, real skylines and traced photos, each a
   - Black Hole's star file is in the frame `toStars` turns to (`starFileIsInNightSkysFrame`)
   - the star grid's rows hold the cells the shader expects, and over 105,000 stars keep one (`faintStarsKeepTheirCells`)
   - the Perseids, Geminids and Quadrantids are each the strongest shower on their night, and March has none (`showersPeakOnTheirNights`)
+  - each named star is on a first-magnitude star of the catalogue, and 89 constellation names are read (`namedStarsAndConstellationsAreThere`)
+- Other skies worth a look after touching the names: `sky.date=2026-05-01T05:00:00Z,latitude=15,longitude=-90` (the Southern Cross, low), `sky.date=2026-12-11T12:00:00Z,latitude=-35,longitude=150` (facing north from the south).
 - To see where meteors go, set `awaitMeteor`'s 45 to 0.2 for a moment, render `SNAPSHOT_MOVIE=8` and lay the frames over each other, keeping the lighter pixel: the streaks should point back at the ringed radiants.

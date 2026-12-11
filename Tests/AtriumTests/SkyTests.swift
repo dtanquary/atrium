@@ -133,3 +133,15 @@ func eclipsesLineUp(time: String, latitude: Double, longitude: Double) {
     }
     #expect(looked >= 18 && found >= looked - 1, "\(found) of \(looked) bright stars are on their own picture")
 }
+
+/// Each star Night Sky names is where the catalogue has a first-magnitude star, so no name is beside the wrong one,
+/// and every constellation has a name to show (Serpens, in two parts, has two).
+@Test func namedStarsAndConstellationsAreThere() {
+    for star in NightSky.named {
+        let at = Sky.direction(star.ra, star.dec)
+        let nearest = NightSky.catalogue.filter { $0.magnitude < 1.8 }.map { acos(min(1, dot($0.direction, at))) * 180 / .pi }.min() ?? 180
+        #expect(nearest < 0.1, "\(star.name) is \(nearest)° from the nearest bright star")
+    }
+    #expect(NightSky.constellationNames.count == 89)
+    #expect(Set(NightSky.constellationNames.map(\.name)).count == 89)
+}

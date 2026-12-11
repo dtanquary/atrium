@@ -27,16 +27,35 @@ final class NightSky: SKScene, BatteryPaced {
     private let moon = SKSpriteNode(color: .white, size: CGSize(width: 46, height: 46))
     private let moonLight = SKUniform(name: "u_light", vectorFloat3: [0, 0, 1])
     private let iss = SKSpriteNode()
-    /// What's worth pointing out in the sky's photograph, by right ascension and declination (J2000, degrees).
+    /// What's worth pointing out in the sky's photograph, by right ascension and declination (J2000, degrees). The
+    /// Coalsack's is its eastern half, so its name starts clear of Acrux, on its western edge.
     private static let sights: [(name: String, ra: Double, dec: Double)] = [
         ("Orion Nebula", 83.82, -5.39), ("Rosette Nebula", 97.98, 4.95), ("Pleiades", 56.75, 24.12),
         ("Beehive Cluster", 130.1, 19.67), ("Andromeda Galaxy", 10.68, 41.27), ("Double Cluster", 34.75, 57.13),
         ("North America Nebula", 314.75, 44.33), ("Lagoon Nebula", 270.9, -24.38),
         ("Center of the Milky Way", 266.42, -29.01), ("Omega Centauri", 201.7, -47.48), ("Carina Nebula", 161.27, -59.68),
-        ("Coalsack", 192.5, -62.5), ("Large Magellanic Cloud", 80.89, -69.76), ("Small Magellanic Cloud", 13.19, -72.83),
+        ("Coalsack", 195, -63), ("Large Magellanic Cloud", 80.89, -69.76), ("Small Magellanic Cloud", 13.19, -72.83),
     ]
-    /// Their names, each on an empty node at its place.
+    /// The first-magnitude stars' names (the IAU's), by right ascension and declination (J2000, degrees).
+    nonisolated static let named: [(name: String, ra: Double, dec: Double)] = [
+        ("Sirius", 101.29, -16.72), ("Canopus", 95.99, -52.70), ("Rigil Kentaurus", 219.90, -60.83),
+        ("Arcturus", 213.92, 19.18), ("Vega", 279.23, 38.78), ("Capella", 79.17, 46.00), ("Rigel", 78.63, -8.20),
+        ("Procyon", 114.83, 5.22), ("Achernar", 24.43, -57.24), ("Betelgeuse", 88.79, 7.41), ("Hadar", 210.96, -60.37),
+        ("Altair", 297.70, 8.87), ("Acrux", 186.65, -63.10), ("Aldebaran", 68.98, 16.51), ("Antares", 247.35, -26.43),
+        ("Spica", 201.30, -11.16), ("Pollux", 116.33, 28.03), ("Fomalhaut", 344.41, -29.62), ("Deneb", 310.36, 45.28),
+        ("Mimosa", 191.93, -59.69), ("Regulus", 152.09, 11.97),
+    ]
+    /// The sights' names and the stars', each on an empty node at its place.
+    // ponytail: a planet passing a named star writes its name over the star's; they'd need laying out together
     private let sightNames = SKNode()
+    /// Each constellation's name and where it sits: d3-celestial's places for them (`constellation-names.txt`).
+    nonisolated static let constellationNames: [(name: String, direction: Sky.Vector)] = rows("constellation-names.txt").compactMap { row in
+        let f = row.split(separator: " ", maxSplits: 2)
+        guard f.count == 3, let ra = Double(f[0]), let dec = Double(f[1]) else { return nil }
+        return (String(f[2]), Sky.direction(ra, dec))
+    }
+    /// Their names on screen, in the lines' blue, shown while the lines and the labels both are.
+    private let constellationLabels = SKNode()
     /// Each meteor shower's radiant, ringed and named while the shower is active and its radiant is up.
     private let radiants = SKNode()
     /// Each shower's radiant in horizon coordinates, and how many of its meteors an hour reach this sky now.
@@ -76,10 +95,22 @@ final class NightSky: SKScene, BatteryPaced {
         addChild(iss)
         sightNames.zPosition = 3
         addChild(sightNames)
-        for sight in Self.sights {
+        for sight in Self.sights + Self.named {
             let spot = SKNode()
             spot.addChild(label(sight.name, alpha: 0.3))
             sightNames.addChild(spot)
+        }
+        constellationLabels.zPosition = 1
+        addChild(constellationLabels)
+        for constellation in Self.constellationNames {
+            // Small spaced capitals, as a star chart sets them, so they read apart from the names of things.
+            let name = SKLabelNode(attributedText: NSAttributedString(string: constellation.name.uppercased(), attributes: [
+                .font: NSFont(name: "HelveticaNeue", size: 9.5) ?? .systemFont(ofSize: 9.5), .kern: 1.6,
+                .foregroundColor: NSColor(red: 0.6, green: 0.72, blue: 1, alpha: 0.4),
+            ]))
+            name.horizontalAlignmentMode = .center
+            name.verticalAlignmentMode = .center
+            constellationLabels.addChild(name)
         }
         radiants.zPosition = 3
         addChild(radiants)
@@ -117,6 +148,7 @@ final class NightSky: SKScene, BatteryPaced {
         for planet in planets { planet.node.children.forEach { $0.isHidden = Self.knobs[1].value < 0.5 } } // their labels
         radiants.isHidden = Self.knobs[1].value < 0.5
         sightNames.isHidden = radiants.isHidden
+        constellationLabels.isHidden = constellations.isHidden || radiants.isHidden
         ground.isHidden = Self.knobs[2].value < 0.5
         let pick = Landscape.allCases[min(Int(Self.knobs[3].value), Landscape.allCases.count - 1)]
         if !ground.isHidden, pick != landscape { paintGround(pick) }
@@ -187,7 +219,8 @@ final class NightSky: SKScene, BatteryPaced {
 
         for star in stars { place(star.node, at: toHorizon * star.position) }
         for (planet, node) in planets { place(node, at: toHorizon * Sky.planet(planet, jd)) }
-        for (sight, spot) in zip(Self.sights, sightNames.children) { place(spot, at: toHorizon * Sky.direction(sight.ra, sight.dec)) }
+        for (sight, spot) in zip(Self.sights + Self.named, sightNames.children) { place(spot, at: toHorizon * Sky.direction(sight.ra, sight.dec)) }
+        for (constellation, name) in zip(Self.constellationNames, constellationLabels.children) { place(name, at: toHorizon * constellation.direction) }
 
         // Meteor showers: each one's radiant, named while it gives two an hour or more, and how many of its meteors
         // reach this sky, fewer the lower its radiant stands.
@@ -234,6 +267,15 @@ final class NightSky: SKScene, BatteryPaced {
         moonUniform.vectorFloat4Value = facingSouth ? [Float(-moonH.x), Float(moonH.z), Float(-moonH.y), Float(0.5 * lit)]
                                                     : [Float(moonH.x), Float(moonH.z), Float(moonH.y), Float(0.5 * lit)]
         if !moon.isHidden { moon.zRotation = screenAngle(from: moonH, toward: poleH) - .pi / 2 }
+
+        // A constellation's name gives way to the Moon, a planet or any other name it would run into, and to the
+        // screen's edge, where it would be cut short.
+        let taken = (sightNames.children + radiants.children + planets.map(\.node) + compass + [moon]).filter { !$0.isHidden }
+            .map { $0.calculateAccumulatedFrame().insetBy(dx: -10, dy: -3) }
+        let whole = frame.insetBy(dx: 4, dy: 4)
+        for name in constellationLabels.children where !name.isHidden {
+            name.isHidden = !whole.contains(name.frame) || taken.contains(where: name.frame.intersects)
+        }
 
         // The background maps screen → sky → the photo, and the fainter stars' grid: plane (right, up, forward) →
         // horizon → equatorial → each one's frame.
