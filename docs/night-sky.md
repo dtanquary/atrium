@@ -170,8 +170,12 @@ A research agent compared drawn recipes, real skylines and traced photos, each a
 
 ## Checking it
 - `SNAPSHOT_SCENE="Night Sky" swift test` renders the current moment at the fallback location, because the test process has its own defaults domain.
-- **Its pictures** (the README's, Settings' still, the menu's tile and loop, the site's card and loop) were rendered on 2026-11-14 and show what was cut on 2026-12-11: the dusk ones a warm band along the bottom, and `night-sky-day.jpg` the Sun at three in the afternoon. Retake them before the next release, and give the README another fourth picture and caption.
-- To render a set moment: `SNAPSHOT_DEFAULTS="sky.date=2026-11-14T23:27:00Z" SNAPSHOT_SCENE="Night Sky" ./test.sh --filter everySceneRenders`. That one is the pictures' dusk (17:27 at the test's fallback longitude of −90°), with the Milky Way's center setting beside a crescent Moon: checked against the old still on 2026-12-11, the same stars, Moon and Saturn without the band. `2026-11-14T09:00:00Z` is three that morning, the winter picture's hour. To hide things, add `sky.constellations=0,sky.planetLabels=0,sky.landscape=0`.
+- **Its pictures** were retaken on 2026-12-11, with no Sun or sunset band and with the names. Each is the render test in a release build (`./test.sh -c release -Xswiftc -enable-testing --filter everySceneRenders`) at the test's fallback place, 40° N 90° W, unless it says otherwise:
+  - `night-sky.jpg` (the hero: the site's card, `preview-night-sky.jpg` at 1200 wide, and the first frame of the loop, the menu's tile and `night-sky.webp`): `sky.date=2026-11-14T23:27:00Z`, 6 s in. That is 17:27 there, the same sky as the pictures of 2026-11-14 (their preview hour of 17.45): the Milky Way's center setting beside a crescent Moon, Saturn at the left edge. The loop is `site/media.sh`'s `night-sky` line, 4 s in.
+  - `night-sky-dusk.jpg`: the same with `sky.landscape=1,sky.ground=1` (Monument Valley), 5 s in.
+  - `night-sky-winter.jpg`: `sky.date=2026-11-14T09:00:00Z`, three that morning, 5 s in.
+  - `night-sky-tropics.jpg`: `sky.date=2026-05-01T05:00:00Z,latitude=15,longitude=-90`, 5 s in: the Southern Cross low in the south under a full Moon. It took the place of `night-sky-day.jpg`, the Sun at three in the afternoon.
+- To render any moment: `SNAPSHOT_DEFAULTS="sky.date=2026-11-14T23:27:00Z" SNAPSHOT_SCENE="Night Sky" ./test.sh --filter everySceneRenders`. To hide things, add `sky.constellations=0,sky.planetLabels=0,sky.landscape=0`.
 - A landscape: add `sky.landscape=1,sky.ground=1` (the number is its place in `Landscape`, 0 for the pines).
 - `swift test --filter SkyTests`:
   - positions matched against Horizons
