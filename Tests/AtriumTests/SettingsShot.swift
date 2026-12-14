@@ -28,7 +28,7 @@ func settingsWindow() throws {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.title = "Atrium"
-    if let look = env["SNAPSHOT_APPEARANCE"] { window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
+    if let look = env["SNAPSHOT_APPEARANCE"] { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
     window.center()
     window.orderFrontRegardless()
     RunLoop.main.run(until: Date() + 2)
