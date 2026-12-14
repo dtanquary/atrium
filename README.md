@@ -412,8 +412,8 @@ The first time Atrium opens, a short welcome lets you try the wallpapers on your
 | ![Settings for Space Tour: the Solar System, deep space or both, and a grid of worlds to hold the tour on](docs/images/settings-space-tour.jpg) | ![Settings for Rain on Glass: ten real places and seven city-light palettes behind the glass](docs/images/settings-rain-on-glass.jpg) |
 |---|---|
 | Space Tour: the Solar System, deep space or both, held on one world or let roam | Rain on Glass: ten real places behind the glass, or city lights in seven palettes |
-| ![Settings for Nebula: its palettes and how often a new nebula forms](docs/images/settings-nebula.jpg) | ![Settings for Dappled Light in Light Mode: the surface, which way the wall faces, leaf cover, weather and the light at night](docs/images/settings-dappled-light.jpg) |
-| Nebula: seven palettes after real nebulae, or Random | Dappled Light, in Light Mode: the surface, the wall, the weather and the light at night |
+| ![Settings for Nebula: its palettes and how often a new nebula forms](docs/images/settings-nebula.jpg) | ![Settings for Flowing Gradient in Light Mode: its twelve palettes and how often the colors change](docs/images/settings-flowing-gradient.jpg) |
+| Nebula: seven palettes after real nebulae, or Random | Flowing Gradient, in Light Mode: twelve palettes, or Random |
 
 ## How it works
 
