@@ -140,3 +140,23 @@ import Testing
         #expect(!jellies.isEmpty && jellies.allSatisfy { $0.blendMode == blend })
     }
 }
+
+/// Jellyfish asks where the Mac is only for a Look that follows the Sun: shown in a view at each pick it has asked at
+/// the two that say "by day" and at no other, and it asks when one of them is picked while it shows.
+@MainActor @Test func jellyfishAsksWhereYouAreOnlyByDay() {
+    defer { UserDefaults.standard.removeObject(forKey: "jellyfish.look") }
+    var kept: SKView? // the last one's view: a scene whose view has gone asks nothing
+    func shown() -> Jellyfish {
+        let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Jellyfish(size: view.frame.size)
+        view.presentScene(scene)
+        kept = view
+        return scene
+    }
+    for look in Jellyfish.looks.indices.reversed() {
+        UserDefaults.standard.set(look, forKey: "jellyfish.look")
+        #expect(shown().located == Jellyfish.looks[look].contains("by day"), "look \(look)")
+    }
+    let scene = shown() // at the last of them, the standard: Light and Dark Mode's
+    UserDefaults.standard.set(3, forKey: "jellyfish.look")
+    #expect(scene.located && kept != nil)
+}

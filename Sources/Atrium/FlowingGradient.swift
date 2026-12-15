@@ -87,6 +87,8 @@ final class FlowingGradient: SKScene, BatteryPaced {
     private let golden = SKUniform(name: "u_golden", float: 0)
     private let night = SKUniform(name: "u_night", float: 0)
     private let noon = SKUniform(name: "u_noon", float: 0)
+    /// Whether it has asked where the Mac is: once, and only while Follow the day is above nothing.
+    private(set) var located = false
     private let colours = (["u_base"] + (0..<7).map { "u_c\($0)" }).map { SKUniform(name: $0, vectorFloat3: .zero) }
     /// The seven pools' centres, two to a column, laid out by `layPools` so the shader doesn't work them out per pixel.
     private let centres = SKUniform(name: "u_pools", matrixFloat4x4: matrix_identity_float4x4)
@@ -141,7 +143,12 @@ final class FlowingGradient: SKScene, BatteryPaced {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func didMove(to view: SKView) {
+    override func didMove(to view: SKView) { locate() }
+
+    /// Asks where the Mac is, once, and only while Follow the day is above nothing: the first time, macOS asks leave.
+    private func locate() {
+        guard !located, view != nil, Self.knobs[8].value > 0 else { return }
+        located = true
         Location.shared.start()
     }
 
@@ -188,6 +195,7 @@ final class FlowingGradient: SKScene, BatteryPaced {
             }
         }
 
+        locate()
         var date = Date()
         if Self.knobs[9].value > 0.5 { // previewing a time of day
             date = Calendar.current.startOfDay(for: date).addingTimeInterval(Self.knobs[10].value * 3600)

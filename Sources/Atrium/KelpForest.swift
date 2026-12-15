@@ -110,6 +110,8 @@ final class KelpForest: SKScene, Trimmable {
     private let snow = SKSpriteNode(color: .black, size: .zero), uSpeck = SKUniform(name: "u_speck", vectorFloat3: .zero)
     private var appearance: NSKeyValueObservation?, trimmed: NSKeyValueObservation?
     private var sunLit = 1.0, lastSun = -100.0, shownLit: Float = -1
+    /// Whether it has asked where the Mac is: once, and only while the Look follows the Sun.
+    private(set) var located = false
     /// Whether the far fronds' chains have stepped since their cards were posed, and the tilt everything was last
     /// posed at: far cards and holdfasts are left alone on a frame when neither has changed.
     private var farMoved = true, posedPitch = -1.0
@@ -191,13 +193,22 @@ final class KelpForest: SKScene, Trimmable {
         pose(at: simTime)
     }
 
-    override func didMove(to view: SKView) {
+    /// Asks where the Mac is, once, and only while the Look follows the Sun (its two picks "by day"): the first time,
+    /// macOS asks leave.
+    private func locate() {
+        guard !located, view != nil, [1, 3].contains(Int(Self.knobs[0].value)) else { return }
+        located = true
         Location.shared.start()
+    }
+
+    override func didMove(to view: SKView) {
+        locate()
         let scale = view.window?.backingScaleFactor ?? 2
         uPx.vectorFloat2Value = [Float(size.width * scale), Float(size.height * scale)]
     }
 
     @objc private func settingsChanged() {
+        locate()
         if Int(Self.knobs[1].value) != viewIndex {
             // A new view: a new forest seen from there.
             viewIndex = Int(Self.knobs[1].value)

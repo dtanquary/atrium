@@ -125,6 +125,8 @@ final class Jellyfish: SKScene {
     /// phase of its wander.
     private var eddies: [(at: SIMD2<Double>, r: Double, w: Double, phase: Double)] = []
     private var simTime = 0.0, lastTime: TimeInterval?, sunLit = 1.0, lastSun = -100.0, lastCount = Jellyfish.knobs[1].value
+    /// Whether it has asked where the Mac is: once, and only while the Look follows the Sun.
+    private(set) var located = false
     /// Seeded from `jellyfish.seed` when it's set (for pictures that can be taken again), at random otherwise.
     private var rng = SplitMix(state: UInt64(max(0, UserDefaults.standard.integer(forKey: "jellyfish.seed"))).nonzero ?? .random(in: 1...UInt64.max))
     private var appearance: NSKeyValueObservation?
@@ -158,11 +160,18 @@ final class Jellyfish: SKScene {
         }
     }
 
-    override func didMove(to view: SKView) {
+    override func didMove(to view: SKView) { locate() }
+
+    /// Asks where the Mac is, once, and only while the Look follows the Sun (its two picks "by day"): the first time,
+    /// macOS asks leave.
+    private func locate() {
+        guard !located, view != nil, [2, 3].contains(Int(Self.knobs[0].value)) else { return }
+        located = true
         Location.shared.start()
     }
 
     @objc private func settingsChanged() {
+        locate()
         if Self.knobs[1].value != lastCount { // a new count: new groups, settled at once
             lastCount = Self.knobs[1].value
             for group in groups { empty(group) }

@@ -124,3 +124,23 @@ import Testing
         #expect(sprite.isHidden && waterSnows() == snows, "look \(look): the snow didn't come back to the water")
     }
 }
+
+/// Kelp Forest asks where the Mac is only for a Look that follows the Sun: shown in a view at each pick it has asked at
+/// the two that say "by day" and at no other, and it asks when one of them is picked while it shows.
+@MainActor @Test func kelpForestAsksWhereYouAreOnlyByDay() {
+    defer { UserDefaults.standard.removeObject(forKey: "kelp.look") }
+    var kept: SKView? // the last one's view: a scene whose view has gone asks nothing
+    func shown() -> KelpForest {
+        let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = KelpForest(size: view.frame.size)
+        view.presentScene(scene)
+        kept = view
+        return scene
+    }
+    for look in KelpForest.looks.indices.reversed() {
+        UserDefaults.standard.set(look, forKey: "kelp.look")
+        #expect(shown().located == KelpForest.looks[look].contains("by day"), "look \(look)")
+    }
+    let scene = shown() // at the last of them, the standard: Light and Dark Mode's
+    UserDefaults.standard.set(3, forKey: "kelp.look")
+    #expect(scene.located && kept != nil)
+}

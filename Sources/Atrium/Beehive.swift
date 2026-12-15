@@ -172,6 +172,8 @@ final class Beehive: SKScene {
     private var asked: (day: Int?, hour: Double?, temp: Double?) = (nil, nil, nil), own: AntColony.Cycle?
     /// The air the bees feel, in °C: the report where you are, followed over half an hour; and when it was last moved.
     private var air: Double?, aired = 0.0
+    /// Whether it has asked where the Mac is: once, and only while Follow the cold is on.
+    private(set) var located = false
     /// Whether the time of day is held, and at what hour, as of the last frame.
     private var held: (on: Bool, hour: Double) = (false, -1)
     /// The bees, and every cell of the frames laid out for them; whether a new comb has just gone in under the
@@ -196,9 +198,16 @@ final class Beehive: SKScene {
                  defaults.object(forKey: "beehive.temp") as? Double)
     }
 
+    /// Asks where the Mac is, once, and only while Follow the cold is on: the first time, macOS asks leave.
+    private func locate() {
+        guard !located, view != nil, Self.cold.value > 0.5 else { return }
+        located = true
+        Location.shared.start()
+    }
+
     override func didMove(to view: SKView) {
         guard action(forKey: "poll") == nil else { return }
-        Location.shared.start()
+        locate()
         run(.sequence([.wait(forDuration: 2), // give a remembered location fix a moment to land
                        .repeatForever(.sequence([.run { if Self.cold.value > 0.5 { LiveWeather.shared.poll() } }, .wait(forDuration: 900)]))]),
             withKey: "poll")
@@ -255,6 +264,7 @@ final class Beehive: SKScene {
         // The air: a pinned temperature for the pictures, else the report where you are while Follow the cold is on
         // (no report yet is a warm day: the report's own fallback, 15 °C, would gather the bees), followed over half
         // an hour, so the colony draws in or spreads over as long.
+        locate() // here too, for the switch turned on while it runs: the scene keeps no watch on its settings
         let reading = asked.temp ?? (Self.cold.value > 0.5 ? LiveWeather.shared.latest?.temperature ?? 22 : 22)
         air = asked.temp != nil || air == nil ? reading : air! + (reading - air!) * (1 - exp(-max(wall - aired, 0) / 1800))
         aired = wall

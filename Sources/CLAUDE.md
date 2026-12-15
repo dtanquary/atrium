@@ -15,7 +15,7 @@ Knobs are stored in UserDefaults. `knob.value` is cached (emptied on any default
 ## Adding a scene
 1. Create a file with `@MainActor func myScene(size: CGSize) -> SKScene` and add it to `allScenes` in Scenes.swift anywhere: it sorts by name. After adding, renaming or cutting a wallpaper, check the menu and Settings still list it in alphabetical order.
 2. Build everything visible in `init` or `sceneDidLoad`. The render test uses `SKRenderer`, which never calls `didMove(to:)`.
-3. Start live services (`Location.shared.start()`, network polling) in `didMove(to:)`.
+3. Start live services (`Location.shared.start()`, network polling) in `didMove(to:)`. Where only some of its settings use the location, ask only while one of them is on, and when one is turned on as it shows (a `locate()`, as in Jellyfish and Etching): the first call brings up macOS's prompt, which a wallpaper that isn't using it shouldn't.
 4. Drive periodic work with SKActions or `update(_:)`, not Timers, so it stops while the wallpaper is hidden.
 5. For separate Light and Dark Mode looks, read `systemIsDark` when the scene is built. The app rebuilds the current scene with a crossfade when macOS switches appearance. Check both looks with `SNAPSHOT_APPEARANCE=light|dark`.
 6. Stay within budget: about 2 ms of CPU and 2 ms of GPU per frame at 2x Retina, as the render test prints it. Scenes run all day. Where the motion is slow, choose a `batteryRate` (10, 12, 15 or 20) by how far the fastest thing moves in a frame: about 2 device pixels or less looks the same as at 30 fps.

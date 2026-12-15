@@ -20,3 +20,15 @@ import Testing
     #expect(FlowingGradient.palettes.allSatisfy { $0.pools.count == 7 })
     #expect(Set(FlowingGradient.palettes.map(\.name)).count == FlowingGradient.palettes.count)
 }
+
+/// Flowing Gradient asks where the Mac is only while it follows the day: not when shown in a view with Follow the day
+/// at nothing, and as soon as the slider is raised.
+@MainActor @Test func flowingGradientAsksWhereYouAreOnlyFollowingTheDay() {
+    defer { UserDefaults.standard.removeObject(forKey: "gradient.followDay") }
+    UserDefaults.standard.set(0.0, forKey: "gradient.followDay")
+    let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = FlowingGradient(size: view.frame.size)
+    view.presentScene(scene)
+    #expect(!scene.located)
+    UserDefaults.standard.set(0.7, forKey: "gradient.followDay")
+    #expect(scene.located)
+}

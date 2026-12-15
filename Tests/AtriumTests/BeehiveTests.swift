@@ -1,4 +1,5 @@
 import Foundation
+import SpriteKit
 import Testing
 @testable import Atrium
 
@@ -54,4 +55,19 @@ import Testing
         if tick % 1800 == 0 { bees.survey(hours: 9.5 + Double(tick) / 216_000, seen: 0...982, wide: 1512, air: 22) }
     }
     #expect(bees.bees.count { $0.out } > 40, "\(bees.bees.count { $0.out }) foragers out five minutes after dawn")
+}
+
+/// Beehive asks where the Mac is only while it follows the cold: not when shown in a view with the switch off, and on
+/// the next frame once it is turned on. (The hour is pinned so the scene keeps a clock of its own and saves nothing.)
+@MainActor @Test func beehiveAsksWhereYouAreOnlyFollowingTheCold() {
+    defer { ["beehive.cold", "beehive.hour"].forEach(UserDefaults.standard.removeObject) }
+    UserDefaults.standard.set(0.0, forKey: "beehive.cold")
+    UserDefaults.standard.set(15.0, forKey: "beehive.hour")
+    let view = SKView(frame: CGRect(x: 0, y: 0, width: 378, height: 246)), scene = Beehive(size: view.frame.size)
+    view.presentScene(scene)
+    scene.update(1000)
+    #expect(!scene.located)
+    UserDefaults.standard.set(1.0, forKey: "beehive.cold")
+    scene.update(1000.1)
+    #expect(scene.located)
 }

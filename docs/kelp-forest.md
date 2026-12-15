@@ -132,7 +132,7 @@ Giant kelp only, in the two views Dave liked in round 1's films: level through t
 - **Cost:** the mock-up's per-pixel blades take hundreds of milliseconds of GPU a frame (the method research timed an early copy at about 360 ms), fine for pictures. The build would port its look, not its method: the hybrid the method research measured at about 1.2 ms of GPU and 0.55 to 0.75 ms of CPU (research-method.md §3, §5).
 
 ## Settings
-- **Look** (`kelp.look`, a menu): teal in Light Mode and dusk in Dark Mode (the standard); teal by day and dusk at night; golden in Light Mode and dusk in Dark Mode; golden by day and dusk at night; teal; golden; dusk. By day means the Sun where you are, the light easing through civil twilight from 6° below the horizon to 1° above, as Jellyfish's. A change eases over a few seconds.
+- **Look** (`kelp.look`, a menu): teal in Light Mode and dusk in Dark Mode (the standard); teal by day and dusk at night; golden in Light Mode and dusk in Dark Mode; golden by day and dusk at night; teal; golden; dusk. By day means the Sun where you are, the light easing through civil twilight from 6° below the horizon to 1° above, as Jellyfish's, and as there only the two picks by day ask for the Mac's location (`locate`, since 2026-12-14: it asked whatever the pick before). A change eases over a few seconds.
 - **View** (`kelp.view`, a menu): level through the forest (0), looking up into the canopy (1), or moving between the two (2). A change plants a new forest seen from there.
 - **Swell** (`kelp.swell`, 0.25 to 2×): the sea's height, 1 m at 1×. **Speed** (`kelp.speed`, 0.5 to 2×): the scene's clock.
 - **Fish** (`kelp.fish`, a switch, on as standard): the far school of blacksmith.

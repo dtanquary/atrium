@@ -38,7 +38,7 @@ In the shader (`FlowingGradient.source`):
   - `night = 1 - smoothstep(-18, -4, alt)`
   - `noon = smoothstep(15, 55, alt)`
 
-  All three are scaled in the shader by the `followDay` knob. `Location.shared.start()` runs in `didMove`.
+  All three are scaled in the shader by the `followDay` knob. `Location.shared.start()` runs once, from `didMove` or the first settings change after, and only while Follow the day is above 0 (`locate`, since 2026-12-14: it asked with the slider at nothing too).
 - **Appearance:** Light/Dark is read when the scene is built. The app crossfades the scene into its other look when macOS switches (main.swift observes `effectiveAppearance`).
 - **Palette picks:** a new pick rebuilds the scene through `switchScene()` if it's on the desktop. That also restarts the colour cycle's clock.
 

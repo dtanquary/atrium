@@ -125,7 +125,7 @@ Under `beehive.`, as data on its `Wallpaper` entry:
 - **Bee size** (`beehive.size`): Small, Medium, Large, a cell 10, 14 or 20 points across. The frames are to scale with the bees, so Small has more of them on the screen.
 - **Bees** (`beehive.bees`, 0.5× to 2×): 0.2 house bees to a cm² at 1×, 1,200 at the most, and 30% more at night.
 - **Bee speed** (`beehive.pace`, 0.5× to 3×): how fast the bees go, apart from Speed (Dave, 2026-11-20).
-- **Follow the cold** (`beehive.cold`, on): the bees gather and cluster when the air where you are is cold; the live weather's line and Refresh Now under it.
+- **Follow the cold** (`beehive.cold`, on): the bees gather and cluster when the air where you are is cold; the live weather's line and Refresh Now under it. Only while it is on does Beehive ask for the Mac's location (`locate`, since 2026-12-14: it asked with the switch off too), when it is shown or on the frame after the switch is turned on.
 - A footnote under the Hive section: "Beehive is a honeycomb of open cells. If clusters of holes make you uneasy, you may prefer another wallpaper." (Dave, 2026-11-20: "just put a warning in the settings").
 - Kept by the scene, not settings: `beehive.comb`, `beehive.began` and `beehive.paced`, the shared cycle (Ant Colony's three, under Beehive's names).
 
