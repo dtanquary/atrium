@@ -321,7 +321,7 @@ A slow tour through the best real photos spacecraft and telescopes have taken, o
 
 From the Solar System, 208 photos of 48 worlds: Cassini's Saturn, Juno's Jupiter, Mars Express's Mars, New Horizons' Pluto, Webb's Uranus, Magellan's Venus, the Nile from the space station, down to Saturn's moon Pan and comet 67P, and from the ground too: rover panoramas on Mars, the Apollo astronauts on the Moon, Huygens on Titan, and the last seconds before landing on comets and asteroids, which Settings can leave out. From beyond it, 149 photos of nebulae, star clusters, dying stars, galaxies, deep fields, and the only two black holes ever imaged, from Webb, Hubble, the Roman Space Telescope, ESO, Euclid, the Rubin Observatory, Chandra and the Event Horizon Telescope. Real photos only: no artist's impressions or simulations. Each fills the screen, drifting and zooming for a minute, then dissolves into another world or object, and one you come back to shows you a different photo. The tour is shuffled, or, with Order set to Outward from the Sun, a journey: from the Sun out past each planet and its moons to Pluto and Arrokoth beyond it, then on through deep space from the nearest nebula to the deep fields. Under each name, a line on the photo and two quick facts, moving on to the next two each time you come back. The Sun is today's real Sun and the Moon is tonight's real Moon, both live.
 
-Settings → Show tours everything, half from each, or only the Solar System or only deep space, where it can hold the tour on one world or one kind of object, or only the planets, the Sun, the Moon or every moon; Framing can show each photo whole instead of filling the screen, and Soften bright photos, on unless you turn it off, dims the few brightest (sunlit ground on the Moon and Mars, Jupiter's cloud tops) toward the rest.
+Settings → Show → Photos of tours everything, half from each; only the Solar System or only deep space, where a grid of pictures can hold the tour on one world or one kind of object; or only the planets, the Sun, the Moon or every moon. Framing can show each photo whole instead of filling the screen, and Soften bright photos, on unless you turn it off, dims the few brightest (sunlit ground on the Moon and Mars, Jupiter's cloud tops) toward the rest.
 
 | ![Space Tour: the Nile, Sinai and the Red Sea from the International Space Station](docs/images/space-tour-nile.jpg) | ![Space Tour: M87*, the first image of a black hole](docs/images/space-tour-m87.jpg) |
 |---|---|
@@ -332,14 +332,14 @@ Settings → Show tours everything, half from each, or only the Solar System or 
 </details>
 
 ##### The Sun, live
-Every other time the tour comes to the Sun, it shows the real Sun as NASA's Solar Dynamics Observatory saw it about an hour ago (two or three in visible light): today's flares, sunspots and prominences, in eight wavelengths, each in its real SDO color, from the gold coronal loops of 171 Å to visible light. Plasma pulses out along its loops, its corona streams away, and now and then one of today's active regions flares or a prominence erupts off the edge. When NOAA's GOES satellites have seen a real M- or X-class flare within the hour, the Sun flares at its brightest active region as it comes on screen, and the caption names the flare.
+Every other time the tour comes to the Sun, and every other view while the tour is kept to the Sun, it shows the real Sun as NASA's Solar Dynamics Observatory saw it about an hour ago (two or three in visible light): today's flares, sunspots and prominences, in eight wavelengths, each in its real SDO color, from the gold coronal loops of 171 Å to visible light. Plasma pulses out along its loops, its corona streams away, and now and then one of today's active regions flares or a prominence erupts off the edge. When NOAA's GOES satellites have seen a real M- or X-class flare within the hour, the Sun flares at its brightest active region as it comes on screen, and the caption names the flare.
 
 | ![Space Tour's live Sun in 193 Å, bronze, with a long dark coronal hole](docs/images/sun-193.jpg) | ![Space Tour's live Sun in 304 Å, red, with a prominence erupting](docs/images/sun-304-eruption.jpg) |
 |---|---|
 | 193 Å, the million-degree corona, with a long dark coronal hole, on November 7, 2026 | 304 Å, the chromosphere, as a prominence erupts |
 
 ##### The Moon, live
-Every other time the tour comes to the Moon, and every other view with Photos of at The Moon, the Moon fills the screen as it is right now from where you are: its real phase, wobble and tilt, from NASA's LRO maps, with shadows along the terminator, earthshine on the dark side, and copper during a lunar eclipse. Choose black, faint real stars or the real sky behind it.
+Every other time the tour comes to the Moon, and every other view while the tour is kept to the Moon, the Moon fills the screen as it is right now from where you are: its real phase, wobble and tilt, from NASA's LRO maps, with shadows along the terminator, earthshine on the dark side, and copper during a lunar eclipse. Choose black, faint real stars or the real sky behind it.
 
 | ![The Moon, a waxing crescent with earthshine](docs/images/the-moon.jpg) | ![The Moon by day, on the Sky backdrop](docs/images/the-moon-day.jpg) |
 |---|---|
@@ -741,7 +741,7 @@ The first time Atrium opens, a short welcome lets you try the wallpapers on your
 
 | ![Settings for Space Tour: the Solar System, deep space or both, and a grid of worlds to hold the tour on](docs/images/settings-space-tour.jpg) | ![Settings for Rain on Glass: ten real places and seven city-light palettes behind the glass](docs/images/settings-rain-on-glass.jpg) |
 |---|---|
-| Space Tour: the Solar System, deep space or both, held on one world or let roam | Rain on Glass: ten real places behind the glass, or city lights in seven palettes |
+| Space Tour: everything, the Solar System, deep space, the planets, the Sun, the Moon or every moon, with a grid of worlds to hold the tour on | Rain on Glass: ten real places behind the glass, or city lights in seven palettes |
 | ![Settings for Nebula: its palettes and how often a new nebula forms](docs/images/settings-nebula.jpg) | ![Settings for Flowing Gradient in Light Mode: its twelve palettes and how often the colors change](docs/images/settings-flowing-gradient.jpg) |
 | Nebula: seven palettes after real nebulae, or Random | Flowing Gradient, in Light Mode: twelve palettes, or Random |
 
