@@ -43,6 +43,7 @@ One file per wallpaper, recording what the code can't: how each scene works, why
 
 ## Not a wallpaper
 - [app-store.md](app-store.md): the plan for the Mac App Store, what the sandboxed build did when tried, and the steps left.
+- [windows.md](windows.md): the plan for a Windows version from the same scene files, on a SpriteKit-shaped layer of our own, step by step, with the decisions still open.
 - [updates.md](updates.md): how the app updates itself by fetching only the files that changed, why it's built that way, what was measured and what isn't proven yet.
 - [ideas.md](ideas.md): wallpaper ideas from the 2026-10-10 brainstorm: the three since built (Black Hole, Meander and Pixel Window Seat's train, all in the table above), the parked ones, and the ones left out on purpose and why; and what Dave has asked for outright since (Etching, Peg Board and Ant Colony, 2026-10-12).
 
