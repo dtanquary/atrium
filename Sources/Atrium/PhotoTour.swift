@@ -29,13 +29,31 @@ struct Tour: Sendable {
     /// What the tour moves between, and what Show can hold it on, in the table's order.
     let bodies: [String], groups: [String]
     let facts: [String: [String]]
-    /// The group the tour is held on, by name, while Show is at this set; empty tours them all.
+    /// The group the tour is held on, by name, while Photos of is at one of the two sets; empty tours them all.
     let showKey: String
-    var held: String { Tour.which.value > 0.5 ? UserDefaults.standard.string(forKey: showKey) ?? "" : "" }
+    var held: String { [1, 2].contains(Tour.which.value) ? UserDefaults.standard.string(forKey: showKey) ?? "" : "" }
 
-    /// Which photos: both sets, or one, each with a grid under it to hold the tour on one of its groups.
-    static let which = Knob(key: "solar.tour", label: "Photos of", range: 0...2, standard: 0, section: "Show",
-                            format: .choice(["Everything", "The Solar System", "Deep space"]))
+    /// Which photos: both sets, or one, each with a grid under it to hold the tour on one of its groups, or some of
+    /// the Solar System's worlds (`shortcuts`).
+    static let which = Knob(key: "solar.tour", label: "Photos of", range: 0...Double(2 + shortcuts.count), standard: 0, section: "Show",
+                            format: .choice(["Everything", "The Solar System", "Deep space"] + shortcuts.map(\.name)))
+    /// Photos of's picks after the sets, each the worlds of the Solar System it keeps the tour to: the two with a live
+    /// view, a pick away rather than a tile among 48, and the two families the grid's one world at a time can't say.
+    /// A test keeps every name a world of the table, and every moon the table gains among the moons.
+    static let shortcuts: [(name: String, bodies: [String])] = [
+        ("The planets", ["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"]),
+        ("The Sun", ["The Sun"]),
+        ("The Moon", ["The Moon"]),
+        ("All the moons", ["The Moon", "Phobos", "Io", "Europa", "Ganymede", "Callisto", "Pan", "Daphnis", "Atlas", "Mimas", "Enceladus",
+                           "Tethys", "Dione", "Helene", "Rhea", "Titan", "Hyperion", "Iapetus", "Phoebe", "Miranda", "Ariel", "Umbriel",
+                           "Titania", "Oberon", "Proteus", "Triton", "Charon", "Nix"]),
+    ]
+    /// The worlds Photos of keeps the tour to, while it is at one of `shortcuts`.
+    static var only: [String]? { shortcuts.indices.contains(Int(which.value) - 3) ? shortcuts[Int(which.value) - 3].bodies : nil }
+    /// The picks of Photos of that show nothing of a world: deep space, and each of `shortcuts` without it.
+    static func picks(without body: String) -> Knob.Picks {
+        Knob.Picks([2] + shortcuts.indices.filter { !shortcuts[$0].bodies.contains(body) }.map { Double($0 + 3) })
+    }
     /// The order of the tour: shuffled, or a journey outward from the Sun (`journey`).
     static let order = Knob(key: "solar.order", label: "Order", range: 0...1, standard: 0, section: "Tour",
                             format: .choice(["Shuffled", "Outward from the Sun"]))
@@ -44,9 +62,9 @@ struct Tour: Sendable {
     /// Fill the screen with every photo that's big enough (the default), or show each whole, worlds on black.
     static let framing = Knob(key: "solar.framing", label: "Framing", range: 0...1, standard: 0, section: "Tour",
                               format: .choice(["Fill the screen", "Show the whole photo"]))
-    /// Views from the ground, all of them the Solar System's.
+    /// Views from the ground, all of them the Solar System's and none of them the Sun's: hidden at Deep space and The Sun.
     static let surface = Knob(key: "solar.surface", label: "Views from the surface", range: 0...1, standard: 1, section: "Tour",
-                              format: .toggle, hiddenWhen: which.key, hiddenAt: 2)
+                              format: .toggle, hiddenWhen: which.key, hiddenAt: [2, 4])
     static let brightness = Knob(key: "solar.brightness", label: "Brightness", range: 0.4...1.2, standard: 1, section: "Tour", format: .times)
     /// Dims the brightest photos (sunlit ground, Jupiter's cloud tops) toward the rest, each by its own glare.
     static let soften = Knob(key: "solar.soften", label: "Soften bright photos", range: 0...1, standard: 1, section: "Tour", format: .toggle)
@@ -149,7 +167,7 @@ struct Tour: Sendable {
         let both = [solarSystem, deepSpace]
         if let pinned = both.lazy.compactMap({ tour in UserDefaults.standard.string(forKey: tour.prefix + ".photo").flatMap { file in
             tour.views.first { $0.file == file } } }).first { return pinned }
-        let sets = [both, [solarSystem], [deepSpace]][Int(which.value)]
+        let pick = Int(which.value), sets = pick == 0 ? both : pick == 2 ? [deepSpace] : [solarSystem]
         guard order.value > 0.5 else { return sets.randomElement()?.pickNext(after: last, on: screen) }
         func place(_ body: String) -> Int { stops[body] ?? journey.count } // a body the table lacks comes last: a test keeps there from being one
         let ahead = sets.flatMap { tour in
@@ -159,12 +177,14 @@ struct Tour: Sendable {
         let at = stops[stop ?? UserDefaults.standard.string(forKey: journeyKey) ?? ""] ?? -1
         guard let to = ahead.first(where: { place($0.body) > at }) ?? ahead.first else { return nil }
         if stop == nil { UserDefaults.standard.setIfChanged(to.body, forKey: journeyKey) }
-        return to.tour.visit(to.body, of: to.usable, touring: ahead.count > 1, after: last, on: screen)
+        return to.tour.visit(to.body, of: to.usable, after: last, on: screen)
     }
 
-    /// The views Settings allow now, and the bodies the tour moves between: those of the group it is held on, or all.
+    /// The views Settings allow now, and the bodies the tour moves between: the worlds Photos of names, or those of
+    /// the group it is held on, or all.
     private func allowed() -> (views: [View], bodies: [String]) {
         var usable = Tour.surface.value > 0.5 ? views : views.filter { $0.kind != .surface }
+        if let only = Tour.only { return (usable, bodies.filter(only.contains)) }
         let held = held
         // Held on a world seen only from the ground (Eros, Dimorphos), the switch gives way rather than show nothing.
         if groups.contains(held), !usable.contains(where: { $0.group == held }) { usable = views }
@@ -172,15 +192,16 @@ struct Tour: Sendable {
     }
 
     /// A body's views in the order its visits show them: its photos in the table's order, three times round, with
-    /// each small one (`small`) in only one of the three, unless all of them are small. On a tour of several bodies
-    /// (`touring`), one with a live view shows it every other visit: at one visit in seven the live Sun came up once
-    /// in 260 views of the Solar System, and the live Moon once in 900. Held on one body, the live view takes one turn.
-    func playlist(_ own: [View], touring: Bool, on screen: Screen) -> [View] {
+    /// each small one (`small`) in only one of the three, unless all of them are small. One with a live view shows it
+    /// every other visit: at one visit in seven the live Sun came up once in 260 views of the Solar System, and the
+    /// live Moon once in 900. The same with the tour held on the Sun or the Moon, where the live view is what it was
+    /// picked for and one turn among the Moon's 25 photos left it 25 minutes away.
+    func playlist(_ own: [View], on screen: Screen) -> [View] {
         let photos = own.filter { $0.kind != .live }, small = photos.filter { Tour.small($0, on: screen) }.map(\.file)
         let turns = small.isEmpty || small.count == photos.count ? photos
             : (0..<3).flatMap { round in photos.filter { small.firstIndex(of: $0.file).map { $0 % 3 == round } ?? true } }
         guard let live = own.first(where: { $0.kind == .live }) else { return turns }
-        return touring && !turns.isEmpty ? turns.flatMap { [live, $0] } : [live] + turns
+        return turns.isEmpty ? [live] : turns.flatMap { [live, $0] }
     }
 
     /// The next body and which of its views: one in the group held in Settings, or else one not seen lately, likelier
@@ -195,7 +216,7 @@ struct Tour: Sendable {
         let weighted = (fresh.isEmpty ? candidates : fresh).flatMap { body in
             Array(repeating: body, count: Tour.weight(usable.filter { $0.body == body }, on: screen))
         }
-        return weighted.randomElement().flatMap { visit($0, of: usable, touring: candidates.count > 1, after: last, on: screen) }
+        return weighted.randomElement().flatMap { visit($0, of: usable, after: last, on: screen) }
     }
 
     /// How likely a body with these views is to be next, in thirds of a view: three for each, one for a small one, and
@@ -203,8 +224,8 @@ struct Tour: Sendable {
     static func weight(_ own: [View], on screen: Screen) -> Int { min(own.reduce(0) { $0 + (small($1, on: screen) ? 1 : 3) }, 9) }
 
     /// A body's next view, in the order of its `playlist`, remembered across launches.
-    private func visit(_ body: String, of usable: [View], touring: Bool, after last: View?, on screen: Screen) -> View? {
-        let defaults = UserDefaults.standard, own = playlist(usable.filter { $0.body == body }, touring: touring, on: screen)
+    private func visit(_ body: String, of usable: [View], after last: View?, on screen: Screen) -> View? {
+        let defaults = UserDefaults.standard, own = playlist(usable.filter { $0.body == body }, on: screen)
         guard !own.isEmpty else { return nil }
         var seen = defaults.dictionary(forKey: prefix + ".seen") as? [String: Int] ?? [:]
         var index = seen[body, default: 0] % own.count
@@ -239,7 +260,8 @@ struct Tour: Sendable {
 /// Each drifts and zooms for a minute, then dissolves into the next. The tour moves from body to body rather than
 /// photo to photo, so Saturn comes round no more often than Io, and each visit shows the next of its photos. The Sun
 /// and the Moon are live: today's Sun from SDO (`TheSun`) and the Moon as it is right now (`TheMoon`), run inside this
-/// scene. Settings can keep the tour to one set, and hold it on one group of that set.
+/// scene. Settings can keep the tour to one set or to some of the Solar System's worlds, and hold it on one group of
+/// a set.
 final class PhotoTour: SKScene, BatteryPaced {
     typealias View = Tour.View
 
@@ -784,11 +806,11 @@ private extension SIMD3 where Scalar == Double {
 }
 
 extension Knob {
-    /// The same knob under another Settings section, for the Sun's and the Moon's live views in Space Tour, hidden while
-    /// it shows only deep space.
+    /// The same knob under another Settings section, named for its world, for the Sun's and the Moon's live views in
+    /// Space Tour: hidden while Photos of shows nothing of that world.
     func `in`(_ section: String) -> Knob {
         var knob = self
-        (knob.section, knob.hiddenWhen, knob.hiddenAt) = (section, Tour.which.key, 2)
+        (knob.section, knob.hiddenWhen, knob.hiddenAt) = (section, Tour.which.key, Tour.picks(without: section))
         return knob
     }
 }

@@ -20,9 +20,17 @@ struct Knob {
     /// Only shown while this toggle knob is on; or, where it names a menu, while that menu's pick is `shownAt`.
     var shownWhen: String?
     var shownAt: Double?
-    /// Hidden while this toggle knob is on; or, where it names a menu, while that menu's pick is `hiddenAt`.
+    /// Hidden while this toggle knob is on; or, where it names a menu, while that menu's pick is among `hiddenAt`.
     var hiddenWhen: String?
-    var hiddenAt: Double?
+    var hiddenAt: Picks?
+    /// The picks of a menu that hide a row: one, written as its number, or several (Space Tour's Sun, at every pick of
+    /// Photos of without it).
+    struct Picks: Equatable, ExpressibleByIntegerLiteral, ExpressibleByArrayLiteral {
+        let values: [Double]
+        init(_ values: [Double]) { self.values = values }
+        init(integerLiteral value: Int) { values = [Double(value)] }
+        init(arrayLiteral values: Double...) { self.values = values }
+    }
     /// A slider held at its standard value, greyed out, while this toggle knob is on (and showing, if it's gated itself).
     var lockedWhen: String?
 
@@ -47,6 +55,7 @@ struct Knob {
 
     /// Whether a knob that others depend on counts as on, holding `value`: a switch that is on, or a menu at `pick`.
     static func on(_ value: Double, at pick: Double?) -> Bool { pick.map { value == $0 } ?? (value > 0.5) }
+    static func on(_ value: Double, at picks: Picks?) -> Bool { picks.map { $0.values.contains(value) } ?? (value > 0.5) }
 
     /// Whether Settings lists it, given what the knobs named by `shownWhen` and `hiddenWhen` hold.
     func shows(gate: Double, hide: Double) -> Bool {
@@ -855,9 +864,9 @@ struct RandomOnly<Content: View>: View {
 }
 
 /// A section of a wallpaper's settings, left out while one switch or menu hides every row in it (Space Tour's Sun and
-/// Moon while it shows only deep space): a form keeps the title of a section with no rows showing.
+/// Moon while it shows nothing of them): a form keeps the title of a section with no rows showing.
 struct SectionGate<Content: View>: View {
-    private let gate: String?, at: Double?
+    private let gate: String?, at: Knob.Picks?
     @AppStorage private var hide: Double
     @ViewBuilder let content: Content
 

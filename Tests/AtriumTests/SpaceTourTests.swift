@@ -126,17 +126,56 @@ import Testing
     }
 }
 
-/// On a tour of many worlds the Sun and the Moon are live at every other visit, with their photos in turn between;
-/// held on one of them, its live view takes one turn among its photos.
+/// The Sun and the Moon are live at every other visit, with their photos in turn between, on a tour of many worlds
+/// and with the tour held on one of them alike.
 @MainActor @Test func spaceTourShowsTheLiveSunEveryOtherVisit() {
     let tour = Tour.solarSystem
     for body in ["The Sun", "The Moon"] {
         let own = tour.views.filter { $0.body == body }, photos = own.filter { $0.kind != .live }
-        let touring = tour.playlist(own, touring: true, on: Tour.Screen())
-        #expect(touring.count == 2 * photos.count && touring.indices.allSatisfy { (touring[$0].kind == .live) == ($0 % 2 == 0) }, "\(body)")
-        #expect(Set(touring.map(\.file)) == Set(own.map(\.file)))
-        #expect(tour.playlist(own, touring: false, on: Tour.Screen()).map(\.file) == own.map(\.file))
+        let turns = tour.playlist(own, on: Tour.Screen())
+        #expect(turns.count == 2 * photos.count && turns.indices.allSatisfy { (turns[$0].kind == .live) == ($0 % 2 == 0) }, "\(body)")
+        #expect(Set(turns.map(\.file)) == Set(own.map(\.file)))
     }
+}
+
+/// Photos of's picks past the two sets keep the tour to the worlds they name, shuffled or on the journey, whatever
+/// world the grid last held it on, with the Sun or the Moon live at every other view when it is the only one. Each
+/// names worlds the table has, and All the moons every moon in it. In Settings the Sun's and the Moon's own rows show
+/// only at a pick with that world, and Views from the surface only at one with a view from the ground.
+@MainActor @Test func spaceTourKeepsToTheWorldsPhotosOfNames() {
+    let defaults = UserDefaults.standard, tour = Tour.solarSystem
+    defer { ["solar.tour", "solar.body", "solar.order", Tour.journeyKey, "solar.seen", "solar.recent"].forEach(defaults.removeObject) }
+    #expect(Tour.which.format == .choice(["Everything", "The Solar System", "Deep space", "The planets", "The Sun", "The Moon", "All the moons"]))
+    defaults.set("Saturn", forKey: "solar.body")
+    for (i, shortcut) in Tour.shortcuts.enumerated() {
+        #expect(shortcut.bodies.allSatisfy(tour.bodies.contains), "\(shortcut.name)")
+        defaults.set(Double(i + 3), forKey: "solar.tour")
+        defaults.set(0.0, forKey: "solar.order")
+        var last: Tour.View?
+        let shuffled = (0..<40).compactMap { _ in last = Tour.next(after: last); return last }
+        let worlds = Set(shuffled.map(\.body))
+        #expect(shuffled.count == 40 && worlds.isSubset(of: shortcut.bodies) && (worlds.count > 1) == (shortcut.bodies.count > 1), "\(shortcut.name)")
+        if shortcut.bodies.count == 1 {
+            #expect(zip(shuffled, shuffled.dropFirst()).allSatisfy { ($0.kind == .live) != ($1.kind == .live) }, "\(shortcut.name)")
+        }
+        defaults.set(1.0, forKey: "solar.order")
+        defaults.removeObject(forKey: Tour.journeyKey)
+        last = nil
+        let pass = shortcut.bodies.compactMap { _ in last = Tour.next(after: last); return last?.body }
+        #expect(pass == Tour.journey.map(\.body).filter(shortcut.bodies.contains), "\(shortcut.name)")
+    }
+    // The journey gives a moon's distance from its planet, and every other world's from the Sun (the Sun's, from Earth).
+    let moons = Tour.journey.filter { tour.bodies.contains($0.body) && $0.body != "The Sun" && !$0.far.contains("from the Sun") }.map(\.body)
+    #expect(Tour.shortcuts.first { $0.name == "All the moons" }?.bodies == moons)
+
+    let picks = Array(stride(from: 0.0, through: Tour.which.range.upperBound, by: 1))
+    func shows(_ knob: Knob) -> [Double] { picks.filter { knob.shows(gate: 1, hide: $0) } }
+    let rows = allScenes.first { $0.name == "Space Tour" }?.knobs ?? []
+    let sun = rows.filter { $0.section == "The Sun" }, moon = rows.filter { $0.section == "The Moon" }
+    #expect(!sun.isEmpty && sun.allSatisfy { shows($0) == [0, 1, 4] })
+    #expect(!moon.isEmpty && moon.allSatisfy { shows($0) == [0, 1, 5, 6] })
+    let ground = Set(tour.views.filter { $0.kind == .surface }.map(\.body))
+    #expect(shows(Tour.surface) == picks.filter { $0 < 2 || $0 > 2 && !ground.isDisjoint(with: Tour.shortcuts[Int($0) - 3].bodies) })
 }
 
 /// A view that can't take a third of the screen comes up a third as often: among its world's other views it has one
@@ -146,11 +185,11 @@ import Testing
     let defaults = UserDefaults.standard, tour = Tour.solarSystem, screen = Tour.Screen() // a 14-inch MacBook Pro
     defer { ["solar.tour", "solar.seen", "solar.recent"].forEach(defaults.removeObject) }
     func views(_ body: String) -> [Tour.View] { tour.views.filter { $0.body == body } }
-    let titan = views("Titan"), turns = tour.playlist(titan, touring: true, on: screen)
+    let titan = views("Titan"), turns = tour.playlist(titan, on: screen)
     #expect(titan.contains { Tour.small($0, on: screen) } && titan.contains { !Tour.small($0, on: screen) })
     for view in titan { #expect(turns.filter { $0.file == view.file }.count == (Tour.small(view, on: screen) ? 1 : 3), "\(view.file)") }
     let umbriel = views("Umbriel")
-    #expect(umbriel.count == 1 && Tour.small(umbriel[0], on: screen) && tour.playlist(umbriel, touring: true, on: screen).map(\.file) == umbriel.map(\.file))
+    #expect(umbriel.count == 1 && Tour.small(umbriel[0], on: screen) && tour.playlist(umbriel, on: screen).map(\.file) == umbriel.map(\.file))
     #expect(!Tour.small(umbriel[0], on: Tour.Screen(size: [400, 260], pixelScale: 1))) // it is small only on a screen it can't fill a third of
     #expect([views("Umbriel"), views("Phobos"), views("Saturn")].map { Tour.weight($0, on: screen) } == [1, 6, 9])
 
