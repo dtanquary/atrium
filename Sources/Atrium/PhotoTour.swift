@@ -360,6 +360,9 @@ final class PhotoTour: SKScene, BatteryPaced {
     /// `defaults write com.dtanquary.atrium solar.fullRate -bool true` leaves every photo at the display's own rate,
     /// to compare with; read as the scene is built.
     private let fullRate = UserDefaults.standard.bool(forKey: "solar.fullRate")
+    /// The two ends of the motion of the photo showing, each a centre in photo pixels and a scale in points per photo
+    /// pixel: for a test of the framing. Empty over a live view.
+    var ends: [SIMD3<Double>] { current.flatMap { $0.scene == nil ? [$0.from, $0.to] : nil } ?? [] }
     /// How fast the fastest thing in the photo showing moves, in screen pixels a second; nil over a live view.
     var drift: Double? { current.flatMap { $0.scene == nil ? $0.travel / (stay($0) + Self.fade) : nil } }
 
@@ -683,7 +686,8 @@ final class PhotoTour: SKScene, BatteryPaced {
     /// Plans a photo's motion for a screen of `size` points and cuts out what it shows, scaled so the widest moment is
     /// one texel to a screen pixel (or the photo's own pixels, if it has fewer): after that it only ever magnifies, so
     /// fine detail like Saturn's ringlets never shimmers. A photo that covers the screen (`Tour.fit`) pans toward its
-    /// focus; one shown whole on black drifts halfway toward it. Half zoom in, half out.
+    /// focus, from the far side of it, or for a view from the ground from no further than keeps the focus in frame
+    /// (`keeping`); one shown whole on black drifts halfway toward it. Half zoom in, half out.
     private nonisolated static func cut(_ view: View, on screen: Tour.Screen, zoom: Double, fill: Bool) -> Cut? {
         guard let source = CGImageSourceCreateWithURL(resource(view.file) as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
@@ -706,7 +710,11 @@ final class PhotoTour: SKScene, BatteryPaced {
             var target = focus
             if w * wide > 2.2 * sw { target.x = .random(in: 0...w) }
             toCentre = inside(target, tight)
-            fromCentre = inside(middle * 2 - target + jitter(wide), wide) // from the far side, so a wide photo pans across
+            fromCentre = middle * 2 - target + jitter(wide) // from the far side, so a wide photo pans across
+            // A view from the ground has a subject (an astronaut, a lander, a mountain) with bare ground on the far side of
+            // it: it starts no further off than leaves the subject in frame (Buzz Aldrin's began on the dust below his boots).
+            if view.kind == .surface, target == focus { fromCentre = Self.keeping(focus, inFrameAt: fromCentre, of: SIMD2(sw, sh) / wide) }
+            fromCentre = inside(fromCentre, wide)
             // but never more than 0.6 of a screen's width in one view, so it stays slow.
             let reach = 0.6 * sw / wide, d = fromCentre - toCentre
             if simd_length(d) > reach { fromCentre = inside(toCentre + d * (reach / simd_length(d)), wide) }
@@ -738,6 +746,12 @@ final class PhotoTour: SKScene, BatteryPaced {
         return Cut(view: view, image: cutImage, region: CGRect(x: region.minX, y: region.minY, width: Double(tw) / s, height: Double(th) / s),
                    from: from, to: to, feather: faded ? wholeEdge * Double(min(tw, th)) : 0, gain: glare(cutImage),
                    small: !covers && w * h * tight * tight < sw * sh / 3, travel: travel)
+    }
+
+    /// A view's centre, moved no further than keeps `subject` in a frame of `size` and a fifth of it in from each edge
+    /// (all in photo pixels).
+    nonisolated static func keeping(_ subject: SIMD2<Double>, inFrameAt centre: SIMD2<Double>, of size: SIMD2<Double>) -> SIMD2<Double> {
+        simd_clamp(centre, subject - 0.3 * size, subject + 0.3 * size)
     }
 
     /// What to dim a photo by so the brightest don't glare: 1 up to a mean level of 110 of 255 (as most are), then

@@ -178,6 +178,34 @@ import Testing
     #expect(shows(Tour.surface) == picks.filter { $0 < 2 || $0 > 2 && !ground.isDisjoint(with: Tour.shortcuts[Int($0) - 3].bodies) })
 }
 
+/// A view from the ground keeps its subject in frame from one end of its motion to the other, a fifth of the screen in
+/// from each edge, or as far in as the photo's own edge lets it be. Buzz Aldrin's began on the dust below his boots,
+/// his head out of the picture, and eight others began without what their caption names (2026-12-15). A panorama,
+/// which shows a stretch at random, and a photo shown whole are left out.
+@MainActor @Test func spaceTourKeepsAGroundViewsSubjectInFrame() throws {
+    let defaults = UserDefaults.standard, size = SIMD2(1512.0, 982.0)
+    defer { ["solar.photo", "solar.factsSeen"].forEach(defaults.removeObject) }
+    let screen = Tour.Screen(size: size, pixelScale: Double(NSScreen.main?.backingScaleFactor ?? 2))
+    var held = 0
+    for view in Tour.solarSystem.views where view.kind == .surface {
+        let fit = Tour.fit(view, pixels: view.pixels, on: screen, zoom: Tour.zoom.value, fill: true)
+        guard fit.covers, view.pixels.x * fit.wide <= 2.2 * size.x else { continue }
+        defaults.set(view.file, forKey: "solar.photo")
+        let scene = try #require(spaceTour(size: CGSize(width: size.x, height: size.y)) as? PhotoTour)
+        let subject = view.focus * view.pixels
+        #expect(scene.ends.count == 2, "\(view.file)")
+        for end in scene.ends {
+            let frame = size / end.z, corner = SIMD2(end.x, end.y) - frame / 2 // the frame, in photo pixels
+            let near = simd_min(subject - corner, corner + frame - subject) / frame // how far in from the nearer edge, each way
+            let can = simd_min(simd_min(subject, view.pixels - subject) / frame, SIMD2(0.2, 0.2))
+            #expect(near.x >= can.x - 0.005 && near.y >= can.y - 0.005, "\(view.file): its subject is \(near) of the screen from the edges")
+        }
+        held += 1
+    }
+    #expect(held > 20, "\(held) views from the ground checked")
+    #expect(PhotoTour.keeping([500, 500], inFrameAt: [2000, 400], of: [1000, 800]) == [800, 400])
+}
+
 /// A view that can't take a third of the screen comes up a third as often: among its world's other views it has one
 /// turn to their three, and a world with nothing else (Umbriel) is a third as likely to be next as one with a single
 /// big view. The live Sun and Moon come up several times as often as their one turn in 7 and in 25 gave them.
