@@ -65,9 +65,10 @@ import Testing
     #expect(brightest > 250, "the water's brightest is \(brightest) of 255")
 }
 
-/// The sky is never empty: a 10-minute evening, set 90% through, goes down to roost and rolls into the next evening
-/// while birds are still up, its first feeders flying in at once: at least 176 up at every moment (seed-free run,
-/// 2026-11-16). Before, the sky stood empty for 2–3 minutes in 30.
+/// The sky is never empty: a 10-minute evening, the shortest, set 90% through, goes down to roost and rolls into the
+/// next evening while birds are still up, its first feeders flying in 5 s later. The flock is different every run:
+/// over 40 of them the fewest up at any moment were 97 to 229, 167 in the middle (2026-12-15), so a floor of 100
+/// failed one run in 40. Before, the sky stood empty for 2–3 minutes in 30, which 50 catches as well.
 @MainActor @Test func murmurationSkyIsNeverEmpty() throws {
     let settings = ["murmuration.light": 0, "murmuration.length": 10, "murmuration.falcon": 0]
     defer { settings.keys.forEach(UserDefaults.standard.removeObject) }
@@ -82,5 +83,5 @@ import Testing
         if let e = scene.evening, e.at < 30 { rolledOver = true }
     }
     #expect(rolledOver, "the next evening began")
-    #expect(fewest >= 100, "at least \(fewest) birds were up at every moment")
+    #expect(fewest >= 50, "at least \(fewest) birds were up at every moment")
 }
