@@ -306,8 +306,9 @@ func blackBodyKeepsToTheLocus(kelvin: Double, x: Double, y: Double) {
 /// pixel of the bottom row (its darkest valley is 12 of 255 in red, and the sky here is black), and darker and
 /// redder there, under the camera, than just below the hole. Its clouds are lit by their height, the tops several
 /// times as bright as the valleys between. They stand up: a near cloud hides the one behind along a sharp edge,
-/// where a pixel differs from the two beside it by 40 of 255, and a deck lying flat has none (288 such pixels
-/// against 0). And they are smooth but for those edges: steps that overshoot came out as speckle, 10,427 of them.
+/// where a pixel differs from the two beside it by 40 of 255, and a deck lying flat has none (175 such pixels
+/// against 0, a lit crest against the dark behind it). And they are smooth but for those edges: steps that
+/// overshoot came out as speckle, 10,427 of them, and far clouds whose small heads were read one by one, 1,957.
 /// And on battery it runs at 30.
 @MainActor @Test func blackHoleOverTheDisc() throws {
     let defaults = UserDefaults.standard, held = ["blackhole.stars", "blackhole.milkyway", BlackHole.speed.key]
@@ -342,6 +343,19 @@ func blackBodyKeepsToTheLocus(kelvin: Double, x: Double, y: Double) {
     #expect(tops > 3 * valleys, "the deck's clouds aren't lit by their height: tops \(tops), valleys \(valleys)")
     #expect(rough > 100, "no cloud hides another, so the deck lies flat: \(rough) pixels on an edge")
     #expect(rough * 200 < reds.count, "the deck's clouds are speckled: \(rough) of \(reds.count) pixels")
+}
+
+/// The deck's clouds as baked (Resources/blackhole-clouds.lzfse, docs/black-hole/clouds.py): four planes of 1,024 ×
+/// 1,024 bytes. The shader has the square's mean height and mean light written into it, which is what far clouds
+/// flatten to (`clouds` in `BlackHole.source`), so a bake that moved them would leave the far deck a step up or
+/// down from the near: they are 0.46 and 0.43. And the smoothed heights are the heights' own, less their small heads.
+@Test func blackHoleCloudsAreAsBaked() throws {
+    let packed = try Data(contentsOf: resource("blackhole-clouds.lzfse")) as NSData
+    let bytes = [UInt8](try packed.decompressed(using: .lzfse) as Data), side = 1024
+    try #require(bytes.count == 4 * side * side)
+    func mean(_ plane: Int) -> Double { bytes[plane * side * side..<(plane + 1) * side * side].reduce(0) { $0 + Double($1) } / Double(255 * side * side) }
+    #expect(abs(mean(0) - 0.46) < 0.01 && abs(mean(1) - 0.43) < 0.01, "heights \(mean(0)), light \(mean(1))")
+    #expect(abs(mean(2) - 0.5) < 0.01 && abs(mean(3) - mean(0)) < 0.005, "open \(mean(2)), smoothed heights \(mean(3))")
 }
 
 /// For looking at the Black Hole moving: `BLACKHOLE_STRIPS=<dir> swift test --filter blackHoleMoves` (with

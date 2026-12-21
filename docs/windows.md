@@ -96,7 +96,7 @@ Of the scenes' 552 random draws, 391 take a generator that can be seeded and 161
 - **Maths:** `simd_dot`, `simd_smoothstep`, `simd_mix` and the like, the 3 × 3 and 4 × 4 matrices, and vImage's box blur, minimum and maximum, and the three others, as plain Swift. Swift's own `SIMD3<Float>` and its kin are already there.
 - **Images:** Windows can't be counted on to open HEIC (it needs a codec from the Store that isn't always installed). The cut-outs are converted as the Windows build is packed. JPEG XR is the candidate: built into Windows, lossy, with alpha. Measure its size and decode time against JPEG with a separate mask before choosing. Nothing may grow without a bound: record the Windows build's size here.
 - **Loops:** the menu's are HEVC, which needs the same codec; `site/media.sh` makes H.264 copies for Windows.
-- **LZFSE:** two files (`blackhole-stars.lzfse`, `orbit-earth.lzfse`, 3.6 MB together), repacked with Windows' own compression or shipped unpacked.
+- **LZFSE:** three files (`blackhole-stars.lzfse`, `blackhole-clouds.lzfse`, `orbit-earth.lzfse`, 5.8 MB together), repacked with Windows' own compression or shipped unpacked.
 - **Fonts:** Baskerville Italic (Etching) and Helvetica Neue (Night Sky, Earth from Orbit) aren't on Windows. Windows' nearest, or open-licence ones bundled, chosen by looking in step 6.
 - **Location:** behind `Location.shared` already. A fixed place first, Windows' location service in step 7.
 
