@@ -18,6 +18,7 @@ Atrium is a menu bar app that plays animated wallpapers on macOS 27. Swift packa
 - One file per scene. `Shaders.swift` holds the full-screen shader scenes. `SkyMath.swift` and `ISS.swift` are shared by Night Sky and Earth from Orbit.
 - `Sources/Atrium/Resources/`: data files (star catalogue, constellation lines, Earth textures, the reef tank's photo cut-outs as HEIC with alpha, credited in `reef-credits.tsv`). They're excluded from the target. `build.sh` copies them into the .app, and `resource(_:)` finds them there or in the source tree. Don't use `Bundle.module`.
 - `docs/`: one file per wallpaper (e.g. `docs/nebula.md`) covering how it works, its settings, cost, shortcuts, Dave's feedback and next ideas. `docs/README.md` indexes them and records Dave's overall direction. `docs/app-store.md` is the plan for the Mac App Store, step by step, `docs/windows.md` is the plan for a Windows version, and `docs/updates.md` is how the app updates itself. **Read the wallpaper's doc before changing it, and update the doc in the same commit.**
+- `dmg/`: the window a release's disk image opens with. `dmg/make.sh` remakes its picture (`background.jpg`, drawn by `background.swift`) and Finder's layout of it (`DS_Store`), both committed, and `release.sh` copies them into the image. Finder writes the icons' names in black over any picture, in dark mode too, so each needs something light under it.
 - `site/`: the website, atrium.show, a static Cloudflare Pages site built from the app's own renders. Its brief and plan are in `site/CLAUDE.md`.
 
 ## Commands

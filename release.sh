@@ -33,13 +33,17 @@ cat > build/release.entitlements <<EOF
 EOF
 codesign --force --options runtime --timestamp --entitlements build/release.entitlements --sign "$ID" "$APP"
 
-# The app beside a link to Applications, to drag it onto.
+# The app beside a link to Applications, in a window that shows to drag it there (made by dmg/make.sh).
 rm -rf build/dmg "$DMG" "$FILES"
-mkdir build/dmg
+mkdir -p build/dmg/.background
 ditto "$APP" build/dmg/Atrium.app
 ln -s /Applications build/dmg/Applications
+cp dmg/background.jpg build/dmg/.background/
+cp dmg/DS_Store build/dmg/.DS_Store
 # Uncompressed (UDRO): the photos don't compress anyway (2% larger), and every file then sits in the image whole.
-diskutil image create from --format UDRO --volumeName Atrium build/dmg "$DMG" >/dev/null
+# ponytail: hdiutil is deprecated, but diskutil image create leaves .DS_Store out, and the window's layout with it.
+# Once hdiutil is gone, have diskutil make a writable image, copy the file in, and create the UDRO one from that.
+hdiutil create -srcfolder build/dmg -volname Atrium -fs APFS -format UDRO "$DMG" >/dev/null
 codesign --sign "$ID" --timestamp "$DMG"
 # ponytail: only the disk image gets the stapled ticket; the app copied out of it is checked online on first
 # launch. Notarize and staple the app before building the image if offline first launches matter.
