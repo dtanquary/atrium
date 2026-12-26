@@ -31,7 +31,7 @@ Copies up to 0.140.0 have the old updater, so the first update to a fixed versio
 
 ## What a release publishes
 `release.sh` builds two files, and a release attaches both:
-- **`Atrium-<version>.dmg`**, an *uncompressed* disk image (`--format UDRO`). The photos are already compressed, so this is 2% larger than the compressed one was (423 MB against 414), and every file of the app then sits in the image whole, at a fixed place.
+- **`Atrium-<version>.dmg`**, an *uncompressed* disk image (`--format UDRO`). The photos are already compressed, so this is 2% larger than the compressed one was (423 MB against 414), and every file of the app then sits in the image whole, at a fixed place. That holds only when the files are copied into a blank image one at a time, as `release.sh` does: `hdiutil create -srcfolder` split a file or two in 9 of 15 images tried on 2026-12-26 (another file each time), and one at a time none in 12.
 - **`Atrium-<version>.files`**, the list (70 KB): `sha256 <tab> size <tab> offset <tab> mode <tab> path`, a line a file, the mode `755` for a file that runs and `644` for the rest. It's written last, from the signed and stapled image, by finding each file's bytes in it, so a place in the list is a place the file was read back from. The script stops if a file isn't in the image in one piece, or if the app holds a link.
 
 Rules that follow:

@@ -40,10 +40,18 @@ ditto "$APP" build/dmg/Atrium.app
 ln -s /Applications build/dmg/Applications
 cp dmg/background.jpg build/dmg/.background/
 cp dmg/DS_Store build/dmg/.DS_Store
-# Uncompressed (UDRO): the photos don't compress anyway (2% larger), and every file then sits in the image whole.
-# ponytail: hdiutil is deprecated, but diskutil image create leaves .DS_Store out, and the window's layout with it.
-# Once hdiutil is gone, have diskutil make a writable image, copy the file in, and create the UDRO one from that.
-hdiutil create -srcfolder build/dmg -volname Atrium -fs APFS -format UDRO "$DMG" >/dev/null
+# Uncompressed (UDRO): the photos don't compress anyway (2% larger), and every file then sits in the image whole, as
+# long as they go in one at a time: hdiutil create -srcfolder split one or two in over half the images tried, and the
+# list below can't be made then. diskutil image create from a folder leaves .DS_Store out, and the window's layout with it.
+RW=build/dmg.asif
+MOUNT=$(mktemp -d)
+rm -f "$RW"
+diskutil image create blank --format ASIF --size $(($(du -sm build/dmg | cut -f1) * 5 / 4))m --volumeName Atrium "$RW" >/dev/null
+diskutil image attach --nobrowse --mountPoint "$MOUNT" "$RW" >/dev/null
+cp -R build/dmg/ "$MOUNT/" || { diskutil eject "$MOUNT"; exit 1; }
+diskutil eject "$MOUNT" >/dev/null
+diskutil image create from --format UDRO "$RW" "$DMG" >/dev/null
+rm "$RW"
 codesign --sign "$ID" --timestamp "$DMG"
 # ponytail: only the disk image gets the stapled ticket; the app copied out of it is checked online on first
 # launch. Notarize and staple the app before building the image if offline first launches matter.
